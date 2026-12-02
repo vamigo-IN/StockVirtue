@@ -1,14 +1,58 @@
+'use client';
+
 import { clsx } from 'clsx';
+import { useMemo } from 'react';
 import { moversFootnote } from '@/components/market/copy';
 import { delayFor } from '@/components/market/gate';
+import { useWash } from '@/components/market/PriceCell';
 import { Stamp } from '@/components/market/Stamp';
+import { useMarket, useSnapshot } from '@/components/widgets/data';
 import { LabelPill } from '@/components/widgets/frame';
 import { fmtPct } from '@/components/widgets/format';
+import { marketPath } from '@/market/paths';
+import type { Labelled, ListRow } from '@/market/types';
 import { tone } from './parts';
-import { CHART, fmt2, type DeskMove, type DeskQuote, type RealDesk } from './desk-model';
+import {
+  buildDesk,
+  CHART,
+  fmt2,
+  type DeskMove,
+  type DeskQuote,
+  type DeskSeries,
+  type HomeMovers,
+  type RealDesk,
+} from './desk-model';
 import e from './et.module.css';
 
 const rupees = (n: number) => `₹${fmt2(n)}`;
+
+/** Seconds between snapshot polls while the price stream is quiet (as IndexBoard). */
+const SNAPSHOT_REFRESH = 15;
+/** Seconds between movers refreshes (as MoversBoard, sharing its addresses). */
+const MOVERS_REFRESH = 30;
+
+/**
+ * A price that washes green or red for a moment when the live value moves
+ * (PriceCell's rule: never on the first swap from the page's value).
+ */
+function Px({
+  value,
+  live,
+  format = fmt2,
+  className,
+}: {
+  value: number;
+  live: boolean;
+  format?: (n: number) => string;
+  className?: string;
+}) {
+  const wash = useWash(value, live);
+  return (
+    <span key={wash.key} className={clsx('sv-price', className)} data-price={value} data-flash={wash.flash}>
+      {format(value)}
+    </span>
+  );
+}
 
 /** The ticket's line under its button; the link's description. */
 const TICKET_NOTE_ID = 'sv-desk-ticket-note';
@@ -16,7 +60,13 @@ const TICKET_NOTE_ID = 'sv-desk-ticket-note';
 /**
  * The trading desk beside the hero's text (Emerald Terminal), on the
  * terminal ground: real prices only (desk-model.ts), each block with its
- * Stamp. Server component: no client JS.
+ * Stamp. LIVE (owner, 2 Dec 2026: the prices changed only on a reload):
+ * the page draws it from the server's prices, then the browser redraws it
+ * from the site's price stream (the streamed snapshot, polled every 15 s
+ * while the stream is quiet) and the large caps' movers (every 30 s, under
+ * a LIVE licence), so the chart's last point, the watchlist, the ticket and
+ * the biggest moves follow the market without a reload. A moving price
+ * washes green or red for a moment; the Live dot pulses with the stream.
  *
  * - The chart (a year of daily closes with the snapshot's tip) carries the
  *   hero Stamp (`data-hero-stamp`, which widgets-e2e reads); the watchlist
@@ -30,7 +80,36 @@ const TICKET_NOTE_ID = 'sv-desk-ticket-note';
  * Phones get the chart and the watchlist; the ticket and the moves come
  * from 640 px.
  */
-export function Desk({ desk, playUrl }: { desk: RealDesk; playUrl: string }) {
+export function Desk({
+  desk: initial,
+  series,
+  movers,
+  playUrl,
+}: {
+  /** The desk as the server drew it (the first paint, and the fallback). */
+  desk: RealDesk;
+  /** The chart's year of closes, to redraw its last point live. */
+  series: DeskSeries;
+  /** The movers the server had (kept until the browser's first answer). */
+  movers: HomeMovers | null;
+  playUrl: string;
+}) {
+  const snap = useSnapshot(SNAPSHOT_REFRESH);
+  // Movers exist only under a LIVE licence (the server asked for them then).
+  const withMovers = initial.moves?.kind === 'movers';
+  const gainers = useMarket<Labelled<ListRow[]>>(withMovers ? marketPath.movers('gainers') : null, MOVERS_REFRESH);
+  const losers = useMarket<Labelled<ListRow[]>>(withMovers ? marketPath.movers('losers') : null, MOVERS_REFRESH);
+  const live = !!snap.data;
+  const desk = useMemo(() => {
+    if (!snap.data) return initial;
+    const m: HomeMovers = {
+      gainers: gainers.data ?? movers?.gainers ?? null,
+      losers: losers.data ?? movers?.losers ?? null,
+    };
+    // A live picture the desk can't be drawn from (prices switched off, too
+    // few rows) keeps the page's desk rather than emptying the hero.
+    return buildDesk(snap.data, series, m) ?? initial;
+  }, [snap.data, gainers.data, losers.data, initial, series, movers]);
   const both = !!desk.ticket && !!desk.moves;
   return (
     <div
@@ -53,7 +132,7 @@ export function Desk({ desk, playUrl }: { desk: RealDesk; playUrl: string }) {
 
       <div className={e.deskGrid}>
         <div className={e.panel} data-plate="">
-          <DeskChart desk={desk} />
+          <DeskChart desk={desk} live={live} />
         </div>
 
         <div className={e.panel}>
@@ -73,7 +152,7 @@ export function Desk({ desk, playUrl }: { desk: RealDesk; playUrl: string }) {
                     </>
                   ) : null}
                 </span>
-                <span>{fmt2(q.ltp)}</span>
+                <Px value={q.ltp} live={live} />
                 <span className={tone(q.changePct)}>{fmtPct(q.changePct)}</span>
               </li>
             ))}
@@ -83,6 +162,7 @@ export function Desk({ desk, playUrl }: { desk: RealDesk; playUrl: string }) {
             asOf={desk.watchStamp.asOf}
             attribution={desk.attribution}
             delay={delayFor(desk.right, desk.delayMinutes)}
+            stream="snapshot"
             className={e.stamp}
           />
         </div>
@@ -90,8 +170,8 @@ export function Desk({ desk, playUrl }: { desk: RealDesk; playUrl: string }) {
 
       {desk.ticket || desk.moves ? (
         <div className={clsx(e.lower, !both && e.lowerOne)}>
-          {desk.ticket ? <Ticket desk={desk} ticket={desk.ticket} playUrl={playUrl} /> : null}
-          {desk.moves ? <Moves desk={desk} /> : null}
+          {desk.ticket ? <Ticket desk={desk} ticket={desk.ticket} playUrl={playUrl} live={live} /> : null}
+          {desk.moves ? <Moves desk={desk} live={live} /> : null}
         </div>
       ) : null}
     </div>
@@ -103,10 +183,12 @@ function Ticket({
   desk,
   ticket,
   playUrl,
+  live,
 }: {
   desk: RealDesk;
   ticket: NonNullable<RealDesk['ticket']>;
   playUrl: string;
+  live: boolean;
 }) {
   return (
     <div className={clsx(e.panel, e.ticket)}>
@@ -136,13 +218,17 @@ function Ticket({
         </div>
         <div>
           <dt>Price</dt>
-          <dd className={clsx(e.mono, e.focus)}>{rupees(ticket.ltp)}</dd>
+          <dd className={clsx(e.mono, e.focus)}>
+            <Px value={ticket.ltp} live={live} format={rupees} />
+          </dd>
         </div>
       </dl>
       <dl className={e.sums}>
         <div>
           <dt>Order value</dt>
-          <dd>{rupees(ticket.ltp * ticket.qty)}</dd>
+          <dd>
+            <Px value={ticket.ltp * ticket.qty} live={live} format={rupees} />
+          </dd>
         </div>
       </dl>
       <a href={playUrl} target="_blank" rel="noopener" className={e.place} aria-describedby={TICKET_NOTE_ID}>
@@ -156,26 +242,27 @@ function Ticket({
         asOf={ticket.asOf}
         attribution={null}
         delay={delayFor(desk.right, desk.delayMinutes)}
+        stream="snapshot"
         className={e.stamp}
       />
     </div>
   );
 }
 
-function MoveRow({ q }: { q: DeskMove | DeskQuote }) {
+function MoveRow({ q, live }: { q: DeskMove | DeskQuote; live: boolean }) {
   return (
     <li className={e.row}>
       <span className={e.rowName} title={q.name}>
         {q.symbol}
       </span>
-      <span>{fmt2(q.ltp)}</span>
+      <Px value={q.ltp} live={live} />
       <span className={tone(q.changePct)}>{fmtPct(q.changePct)}</span>
     </li>
   );
 }
 
 /** "Biggest moves" among the large caps, else the indices the chart doesn't show. */
-function Moves({ desk }: { desk: RealDesk }) {
+function Moves({ desk, live }: { desk: RealDesk; live: boolean }) {
   const m = desk.moves;
   if (!m) return null;
   const stamp = (
@@ -195,7 +282,7 @@ function Moves({ desk }: { desk: RealDesk }) {
         </div>
         <ul className={e.rows}>
           {m.rows.map((q) => (
-            <MoveRow key={q.symbol} q={q} />
+            <MoveRow key={q.symbol} q={q} live={live} />
           ))}
         </ul>
         {stamp}
@@ -214,7 +301,7 @@ function Moves({ desk }: { desk: RealDesk }) {
           <h4 className={e.group}>Gainers</h4>
           <ul className={e.rows}>
             {m.gainers.map((q) => (
-              <MoveRow key={q.symbol} q={q} />
+              <MoveRow key={q.symbol} q={q} live={live} />
             ))}
           </ul>
         </>
@@ -224,7 +311,7 @@ function Moves({ desk }: { desk: RealDesk }) {
           <h4 className={e.group}>Losers</h4>
           <ul className={e.rows}>
             {m.losers.map((q) => (
-              <MoveRow key={q.symbol} q={q} />
+              <MoveRow key={q.symbol} q={q} live={live} />
             ))}
           </ul>
         </>
@@ -235,7 +322,7 @@ function Moves({ desk }: { desk: RealDesk }) {
   );
 }
 
-function DeskChart({ desk }: { desk: RealDesk }) {
+function DeskChart({ desk, live }: { desk: RealDesk; live: boolean }) {
   const { chart } = desk;
   const m = chart.model;
   const stroke = m.up ? 'var(--sv-up)' : 'var(--sv-down)';
@@ -247,7 +334,7 @@ function DeskChart({ desk }: { desk: RealDesk }) {
         </h3>
       </div>
       <p className={e.quote}>
-        {fmt2(chart.ltp)} <small className={tone(chart.changePct)}>{fmtPct(chart.changePct)}</small>
+        <Px value={chart.ltp} live={live} /> <small className={tone(chart.changePct)}>{fmtPct(chart.changePct)}</small>
       </p>
       <svg className={e.chart} viewBox={`0 0 ${CHART.w} ${CHART.h}`} role="img" aria-label={`${chart.name}, daily closes over the last year`}>
         {m.grid.map((g) => (
@@ -276,6 +363,7 @@ function DeskChart({ desk }: { desk: RealDesk }) {
         attribution={null}
         delay={delayFor(desk.right, desk.delayMinutes)}
         heroStamp
+        stream="snapshot"
         className={e.stamp}
       />
     </>

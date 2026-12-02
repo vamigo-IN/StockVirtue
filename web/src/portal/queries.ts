@@ -28,6 +28,8 @@ import type {
   FetchLogRow,
   FetchStatus,
   HomepageView,
+  NewsHubsView,
+  AdPlacementsView,
   Invitation,
   MarketCalendarOverview,
   MarketInstrument,
@@ -83,6 +85,8 @@ export const qk = {
   siteConfig: ['site-config'] as const,
   mediaStorage: ['media-storage'] as const,
   homepage: ['site-homepage'] as const,
+  newsHubs: ['site-hubs'] as const,
+  adPlacements: ['site-ad-placements'] as const,
   marketInstruments: ['market', 'instruments'] as const,
   marketSource: ['market', 'source'] as const,
   ticker: ['market', 'ticker'] as const,
@@ -298,6 +302,18 @@ export const useMediaStorage = () =>
   useQuery({
     queryKey: qk.mediaStorage,
     queryFn: () => api<MediaStorageView>('staff/media-storage'),
+  });
+
+export const useNewsHubs = () =>
+  useQuery({
+    queryKey: qk.newsHubs,
+    queryFn: () => api<NewsHubsView>('staff/site/hubs'),
+  });
+
+export const useAdPlacements = () =>
+  useQuery({
+    queryKey: qk.adPlacements,
+    queryFn: () => api<AdPlacementsView>('staff/site/config/ad-placements'),
   });
 
 export const useHomepage = () =>

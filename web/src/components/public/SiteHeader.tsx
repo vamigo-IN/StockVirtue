@@ -71,6 +71,8 @@ export type SiteHeaderProps = {
   showStatus: boolean;
   /** News pages: the top-level categories in CMS order, for the section rail. */
   categories?: readonly RailCategory[];
+  /** News pages: the news menu staff published (the drawer's Sections). */
+  sectionLinks?: readonly NavLink[] | null;
   /**
    * Story pages: fold the rail away as the header compacts and draw the
    * reading wire. Left undefined, the header decides from the URL (news
@@ -168,6 +170,7 @@ export function SiteHeader({
   playUrl,
   showStatus,
   categories,
+  sectionLinks,
   condenseRail,
   status,
   rail,
@@ -263,6 +266,7 @@ export function SiteHeader({
                     playUrl={playUrl}
                     showStatus={showStatus}
                     categories={categories}
+                    sectionLinks={sectionLinks}
                     nav={nav}
                     more={drawer?.more}
                     legal={drawer?.legal}

@@ -4,7 +4,7 @@ import { PriceChart } from '@/components/market/PriceChart';
 import { Container } from '@/components/public/Container';
 import { cn } from '@/lib/utils';
 import { getSnapshot } from '@/market/server';
-import { getListing } from '@/news/api';
+import { getHubListing } from '@/news/api';
 import { HubHead, hubTitle } from './HubHead';
 import { HubStories } from './HubStories';
 import h from './hubs.module.css';
@@ -32,12 +32,11 @@ const GOLD_SILVER = 'Gold and silver, rebased';
  */
 export async function CommoditiesHub() {
   const [listing, trending, snapshot] = await Promise.all([
-    getListing({ category: 'commodities', page: 1 }),
-    getListing({ category: 'commodities', sort: 'trending', limit: 5 }),
+    getHubListing('commodities', { page: 1 }),
+    getHubListing('commodities', { sort: 'trending', limit: 5 }),
     getSnapshot(),
   ]);
-  const category = listing?.category;
-  const title = hubTitle('commodities', category);
+  const title = hubTitle('commodities', listing);
   const commodities = (snapshot?.instruments ?? []).filter((q) => q.kind === 'COMMODITY');
   const refs = commodities.map((q) => q.ref);
   const names = Object.fromEntries(commodities.map((q) => [q.ref, q.name]));
@@ -45,7 +44,7 @@ export async function CommoditiesHub() {
 
   return (
     <>
-      <HubHead slug="commodities" category={category} status />
+      <HubHead slug="commodities" listing={listing} status />
       <section aria-labelledby="hub-market-data">
         <Container className={h.data}>
           <h2 id="hub-market-data" className="sr-only">

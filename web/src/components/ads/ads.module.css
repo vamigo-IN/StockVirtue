@@ -1,0 +1,109 @@
+/* ============================================================================
+   Ads on the news pages (AdSlot / AdUnit): the box, its "Advertisement"
+   label, and the live site's place markers (open a news page with
+   #ad-places; AdPlaceMarkers turns them on).
+   ========================================================================== */
+
+.box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-block: 24px;
+  max-width: 100%;
+  overflow: hidden;
+}
+/* Inside a story's text, a little more air above and below. */
+.inStory {
+  margin-block: 32px;
+}
+/* In a narrow column (a sidebar), no extra space above. */
+.inRail {
+  margin-block: 0 24px;
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sv-fg-3);
+}
+
+.creative {
+  display: block;
+  max-width: 100%;
+}
+.creative img,
+.creative video {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+}
+.adsense {
+  display: block;
+  width: 100%;
+  min-width: 250px;
+}
+
+/* Device-only picture and video ads (CSS, so nothing shifts on load). */
+@media (max-width: 767.98px) {
+  .desktopOnly {
+    display: none;
+  }
+}
+@media (min-width: 768px) {
+  .mobileOnly {
+    display: none;
+  }
+}
+
+/* ── #ad-places: every place (.place, empty or showing) outlined with its
+   name ── */
+:global(html[data-ad-places]) .place {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 90px;
+  margin-block: 24px;
+  outline: 2px dashed #059669;
+  outline-offset: 3px;
+  border-radius: 8px;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(16, 185, 129, 0.07) 0 10px,
+    transparent 10px 20px
+  );
+}
+:global(html[data-ad-places]) .place::before {
+  content: "Ad place · " attr(data-ad-label);
+  position: absolute;
+  top: -11px;
+  left: 10px;
+  z-index: 1;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+:global(html[data-ad-places]) .place[data-ad-live]::before {
+  content: "Ad place · " attr(data-ad-label) " · showing";
+  background: #047857;
+  border-color: #047857;
+  color: #fff;
+}

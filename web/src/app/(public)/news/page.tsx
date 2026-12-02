@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { AdSlot } from '@/components/ads/AdSlot';
 import { EmptyState } from '@/components/news/blocks';
 import { moduleContext, assignModules } from '@/components/news/front/assign-modules';
 import { drawableChart } from '@/components/news/front/BandModule';
@@ -97,6 +98,15 @@ export default async function NewsHome() {
         sections={sections}
         ctx={ctx}
         data={{ snapshot, ipos, chart, playUrl: playStoreUrl(settings) }}
+        after={(i) =>
+          // The news home's two ad places (portal › Ads): after the first
+          // section (the top stories) and after the third.
+          i === 0 || i === 2 ? (
+            <Container>
+              <AdSlot id={i === 0 ? 'front-top' : 'front-middle'} />
+            </Container>
+          ) : null
+        }
       />
     </div>
   );

@@ -56,6 +56,11 @@ export type SiteChrome = {
   drawerMore: ChromeLinkView[];
   /** The drawer's legal mini-row. */
   drawerLegal: ChromeLinkView[];
+  /**
+   * The news section menu staff published (with exactly one link to /news);
+   * empty: the automatic menu (railItems in src/lib/nav.ts).
+   */
+  newsRail: ChromeLinkView[];
   footer: ChromeFooterView;
   /** The root 404's heading and line. */
   notFound: { title: string; line: string };
@@ -161,12 +166,21 @@ function resolveDefaultList(links: readonly MenuLink[]): ChromeLinkView[] {
   return links.map((l, i) => resolveMenuLink(l, i)).filter((l): l is ChromeLinkView => l !== null);
 }
 
+/**
+ * A news menu that can stand: kept only with exactly one link to the news
+ * home (/news), else the automatic menu (empty).
+ */
+function newsRailOf(links: ChromeLinkView[]): ChromeLinkView[] {
+  return links.filter((l) => l.href === '/news').length === 1 ? links : [];
+}
+
 /** The chrome as rendered from a ChromeContent (the built-in default, or a draft in the preview). */
 export function chromeFromContent(c: ChromeContent, noticeLine: ChromeNoticeLine | null = null): SiteChrome {
   return {
     primary: resolveDefaultList(c.primary),
     drawerMore: resolveDefaultList(c.drawerMore),
     drawerLegal: resolveDefaultList(c.drawerLegal),
+    newsRail: newsRailOf(resolveDefaultList(c.newsRail ?? [])),
     footer: {
       columns: c.footer.columns.map((col) => ({
         key: col.key,
@@ -219,6 +233,14 @@ export function resolveChrome(body: unknown, fallback: SiteChrome = DEFAULT_SITE
     out.drawerMore = resolveList(b.menus.drawerMore, fallback.drawerMore);
     const legal = resolveList(b.menus.drawerLegal, fallback.drawerLegal);
     out.drawerLegal = legal.length ? legal : fallback.drawerLegal;
+    // The news menu: absent (an API from before it) or empty is automatic.
+    out.newsRail = Array.isArray(b.menus.newsRail)
+      ? newsRailOf(
+          b.menus.newsRail
+            .map((l, i) => resolveMenuLink(l, i))
+            .filter((l): l is ChromeLinkView => l !== null),
+        )
+      : [];
     out.builtIn.menus = false;
   }
 

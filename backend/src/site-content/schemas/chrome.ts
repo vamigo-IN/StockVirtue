@@ -151,6 +151,31 @@ function primaryRules(value: unknown, path: string, ctx: ValidationContext) {
   }
 }
 
+/**
+ * The news section menu (the row under the news header). Empty is the
+ * automatic menu (Home, Latest, then every category in order); a list of
+ * its own must keep exactly one link to the news home (/news) and no
+ * duplicate targets.
+ */
+function newsRailRules(value: unknown, path: string, ctx: ValidationContext) {
+  const links = (Array.isArray(value) ? value : []) as (StoredMenuLink | null)[];
+  const real = links.filter((l): l is StoredMenuLink => !!l);
+  if (real.length === 0) return;
+  const home = real.filter((l) => l.target.type === 'path' && pathOnly(l.target.path) === '/news').length;
+  if (home !== 1) {
+    ctx.errors.push({
+      path,
+      message: `The news menu needs exactly one link to the news home, /news (it has ${home}).`,
+    });
+  }
+  const seen = new Set<string>();
+  real.forEach((l, i) => {
+    const k = targetKey(l.target);
+    if (seen.has(k)) ctx.errors.push({ path: `${path}[${i}].target`, message: 'Two news menu links go to the same place.' });
+    seen.add(k);
+  });
+}
+
 function columnsRules(value: unknown, path: string, ctx: ValidationContext) {
   const cols = (Array.isArray(value) ? value : []) as { key?: string; links?: (StoredMenuLink | null)[] }[];
   const legal = cols.find((c) => c?.key === 'legal');
@@ -192,6 +217,11 @@ export const CHROME: GroupField = group(
     }),
     drawerMore: list(0, 6, menuLink('drawerMore', [2, 24]), { label: 'Menu: More' }),
     drawerLegal: list(1, 4, menuLink('drawerLegal', [2, 16]), { label: 'Menu: legal row' }),
+    newsRail: list(0, 16, menuLink('newsRail', [2, 24], { allowUrl: false }), {
+      label: 'News menu',
+      note: 'Empty: the automatic menu (Home, Latest, then every category in order). Otherwise exactly one link to /news; no duplicate targets; no url targets.',
+      check: newsRailRules,
+    }),
     footer: group({
       columns: list(
         4,

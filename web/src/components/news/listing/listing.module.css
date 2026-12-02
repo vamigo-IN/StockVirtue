@@ -351,3 +351,16 @@
     padding: 24px;
   }
 }
+
+/* The sidebar ad place (2 Dec 2026): the side column is always there for
+   it (ListingView, HubStories). With nothing visible in it (no rail, no ad
+   showing on this device: only hidden places), it closes; on tablets the
+   stories then take the width again (from 1024 they keep cols 1–9). */
+.side:not(:has(> :not([hidden]))) {
+  display: none;
+}
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .grid[data-aside]:not(:has(> .side > :not([hidden]))) > .main {
+    grid-column: 1 / -1;
+  }
+}

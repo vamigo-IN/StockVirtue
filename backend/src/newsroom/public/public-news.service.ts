@@ -13,6 +13,8 @@ import {
 } from '../content/article-blocks.service';
 import { DEFAULT_LIMITS, HomeSectionType } from '../homepage/homepage.dto';
 import { HomepageService } from '../homepage/homepage.service';
+import type { HubSlug } from '../homepage/hubs';
+import { NewsHubsService } from '../homepage/hubs.service';
 import { MediaService } from '../media/media.service';
 import { NewsCache } from './news-cache';
 import {
@@ -142,6 +144,7 @@ export class PublicNewsService {
     private readonly homepage: HomepageService,
     private readonly directory: CompanyDirectoryService,
     private readonly readerBlocks: ArticleBlocksService,
+    private readonly hubs: NewsHubsService,
   ) {}
 
   private readonly image = (a: MediaAsset | null): PublicImage | null =>
@@ -156,18 +159,43 @@ export class PublicNewsService {
     tag?: string;
     author?: string;
     sort?: 'latest' | 'trending';
+    hub?: HubSlug;
   }) {
     const page = q.page ?? 1;
     const size = pageSize(q.limit);
     const sort = q.sort ?? 'latest';
-    const key = `list:${q.category ?? ''}:${q.tag ?? ''}:${q.author ?? ''}:${sort}:${page}:${size}`;
+    const key = `list:${q.category ?? ''}:${q.tag ?? ''}:${q.author ?? ''}:${sort}:${page}:${size}${q.hub ? `:hub=${q.hub}` : ''}`;
     return this.cache.get(key, async () => {
       const and: Prisma.NewsArticleWhereInput[] = [listedWhere()];
       // The plain latest list is the main news; a filter shows all it matches.
-      if (sort === 'latest' && !q.category && !q.tag && !q.author) {
+      if (sort === 'latest' && !q.category && !q.tag && !q.author && !q.hub) {
         and.push(MAIN_NEWS);
       }
       const context: Record<string, unknown> = {};
+      if (q.hub) {
+        // A section page: the stories of the categories staff picked for it
+        // (with their subcategories). None to show is an empty page, not a 404.
+        const h = await this.hubs.resolve(q.hub);
+        context.hub = {
+          slug: q.hub,
+          configured: h.configured,
+          categories: h.categories.map((c) => ({ slug: c.slug, name: c.name })),
+        };
+        if (h.categories.length === 1) {
+          const c = h.categories[0];
+          context.category = {
+            slug: c.slug,
+            name: c.name,
+            description: c.description,
+            parent: null,
+            children: c.children,
+          };
+        }
+        if (!h.ids.length) {
+          return { ...pageOf([] as PublicCard[], page, size, 0), ...context };
+        }
+        and.push({ categoryId: { in: h.ids } });
+      }
       if (q.category) {
         const c = await this.categoryContext(q.category);
         and.push({ categoryId: { in: c.ids } });

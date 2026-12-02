@@ -313,6 +313,11 @@ const CHROME: ItemLimits = {
   drawerLegal: list(1, 4),
   'drawerLegal[]': { kind: 'menuLink' },
   'drawerLegal[].label': line(2, 16),
+  newsRail: list(0, 16, {
+    note: 'Empty: the automatic menu (Home, Latest, then every category in order). Otherwise exactly one link to /news; no duplicate targets; no url targets.',
+  }),
+  'newsRail[]': { kind: 'menuLink' },
+  'newsRail[].label': line(2, 24),
   'footer.columns': list(4, 4, { note: 'Keys news, app, company, legal, in this order.' }),
   'footer.columns[].title': line(3, 20),
   'footer.columns[].links': list(1, 8, { note: 'The legal column must link /privacy and /terms.' }),

@@ -17,6 +17,7 @@ export const LIST_RULES = {
   primary: { count: [3, 5], label: [2, 14], name: 'The header menu' },
   drawerMore: { count: [0, 6], label: [2, 24], name: 'The phone menu’s “More” list' },
   drawerLegal: { count: [1, 4], label: [2, 16], name: 'The phone menu’s legal row' },
+  newsRail: { count: [0, 16], label: [2, 24], name: 'The news menu' },
   column: { count: [1, 8], label: [2, 32], name: 'A footer column' },
 } as const;
 
@@ -136,6 +137,20 @@ export function chromeProblems(c: ChromeContent, o: Ctx): ChromeProblem[] {
   }
   checkList(c.drawerMore, 'drawerMore', LIST_RULES.drawerMore, o, out);
   checkList(c.drawerLegal, 'drawerLegal', LIST_RULES.drawerLegal, o, out);
+  const rail = c.newsRail ?? [];
+  if (rail.length) {
+    checkList(rail, 'newsRail', LIST_RULES.newsRail, o, out);
+    if (rail.filter(isNewsLink).length !== 1) {
+      out.push({ path: 'newsRail', message: 'The news menu has exactly one link to the news home, /news.' });
+    }
+    const railSeen = new Set<string>();
+    rail.forEach((l, i) => {
+      const k = targetKey(l.target);
+      if (k && railSeen.has(k)) out.push({ path: `newsRail[${i}].target`, message: 'Two news menu links go to the same place.' });
+      railSeen.add(k);
+      if (l.target?.type === 'url') out.push({ path: `newsRail[${i}].target`, message: 'The news menu links only to pages of this site.' });
+    });
+  }
   const cols = c.footer?.columns ?? [];
   cols.forEach((col, ci) => {
     const n = textLength(col.title ?? '');

@@ -66,6 +66,13 @@ export interface AdsConfig {
   /** Extra ads.txt lines for other ad networks. */
   adsTxt: string;
   /**
+   * The other ad networks whose code or ad pages run in the news pages' ad
+   * places (portal › Ads), by name, comma-separated ("Media.net, Adsterra").
+   * Each is an advertising service: named in the cookie banner and the
+   * privacy notice, and their ads load only with advertising consent.
+   */
+  otherNetworks: string;
+  /**
    * What visitors who haven't allowed advertising cookies get: AdSense's
    * non-personalised ads, or no ads at all.
    */
@@ -135,6 +142,7 @@ export const DEFAULT_CONFIG: SiteConfig = {
     adsenseClient: '',
     autoAds: false,
     adsTxt: '',
+    otherNetworks: '',
     withoutConsent: 'non_personalised',
   },
   privacy: {
@@ -195,6 +203,17 @@ const ADS_TXT_LINE =
 /** The first line that isn't a robots.txt directive, or null. */
 export function badRobotsLine(text: string): string | null {
   return lines(text).find((l) => !ROBOTS_LINE.test(l)) ?? null;
+}
+
+/** "Media.net,  Adsterra, media.net" → ["Media.net", "Adsterra"]: names, each once, at most 10. */
+export function adNetworks(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(',')) {
+    const name = raw.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (name && !out.some((n) => n.toLowerCase() === name.toLowerCase())) out.push(name);
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 /** The first line that isn't an ads.txt record or variable, or null. */

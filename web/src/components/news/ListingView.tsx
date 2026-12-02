@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
+import { AdSlot } from '@/components/ads/AdSlot';
 import { Container } from '@/components/public/Container';
 import { cn } from '@/lib/utils';
 import { newsPath } from '@/news/routes';
@@ -22,11 +23,14 @@ export function StoryList({
   priority = false,
   clock = true,
   highlight,
+  inserts,
   className,
 }: {
   items: NewsCard[];
   /** Open with a splash (page 1 of a category, a hub). */
   splash: boolean;
+  /** Something after the story at this index (0-based), e.g. an ad place. */
+  inserts?: Partial<Record<number, ReactNode>>;
   headingLevel?: StoryHeadingLevel;
   /** Load the splash image eagerly (it is in the first viewport). */
   priority?: boolean;
@@ -38,32 +42,44 @@ export function StoryList({
 }) {
   return (
     <div className={className}>
-      {items.map((card, i) =>
-        splash && i === 0 ? (
-          <StoryCard
-            key={card.id}
-            card={card}
-            variant="splash"
-            orientation="horizontal"
-            headingLevel={headingLevel}
-            priority={priority}
-            clock={clock}
-            className="mb-4"
-          />
-        ) : (
-          <StoryCard
-            key={card.id}
-            card={card}
-            variant="row"
-            headingLevel={headingLevel}
-            clock={clock}
-            highlight={highlight}
-            className={i === 0 ? 'border-t-0' : undefined}
-          />
-        ),
-      )}
+      {items.map((card, i) => (
+        <Fragment key={card.id}>
+          {splash && i === 0 ? (
+            <StoryCard
+              card={card}
+              variant="splash"
+              orientation="lead"
+              headingLevel={headingLevel}
+              priority={priority}
+              clock={clock}
+              className="mb-2"
+            />
+          ) : (
+            <StoryCard
+              card={card}
+              variant="row"
+              headingLevel={headingLevel}
+              clock={clock}
+              highlight={highlight}
+              className={i === 0 ? 'border-t-0' : undefined}
+            />
+          )}
+          {inserts?.[i] ?? null}
+        </Fragment>
+      ))}
     </div>
   );
+}
+
+/**
+ * The listing pages' ad places in the list (portal › Ads): after the first
+ * story, and after the sixth when more follow.
+ */
+export function listingAds(count: number): Partial<Record<number, ReactNode>> {
+  return {
+    0: <AdSlot id="listing-top" />,
+    ...(count > 6 ? { 5: <AdSlot id="listing-inline" /> } : {}),
+  };
 }
 
 /**
@@ -143,7 +159,7 @@ export function ListingView({
       <Container className={s.area}>
         <div
           className={cn('sv-grid', s.grid)}
-          data-aside={rail ? (railBelowOnTablet ? 'below-tablet' : '') : undefined}
+          data-aside={railBelowOnTablet ? 'below-tablet' : ''}
         >
           <div className={s.main}>
             {storiesHead}
@@ -152,7 +168,10 @@ export function ListingView({
                 {emptyBody}
               </EmptyState>
             ) : layout === 'days' ? (
-              <DayGroups items={items} headingLevel={storiesHead ? 'h3' : 'h2'} />
+              <>
+                <AdSlot id="listing-top" />
+                <DayGroups items={items} headingLevel={storiesHead ? 'h3' : 'h2'} />
+              </>
             ) : (
               <StoryList
                 items={items}
@@ -161,13 +180,19 @@ export function ListingView({
                 priority={!storiesHead}
                 clock={clock}
                 highlight={highlight}
+                inserts={listingAds(items.length)}
               />
             )}
             {listing ? (
               <Pagination page={listing.page} totalPages={listing.totalPages} hrefFor={hrefFor} />
             ) : null}
           </div>
-          {rail ? <div className={s.side}>{rail}</div> : null}
+          {/* Always there for the sidebar ad place; it closes when nothing
+              in it shows (listing.module.css). */}
+          <div className={s.side}>
+            <AdSlot id="listing-sidebar" variant="rail" />
+            {rail}
+          </div>
         </div>
       </Container>
     </>

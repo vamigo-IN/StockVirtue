@@ -36,7 +36,8 @@ import type { ChromeContent, MenuLink, MenuTarget } from '@/content/site/types';
 import { cn } from '@/lib/utils';
 import { useCategories, useSiteContentList, useSiteContentTypes } from '@/portal/queries';
 import { canEditLocked, canWriteKind, friendly, historyHref, publishItem, siteError } from '@/portal/site-content';
-import type { SiteFieldError } from '@/portal/types';
+import type { Category, SiteFieldError } from '@/portal/types';
+import { isLanding } from '@/news/routes';
 
 /**
  * Menus & footer (W7 addendum §6, §8.7): the header menu with its width
@@ -46,6 +47,34 @@ import type { SiteFieldError } from '@/portal/types';
  */
 
 type ListRule = { count: readonly [number, number]; label: readonly [number, number]; name: string };
+
+/** The active top-level categories, in their order (the automatic news menu's). */
+function topCategories(cats: readonly Category[]): Category[] {
+  return cats
+    .filter((x) => x.isActive && !x.parentId)
+    .slice()
+    .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+}
+
+/**
+ * The automatic news menu as links to edit: Home, Latest, then each active
+ * top-level category (a section page's own path for Markets, IPOs,
+ * Commodities and Learn), at most 16.
+ */
+function automaticRail(cats: readonly Category[]): MenuLink[] {
+  const links: MenuLink[] = [];
+  const add = (label: string, target: MenuTarget) => {
+    const short = label.slice(0, LIST_RULES.newsRail.label[1]);
+    links.push({ id: newLinkId(links, short), label: short, target });
+  };
+  add('Home', { type: 'path', path: '/news' });
+  add('Latest', { type: 'path', path: '/news/latest' });
+  for (const x of topCategories(cats)) {
+    if (links.length >= LIST_RULES.newsRail.count[1]) break;
+    add(x.name, isLanding(x.slug) ? { type: 'path', path: `/news/${x.slug}` } : { type: 'category', slug: x.slug });
+  }
+  return links;
+}
 
 const within = (errPath: string, base: string) =>
   errPath === base || errPath.startsWith(`${base}.`) || errPath.startsWith(`${base}[`);
@@ -473,6 +502,7 @@ export function MenusEditor({ builtIn }: { builtIn: ChromeContent }) {
             <TabsList className="flex-wrap">
               <TabsTrigger value="header">{tabLabel('Header', tabProblems(['primary']))}</TabsTrigger>
               <TabsTrigger value="phone">{tabLabel('Phone menu', tabProblems(['drawerMore', 'drawerLegal']))}</TabsTrigger>
+              <TabsTrigger value="news">{tabLabel('News menu', tabProblems(['newsRail']))}</TabsTrigger>
               <TabsTrigger value="footer">{tabLabel('Footer', tabProblems(['footer']))}</TabsTrigger>
               <TabsTrigger value="notfound">{tabLabel('404 page', tabProblems(['notFound']))}</TabsTrigger>
             </TabsList>
@@ -519,6 +549,58 @@ export function MenusEditor({ builtIn }: { builtIn: ChromeContent }) {
                 </CardHeader>
                 <CardContent>
                   <LinkList base="drawerLegal" links={c.drawerLegal} rule={LIST_RULES.drawerLegal} ctx={ctx} onChange={(drawerLegal) => set({ ...c, drawerLegal })} />
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="news" className="mt-4">
+              <Card className="gap-4">
+                <CardHeader>
+                  <CardTitle className="text-base">News menu</CardTitle>
+                  <CardDescription>
+                    The row of links under the header on every news page, and the phone menu’s Sections. Leave it empty for the
+                    automatic menu: Home, Latest, then every category in the order set under Categories (new categories appear
+                    by themselves). A menu of your own shows exactly these links, in this order, and keeps one link to the news
+                    home (/news).
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {(c.newsRail ?? []).length === 0 ? (
+                    <div className="rounded-md border border-dashed p-3 text-sm">
+                      <p className="font-medium">Automatic menu</p>
+                      <p className="mt-1 text-muted-foreground">
+                        {['Home', 'Latest', ...topCategories(cats.data ?? []).map((x) => x.name)].join(' · ')}
+                      </p>
+                      {editable && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="mt-3"
+                          onClick={() => set({ ...c, newsRail: automaticRail(cats.data ?? []) })}
+                        >
+                          <Pin /> Make my own, starting from this
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <LinkList
+                        base="newsRail"
+                        links={c.newsRail ?? []}
+                        rule={LIST_RULES.newsRail}
+                        ctx={ctx}
+                        allowUrl={false}
+                        pinNews
+                        onChange={(newsRail) => set({ ...c, newsRail })}
+                      />
+                      {editable && (
+                        <Button type="button" variant="ghost" size="sm" onClick={() => set({ ...c, newsRail: [] })}>
+                          <RotateCcw /> Go back to the automatic menu
+                        </Button>
+                      )}
+                    </>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>

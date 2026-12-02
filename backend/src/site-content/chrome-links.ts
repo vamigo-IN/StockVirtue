@@ -6,6 +6,8 @@ export interface StoredChrome {
   primary: StoredMenuLink[];
   drawerMore: StoredMenuLink[];
   drawerLegal: StoredMenuLink[];
+  /** The news section menu; empty (or absent, before it existed) = automatic. */
+  newsRail?: StoredMenuLink[];
   footer: {
     columns: { key: string; title: string; links: StoredMenuLink[] }[];
     legalLine: string;
@@ -30,6 +32,7 @@ export function chromeLinks(c: StoredChrome): { where: string; link: StoredMenuL
   for (const l of c.primary ?? []) out.push({ where: 'Header', link: l });
   for (const l of c.drawerMore ?? []) out.push({ where: 'Menu → More', link: l });
   for (const l of c.drawerLegal ?? []) out.push({ where: 'Menu → legal row', link: l });
+  for (const l of c.newsRail ?? []) out.push({ where: 'News menu', link: l });
   for (const col of c.footer?.columns ?? []) {
     for (const l of col.links ?? []) out.push({ where: `Footer → ${col.title}`, link: l });
   }
@@ -90,6 +93,7 @@ export async function serveChrome(db: Db, c: StoredChrome) {
       primary: map(c.primary),
       drawerMore: map(c.drawerMore),
       drawerLegal: map(c.drawerLegal),
+      newsRail: map(c.newsRail ?? []),
     },
     footer: {
       columns: (c.footer?.columns ?? []).map((col) => ({ key: col.key, title: col.title, links: map(col.links) })),

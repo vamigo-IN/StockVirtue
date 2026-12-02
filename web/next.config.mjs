@@ -54,6 +54,14 @@ const nextConfig = {
           },
         ],
       },
+      {
+        // Android App Links (Digital Asset Links, from Play Console): Android
+        // and Google Play read public/.well-known/assetlinks.json to confirm
+        // the app com.vamigo.stockvirtue may open stockvirtue.com links.
+        // Served straight (no redirect), as JSON, cached for an hour.
+        source: '/.well-known/assetlinks.json',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=3600' }],
+      },
     ];
   },
 };

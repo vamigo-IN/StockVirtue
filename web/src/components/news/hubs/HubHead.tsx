@@ -2,20 +2,19 @@ import { MarketStatus } from '@/components/market/MarketStatus';
 import { ListingHead } from '@/components/news/listing/ListingHead';
 import s from '@/components/news/listing/listing.module.css';
 import { SubSections } from '@/components/news/ListingView';
-import { LANDING_PAGES, newsPath, type LandingSlug } from '@/news/routes';
-import type { CategoryContext } from '@/news/types';
+import { newsPath, type LandingSlug } from '@/news/routes';
+import type { NewsListing } from '@/news/types';
+import { hubChips, hubDescription, hubTitle } from './hub-copy';
 
-/** The hub's name: the CMS category name, else the LANDING_PAGES title. */
-export function hubTitle(slug: LandingSlug, category?: CategoryContext | null): string {
-  return category?.name || LANDING_PAGES[slug].title;
-}
+export { hubTitle } from './hub-copy';
 
 /**
  * The shared hub head (spec §5.10; W5): white and compact, on W0's
- * PageHead. Breadcrumbs (News / {title}); the H1 (`hub-1`): the CMS
- * category name, else the LANDING_PAGES title, with nothing above it but
- * the breadcrumbs (R1); the description (`standfirst`): the CMS
- * description, else the LANDING_PAGES text; the sub-sections as quiet
+ * PageHead. Breadcrumbs (News / {title}); the H1 (`hub-1`): the hub's name
+ * (hub-copy.ts: its own once staff picked its categories, else the CMS
+ * name of its own-slug category), with nothing above it but the
+ * breadcrumbs (R1); the description (`standfirst`) on the same rule; the
+ * categories it shows (several) or its category's sub-sections as quiet
  * links in a row (public-e2e: "Derivatives" on Markets); and, on Markets
  * and Commodities, a MarketStatus line on the right from 1024 px. On
  * Markets, the market calendar's quiet line sits under it (on its own row
@@ -24,12 +23,13 @@ export function hubTitle(slug: LandingSlug, category?: CategoryContext | null): 
  */
 export function HubHead({
   slug,
-  category,
+  listing,
   status = false,
   calendar,
 }: {
   slug: LandingSlug;
-  category?: CategoryContext | null;
+  /** The hub's listing (its `category` and `hub` contexts), if it loaded. */
+  listing?: Pick<NewsListing, 'category' | 'hub'> | null;
   /** The MarketStatus line (Markets and Commodities only). */
   status?: boolean;
   /**
@@ -38,12 +38,12 @@ export function HubHead({
    */
   calendar?: string | null;
 }) {
-  const title = hubTitle(slug, category);
-  const subs = category?.children ?? [];
+  const title = hubTitle(slug, listing);
+  const subs = hubChips(listing);
   return (
     <ListingHead
       title={title}
-      summary={category?.description || LANDING_PAGES[slug].description}
+      summary={hubDescription(slug, listing)}
       crumbs={[{ name: 'News', href: newsPath.home() }, { name: title }]}
     >
       {subs.length || status || calendar ? (

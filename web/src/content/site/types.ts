@@ -467,6 +467,12 @@ export type ChromeContent = {
   drawerMore: MenuLink[];
   /** The drawer's legal mini-row. */
   drawerLegal: MenuLink[];
+  /**
+   * The news section menu (the row under the news header, and the phone
+   * menu's Sections). Empty or absent: the automatic menu (Home, Latest,
+   * then every category in CMS order).
+   */
+  newsRail?: MenuLink[];
   footer: {
     /** Exactly four, keyed news, app, company, legal, in this order. */
     columns: ChromeFooterColumn[];

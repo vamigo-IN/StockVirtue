@@ -35,6 +35,9 @@ export const newsPath = {
   latest: (page = 1) =>
     page > 1 ? `/news/latest/page/${page}` : '/news/latest',
   article: (slug: string) => `/news/${slug}`,
+  /** A news section page (Markets, IPOs, Commodities, Learn) and its later pages. */
+  hub: (slug: LandingSlug, page = 1) =>
+    page > 1 ? `/news/${slug}/page/${page}` : `/news/${slug}`,
   category: (slug: string, page = 1) => {
     if (page === 1 && isLanding(slug)) return `/news/${slug}`;
     return page > 1

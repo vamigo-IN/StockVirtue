@@ -18,6 +18,7 @@ import { CookieConsentService } from '../site-content/cookie-consent.service';
 import { LegalRecordService } from '../site-content/legal-record.service';
 import { SiteContentCache } from '../site-content/site-content.cache';
 import {
+  adNetworks,
   badAdsTxtLine,
   badRobotsLine,
   readConfig,
@@ -303,6 +304,7 @@ export class SiteService {
       return {
         ...a,
         adsTxt: tidyLines(a.adsTxt),
+        otherNetworks: adNetworks(a.otherNetworks ?? current.ads.otherNetworks).join(', '),
         withoutConsent: a.withoutConsent ?? current.ads.withoutConsent,
       } as SiteConfig[G];
     }

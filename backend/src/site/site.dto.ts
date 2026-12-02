@@ -171,6 +171,16 @@ export class AdsDto {
 
   @IsString() @MaxLength(10_000) adsTxt!: string;
 
+  /** Older portals don't send it; the saved names then stay. */
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(300)
+  @Matches(/^[\p{L}\p{N} .,&'()+-]*$/u, {
+    message: 'Name the ad networks with letters, numbers and commas, e.g. "Media.net, Adsterra".',
+  })
+  otherNetworks?: string;
+
   /** Older portals don't send it; the saved choice then stays. */
   @IsOptional()
   @IsIn(ADS_WITHOUT_CONSENT)

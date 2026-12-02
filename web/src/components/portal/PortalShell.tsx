@@ -20,6 +20,7 @@ import {
   Link2,
   LogOut,
   MailCheck,
+  Megaphone,
   Menu,
   Newspaper,
   PanelsTopLeft,
@@ -201,6 +202,12 @@ const NAV: { title?: string; items: NavItem[] }[] = [
         label: 'Menus & footer',
         icon: PanelsTopLeft,
         permission: 'site.manage',
+      },
+      {
+        href: '/admin/ads',
+        label: 'Ads',
+        icon: Megaphone,
+        permission: 'ads.manage',
       },
       {
         href: '/admin/market',

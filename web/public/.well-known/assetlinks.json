@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.vamigo.stockvirtue",
+      "sha256_cert_fingerprints": [
+        "32:5F:D0:C0:C6:4E:CF:71:07:72:77:B7:C2:06:97:25:8B:66:64:E1:C6:1C:62:96:7E:44:A5:4D:C9:3D:49:6A"
+      ]
+    }
+  }
+]

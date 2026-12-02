@@ -194,17 +194,21 @@ export function deskMoves(movers: HomeMovers | null, snapshot: Snapshot, chartRe
 }
 
 /**
- * The real desk, or null when the data isn't there (the page then draws no
- * desk): the snapshot (gate on, licence not OFF), the Ridgeline with a
- * usable Nifty 50 series (else its first series), and at least three
- * watchlist rows.
+ * The chart's year as the browser needs it to redraw the desk live: the
+ * daily closes with gaps carried forward (oldest first), their IST dates,
+ * and the series' newest price when the page was made.
  */
-export function realDesk(
-  snapshot: Snapshot | null,
-  ridge: RidgeData | null,
-  movers: HomeMovers | null = null,
-): RealDesk | null {
-  if (!snapshot || snapshot.right === 'OFF' || !ridge || !ridge.series.length) return null;
+export type DeskSeries = {
+  ref: string;
+  name: string;
+  values: number[];
+  dates: string[];
+  tip: { ltp: number; changePct: number | null; label: DataLabel; asOf: string };
+};
+
+/** The Ridgeline's Nifty 50 series (else its first) as a DeskSeries; null without a usable one. */
+export function deskSeries(ridge: RidgeData | null): DeskSeries | null {
+  if (!ridge || !ridge.series.length) return null;
   const series = ridge.series.find((s) => s.ref === 'NSE:NIFTY') ?? ridge.series[0];
   const values: number[] = [];
   const dates: string[] = [];
@@ -219,6 +223,54 @@ export function realDesk(
   });
   const tip = series.tip;
   if (!tip || !values.length) return null;
+  return {
+    ref: series.ref,
+    name: series.name,
+    values,
+    dates,
+    tip: { ltp: tip.ltp, changePct: tip.changePct ?? null, label: tip.label, asOf: tip.asOf },
+  };
+}
+
+/** The series' newest price: the snapshot's own quote for it when that is at least as new. */
+function tipOf(series: DeskSeries, snapshot: Snapshot): DeskSeries['tip'] {
+  const q = snapshot.instruments.find((x) => x.ref === series.ref);
+  if (q && priced(q) && Date.parse(q.asOf) >= Date.parse(series.tip.asOf)) {
+    return { ltp: q.ltp, changePct: q.changePct ?? null, label: q.label, asOf: q.asOf };
+  }
+  return series.tip;
+}
+
+/**
+ * The real desk, or null when the data isn't there (the page then draws no
+ * desk): the snapshot (gate on, licence not OFF), the Ridgeline with a
+ * usable Nifty 50 series (else its first series), and at least three
+ * watchlist rows.
+ */
+export function realDesk(
+  snapshot: Snapshot | null,
+  ridge: RidgeData | null,
+  movers: HomeMovers | null = null,
+): RealDesk | null {
+  return buildDesk(snapshot, deskSeries(ridge), movers);
+}
+
+/**
+ * The desk from a snapshot, the chart's series and the movers: on the
+ * server for the page, and in the browser again with every streamed
+ * snapshot and movers refresh (Desk.tsx), so it follows the market live.
+ * The chart's last point is the snapshot's own quote for its index when
+ * that is newer than the page's.
+ */
+export function buildDesk(
+  snapshot: Snapshot | null,
+  series: DeskSeries | null,
+  movers: HomeMovers | null = null,
+): RealDesk | null {
+  if (!snapshot || snapshot.right === 'OFF' || !series) return null;
+  const tip = tipOf(series, snapshot);
+  const values = series.values.slice();
+  const dates = series.dates.slice();
   const tipDay = istDate(tip.asOf);
   if (tipDay && tipDay > dates[dates.length - 1]) {
     values.push(tip.ltp);

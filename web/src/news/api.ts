@@ -1,6 +1,7 @@
 import 'server-only';
 import { API_V1, backendHeaders, type ClientInfo } from '@/portal/backend';
 import { breakingNow, expireBreaking } from './breaking';
+import type { LandingSlug } from './routes';
 import type {
   HomeSection,
   NewsArticle,
@@ -143,6 +144,41 @@ export async function getListing(params: {
     ),
     null,
   );
+  return listing && { ...listing, items: current(listing.items) };
+}
+
+/**
+ * A news section page's stories (/news/markets, /news/ipo…): the categories
+ * staff picked for it in the portal (News homepage › Section pages), newest
+ * first, or most read with `sort: 'trending'`. An API from before section
+ * pages answers 400 to `hub`: then the category with the hub's own slug, as
+ * these pages showed before.
+ */
+export async function getHubListing(
+  hub: LandingSlug,
+  params: { page?: number; limit?: number; sort?: 'trending' } = {},
+): Promise<NewsListing | null> {
+  if ((params.page ?? 1) > MAX_PAGE) return null;
+  const ask = async (): Promise<NewsListing | null> => {
+    try {
+      return await orNull(
+        get<NewsListing>(
+          query({
+            hub,
+            sort: params.sort,
+            limit: params.limit ?? PAGE_SIZE,
+            page: params.page,
+          }),
+        ),
+      );
+    } catch (err) {
+      if (err instanceof Error && err.message.includes(' answered 400 ')) {
+        return getListing({ category: hub, ...params });
+      }
+      throw err;
+    }
+  };
+  const listing = await emptyAtBuild(ask(), null);
   return listing && { ...listing, items: current(listing.items) };
 }
 

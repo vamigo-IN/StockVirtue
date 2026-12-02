@@ -6,7 +6,7 @@ import type { Screen } from '@/content/screens';
 import type { HomeContent } from '@/content/site/types';
 import { fmtCaptureDate } from '../screens';
 import { Desk } from './Desk';
-import type { RealDesk } from './desk-model';
+import type { DeskSeries, HomeMovers, RealDesk } from './desk-model';
 import { Shield } from './parts';
 import e from './et.module.css';
 
@@ -48,7 +48,11 @@ export function HeroBand({
 }: {
   content: HomeContent['hero'];
   playUrl: string;
-  desk: RealDesk | null;
+  /**
+   * The real desk as the server drew it, with what the browser needs to
+   * keep it live (the chart's series, the server's movers); null: none.
+   */
+  desk: { desk: RealDesk; series: DeskSeries; movers: HomeMovers | null } | null;
   /** The owner's screenshot, only when there is no real desk. */
   homeScreen: Screen | null;
 }) {
@@ -89,7 +93,7 @@ export function HeroBand({
         </div>
         {desk ? (
           <div className={e.deskWrap}>
-            <Desk desk={desk} playUrl={playUrl} />
+            <Desk desk={desk.desk} series={desk.series} movers={desk.movers} playUrl={playUrl} />
           </div>
         ) : homeScreen ? (
           <div className={e.deskWrap}>

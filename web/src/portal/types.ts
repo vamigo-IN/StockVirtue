@@ -210,6 +210,8 @@ export interface SiteConfigData {
     adsenseClient: string;
     autoAds: boolean;
     adsTxt: string;
+    /** Other ad networks used in the ad places, comma-separated names. */
+    otherNetworks?: string;
     withoutConsent: 'non_personalised' | 'off';
   };
   privacy: {
@@ -515,6 +517,41 @@ export interface HomeSectionConfig {
   title: string;
   limit?: number;
   categorySlug?: string;
+}
+
+/** The news section pages and the categories each shows (News homepage › Section pages). */
+export interface NewsHubsView {
+  hubs: {
+    slug: 'markets' | 'ipo' | 'commodities' | 'education';
+    title: string;
+    path: string;
+    /** Category ids, in order; empty = the category with the hub's own slug. */
+    categoryIds: string[];
+  }[];
+  /** 0 until first saved. */
+  version: number;
+  updatedAt: string | null;
+  updatedBy: { id: string; displayName: string } | null;
+  categories: {
+    id: string;
+    slug: string;
+    name: string;
+    isActive: boolean;
+    parent: { id: string; name: string } | null;
+    stories: number;
+  }[];
+  maxPerHub: number;
+}
+
+/** The news pages' ad places (portal › Ads). */
+export interface AdPlacementsView {
+  placements: import('@/ads/placements').AdPlacement[];
+  /** 0 until first saved. */
+  version: number;
+  updatedAt: string | null;
+  updatedBy: { id: string; displayName: string } | null;
+  /** Whether this person may save ads with their own code (settings.code_injection). */
+  canEditCode: boolean;
 }
 
 export interface HomepageView {

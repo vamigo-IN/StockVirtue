@@ -4,7 +4,7 @@ import { Container } from '@/components/public/Container';
 import { cn } from '@/lib/utils';
 import { calendarLine } from '@/market/calendar';
 import { getMarketStatus, getSnapshot } from '@/market/server';
-import { getListing } from '@/news/api';
+import { getHubListing } from '@/news/api';
 import { HubHead, hubTitle } from './HubHead';
 import { HubStories } from './HubStories';
 import h from './hubs.module.css';
@@ -35,13 +35,12 @@ const NIFTY_50 = 'Nifty 50';
  */
 export async function MarketsHub() {
   const [listing, trending, snapshot, marketStatus] = await Promise.all([
-    getListing({ category: 'markets', page: 1 }),
-    getListing({ category: 'markets', sort: 'trending', limit: 5 }),
+    getHubListing('markets', { page: 1 }),
+    getHubListing('markets', { sort: 'trending', limit: 5 }),
     getSnapshot(),
     getMarketStatus(),
   ]);
-  const category = listing?.category;
-  const title = hubTitle('markets', category);
+  const title = hubTitle('markets', listing);
   const curated = snapshot?.instruments ?? [];
   const nameOf = (ref: string) => curated.find((q) => q.ref === ref)?.name;
   const compare = COMPARE.filter((ref) => curated.some((q) => q.ref === ref && q.kind === 'INDEX'));
@@ -52,7 +51,7 @@ export async function MarketsHub() {
     <>
       <HubHead
         slug="markets"
-        category={category}
+        listing={listing}
         status
         calendar={calendarLine(marketStatus)}
       />

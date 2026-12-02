@@ -66,6 +66,17 @@ export interface NewsListing extends NewsPage {
   category?: CategoryContext;
   tag?: { slug: string; name: string };
   author?: AuthorContext;
+  /**
+   * A section page's listing (`hub=`): the categories staff picked for it,
+   * in their order (`configured` false while nobody has picked, when the
+   * category with the hub's own slug stands in). With exactly one, its
+   * full `category` context comes too.
+   */
+  hub?: {
+    slug: string;
+    configured: boolean;
+    categories: { slug: string; name: string }[];
+  };
 }
 
 export interface StockListing extends NewsPage {
