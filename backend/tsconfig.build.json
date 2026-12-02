@@ -1,4 +1,8 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["node_modules", "test", "dist", "scripts", "**/*spec.ts"]
+  "compilerOptions": {
+    "rootDir": "./src",
+    "types": ["node"]
+  },
+  "exclude": ["node_modules", "test", "dist", "scripts", "prisma.config.ts", "**/*spec.ts"]
 }

@@ -38,7 +38,9 @@ const CATEGORY_VIEW = {
   },
 } satisfies Prisma.NewsCategorySelect;
 
-type CategoryRow = Prisma.NewsCategoryGetPayload<{ select: typeof CATEGORY_VIEW }>;
+type CategoryRow = Prisma.NewsCategoryGetPayload<{
+  select: typeof CATEGORY_VIEW;
+}>;
 
 const view = (c: CategoryRow): HubCategoryView => ({
   slug: c.slug,
@@ -141,7 +143,12 @@ export class NewsHubsService {
       if (dto.version === 0) {
         try {
           await tx.siteConfig.create({
-            data: { key: HUBS_KEY, value, version: 1, updatedById: actor.staffId },
+            data: {
+              key: HUBS_KEY,
+              value,
+              version: 1,
+              updatedById: actor.staffId,
+            },
           });
         } catch (err) {
           if (
@@ -155,7 +162,11 @@ export class NewsHubsService {
       } else {
         const res = await tx.siteConfig.updateMany({
           where: { key: HUBS_KEY, version: dto.version },
-          data: { value, version: { increment: 1 }, updatedById: actor.staffId },
+          data: {
+            value,
+            version: { increment: 1 },
+            updatedById: actor.staffId,
+          },
         });
         if (res.count === 0) throw new ConflictException(STALE);
       }
@@ -165,8 +176,8 @@ export class NewsHubsService {
           action: 'site.hubs.update',
           entityType: 'SiteConfig',
           entityId: HUBS_KEY,
-          before: { hubs: before.config } as unknown as Prisma.InputJsonValue,
-          after: { hubs: next } as unknown as Prisma.InputJsonValue,
+          before: { hubs: before.config },
+          after: { hubs: next },
           ...client,
         },
         tx,

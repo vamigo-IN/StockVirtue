@@ -86,7 +86,7 @@ import {
       isGlobal: true,
       load: [configuration],
       validationSchema,
-      validationOptions: { abortEarly: false },
+      validationOptions: { libraryOptions: { abortEarly: false } },
       cache: true,
     }),
     PrismaModule,

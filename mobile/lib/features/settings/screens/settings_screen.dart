@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/preferences.dart';
@@ -191,14 +191,18 @@ class _SettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+    // A Material, not a coloured Container: the rows' ink ripples paint on
+    // the nearest Material, which a coloured box would cover (Flutter 3.50
+    // asserts on it). Same colour, corners and hairline as before.
+    return Material(
+      color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
+        side: BorderSide(
           color: scheme.outlineVariant.withValues(alpha: 0.3),
         ),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(children: children),
     );
   }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A curated reference of the terms that come up in this app — order types,
 /// option greeks, F&O jargon, technical-indicator names. Entirely static

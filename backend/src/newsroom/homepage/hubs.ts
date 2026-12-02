@@ -7,7 +7,12 @@ import { Prisma } from '@prisma/client';
  * that page … 1 or more"). Until someone picks, a hub shows the category
  * whose slug is the hub's own (the behaviour before), else no stories.
  */
-export const HUB_SLUGS = ['markets', 'ipo', 'commodities', 'education'] as const;
+export const HUB_SLUGS = [
+  'markets',
+  'ipo',
+  'commodities',
+  'education',
+] as const;
 export type HubSlug = (typeof HUB_SLUGS)[number];
 
 /** Their names, as the website's menus and headings use them. */
@@ -34,8 +39,7 @@ export const EMPTY_HUBS: HubsConfig = {
   education: [],
 };
 
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isHubSlug = (v: unknown): v is HubSlug =>
   typeof v === 'string' && (HUB_SLUGS as readonly string[]).includes(v);
@@ -44,7 +48,9 @@ export const isHubSlug = (v: unknown): v is HubSlug =>
  * A saved value → the config the site can trust: per hub, unique category
  * ids (uuids), at most MAX_HUB_CATEGORIES; anything malformed is dropped.
  */
-export function parseHubs(raw: Prisma.JsonValue | null | undefined): HubsConfig {
+export function parseHubs(
+  raw: Prisma.JsonValue | null | undefined,
+): HubsConfig {
   const src =
     raw && typeof raw === 'object' && !Array.isArray(raw)
       ? ((raw as { hubs?: unknown }).hubs ?? null)

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/company_names.dart';
@@ -121,10 +121,10 @@ class _WatchlistDetailScreenState
   }
 
   Future<void> _reorder(Watchlist wl, int oldIndex, int newIndex) async {
-    // ReorderableListView's quirk: newIndex is "where the item should land
-    // after removal", so > oldIndex needs decrementing.
+    // From ReorderableListView.onReorderItem: newIndex is already the
+    // item's final position once it is removed from oldIndex (the old
+    // onReorder's "decrement when moving down" is done for us).
     final next = List<WatchlistItem>.from(_optimisticOrder ?? wl.items);
-    if (newIndex > oldIndex) newIndex -= 1;
     final moved = next.removeAt(oldIndex);
     next.insert(newIndex, moved);
     setState(() => _optimisticOrder = next);
@@ -339,7 +339,7 @@ class _ItemList extends ConsumerWidget {
         // don't accidentally lift a row mid-selection.
         buildDefaultDragHandles: !selectMode,
         itemCount: items.length,
-        onReorder: onReorder,
+        onReorderItem: onReorder,
         itemBuilder: (context, i) {
           final item = items[i];
           final initialQuote = quotes.value?.quotes[item.key];

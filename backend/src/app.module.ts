@@ -1,8 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
+import { AppThrottlerGuard } from './common/app-throttler.guard';
 import { AppService } from './app.service';
 import configuration from './config/configuration';
 import { validationSchema } from './config/validation.schema';
@@ -53,11 +54,12 @@ import { NoticeGateModule } from './privacy/notice-gate.module';
       isGlobal: true,
       load: [configuration],
       validationSchema,
-      validationOptions: { abortEarly: false },
+      validationOptions: { libraryOptions: { abortEarly: false } },
       cache: true,
     }),
-    // Baseline per-IP rate limit on every HTTP route (defence-in-depth on top
-    // of the tight per-endpoint OTP/login throttles). 300 requests / 60s is
+    // Baseline per-IP rate limit on every HTTP route, and per account on
+    // socket messages (defence-in-depth on top of the tight per-endpoint
+    // OTP/login throttles). 300 requests / 60s is
     // generous for normal client polling but caps abuse / token-spray. NOTE:
     // in-memory storage — switch to a Redis throttler store for multi-instance.
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
@@ -111,8 +113,9 @@ import { NoticeGateModule } from './privacy/notice-gate.module';
   controllers: [AppController],
   providers: [
     AppService,
-    // Apply the throttler to every HTTP route.
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Apply the throttler to every HTTP route and socket message (counted
+    // per account on sockets: see AppThrottlerGuard).
+    { provide: APP_GUARD, useClass: AppThrottlerGuard },
   ],
 })
 export class AppModule {}

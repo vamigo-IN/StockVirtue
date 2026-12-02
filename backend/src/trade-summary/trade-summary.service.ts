@@ -557,9 +557,18 @@ export class TradeSummaryService {
 /** Prisma's "can't reach / lost / timed out" errors. */
 const PRISMA_TRANSIENT = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024']);
 
+/**
+ * The same, as Prisma 7's pg driver adapter reports some of them: a raw query
+ * that can't reach the database fails as P2010 with this text, and a full
+ * connection pool fails with pg's own message (no Prisma code).
+ */
+const DB_UNREACHABLE =
+  /Can't reach database server|timeout exceeded when trying to connect|Connection terminated/i;
+
 /** Redis or the database was unreachable: worth retrying the whole run. */
 export function isTransient(err: unknown): boolean {
   if (isConnectionError(err)) return true;
+  if (DB_UNREACHABLE.test((err as Error | null)?.message ?? '')) return true;
   const e = err as { code?: string; name?: string } | null;
   return (
     !!e &&

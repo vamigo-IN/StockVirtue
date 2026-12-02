@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// StockVirtue design tokens — one source of truth for spacing, radii,
 /// motion and the market (gain/loss) palette, so screens stop hard-coding

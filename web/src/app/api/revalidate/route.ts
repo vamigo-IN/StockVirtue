@@ -76,7 +76,8 @@ export async function POST(req: NextRequest) {
     return reply(400, 'Body must be JSON.');
   }
   const refreshed = Array.isArray(tags) ? [...new Set(tags.filter(isAllowedTag))] : [];
-  for (const tag of refreshed) revalidateTag(tag);
+  // Next 16: expire now (as before), not stale-while-revalidate.
+  for (const tag of refreshed) revalidateTag(tag, { expire: 0 });
   return NextResponse.json(
     { revalidated: refreshed, at: Date.now() },
     { headers: { 'cache-control': 'no-store' } },

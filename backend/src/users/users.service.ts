@@ -4,6 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Prisma, User } from '@prisma/client';
+import { uniqueViolationTargets } from '../common/prisma-errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { referralCodeFromUserId } from './referral-code';
 
@@ -206,10 +207,11 @@ export class UsersService {
         err instanceof Prisma.PrismaClientKnownRequestError &&
         err.code === 'P2002'
       ) {
-        const target = (err.meta?.target as string[] | undefined)?.join(',');
-        const field = target?.includes('phone')
+        // Field names (Prisma 6) or the index, e.g. "users_phone_key" (7).
+        const target = uniqueViolationTargets(err).join(',');
+        const field = target.includes('phone')
           ? 'mobile number'
-          : target?.includes('emailAlias')
+          : target.includes('emailAlias')
             ? 'email'
             : 'detail';
         throw new ConflictException(

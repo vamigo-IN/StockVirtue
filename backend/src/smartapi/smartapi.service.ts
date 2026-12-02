@@ -5,11 +5,11 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { authenticator } from 'otplib';
 import { AxiosError } from 'axios';
 import { AppConfig, SmartApiConfig } from '../config/configuration';
 import { RedisService } from '../redis/redis.service';
 import { SmartApiClient } from './smartapi.client';
+import { totp } from './totp';
 import {
   currentBrokerLane,
   RateBucket,
@@ -106,7 +106,7 @@ export class SmartApiService implements OnModuleInit {
   }
 
   generateTotp(): string {
-    return authenticator.generate(this.cfg.totpSecret);
+    return totp(this.cfg.totpSecret);
   }
 
   async getStatus(): Promise<SessionStatus> {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Real-time trading information sourced from SmartAPI's FULL-mode snapshot
 /// (volume, avg price, OI for F&O, total buy/sell quantity, lot/tick size).
