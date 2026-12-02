@@ -5,7 +5,7 @@ contact and the legal pages), the public **news site** at `/news`, and the
 **newsroom portal** at `/admin` (staff sign-in, team and roles, app-user
 moderation, website settings, the pages and menus editors, audit log, and the
 editorial desk: articles, review queue, media library, categories and tags,
-news homepage). Built with **Next.js 15 (App Router) + TypeScript**, rendered
+news homepage). Built with **Next.js 16 (App Router) + TypeScript**, rendered
 on the server (static or ISR) for SEO. Public pages share one stylesheet and
 use client navigation; only links into `/admin` are full page loads. `/admin`
 keeps its own Tailwind CSS v4 stylesheet (`portal.css`), so the two never mix.
@@ -141,7 +141,7 @@ npm install
 npm run dev                      # http://localhost:3001
 npm run build && npm run start   # production, also on port 3001
 ANALYZE=true npm run build       # also writes bundle reports to .next/analyze/
-npx tsc --noEmit --incremental false -p tsconfig.json   # type check (next lint has no config here)
+npm run typecheck                # type check (Next 16 dropped next lint; no ESLint config here)
 ```
 
 In a shared working tree, run the dev server as

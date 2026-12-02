@@ -206,7 +206,8 @@ async function handle(req: NextRequest, ctx: Ctx) {
     req.method === 'PUT' &&
     upstream.ok
   ) {
-    revalidateTag(SETTINGS_TAG);
+    // Next 16: expire now (as before), not stale-while-revalidate.
+    revalidateTag(SETTINGS_TAG, { expire: 0 });
     revalidatePath('/', 'layout');
   }
   return res;
