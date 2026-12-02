@@ -14,7 +14,9 @@ import '../../../widgets/ui/skeletons.dart';
 import '../../symbol/screens/symbol_detail_screen.dart';
 import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
+import '../market_calendar_text.dart';
 import '../market_repository.dart';
+import 'market_calendar_screen.dart';
 
 final _commoditiesProvider =
     FutureProvider.autoDispose<List<CommodityQuote>>((ref) {
@@ -161,16 +163,24 @@ class _CommoditiesScreenState extends ConsumerState<CommoditiesScreen> {
   }
 }
 
-class _SessionHero extends StatelessWidget {
+/// MCX's session today from the live market calendar (evening-only on an
+/// equity holiday, a special session's times, closed on a holiday). Taps
+/// through to the market calendar.
+class _SessionHero extends ConsumerWidget {
   const _SessionHero();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final m = context.market;
     final t = Theme.of(context).textTheme;
-    final open = isMarketOpen(null, 'MCX');
-    final close = commodityCloseLabel();
+    final open = ref.watch(exchangeStateProvider('MCX')).isOpen;
+    final hours = todayHoursText(
+      ref.watch(marketCalendarProvider),
+      marketMomentOf(ref),
+      MarketSegment.mcx,
+    );
     return AppCard(
+      onTap: () => openMarketCalendar(context),
       gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
@@ -202,7 +212,7 @@ class _SessionHero extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Live MCX prices · trade by the unit · 09:00–$close IST',
+                  'Live MCX prices · trade by the unit · $hours',
                   style: t.bodySmall?.copyWith(
                     color: Colors.white.withValues(alpha: 0.75),
                   ),

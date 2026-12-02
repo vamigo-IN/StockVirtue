@@ -4,6 +4,7 @@ import { SmartApiModule } from '../smartapi/smartapi.module';
 import { TicksModule } from '../ticks/ticks.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { PnlModule } from '../pnl/pnl.module';
 import { AchievementsModule } from '../achievements/achievements.module';
 import { AutoSquareService } from './auto-square.service';
 import { CloseReminderService } from './close-reminder.service';
@@ -20,6 +21,7 @@ import { OrdersService } from './orders.service';
     forwardRef(() => TicksModule),
     NotificationsModule,
     AchievementsModule,
+    PnlModule,
   ],
   controllers: [OrdersController],
   providers: [

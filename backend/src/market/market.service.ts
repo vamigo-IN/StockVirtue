@@ -21,6 +21,7 @@ import {
 } from '../common/margin';
 import { CAP_LISTS, CapSegment } from './cap-segments';
 import { CompanyDirectoryService } from './company-directory.service';
+import { INDEX_ALIASES, unavailableIndex } from './index-aliases';
 import { nearestTradingExpiry, strikesAround } from './option-chain-near';
 import { ScripMasterService } from './scrip-master.service';
 import { Instrument } from './scrip-master.types';
@@ -68,6 +69,9 @@ const MARKET_DATA_LOADING =
   'Market data is still loading. Please try again in a few seconds.';
 
 function notFoundMessage(symbol: string, exchange: string): string {
+  // An index the app lists that Angel has no row for (index-aliases.ts).
+  const missing = unavailableIndex(symbol, exchange);
+  if (missing) return `${missing.name}: ${missing.reason.toLowerCase()}.`;
   return `We couldn't find "${symbol}" on ${exchange}. It may have been delisted or renamed.`;
 }
 
@@ -170,10 +174,21 @@ export class MarketService {
     const qWords = q.split(/\s+/).filter(Boolean);
 
     const candidates = new Map<string, Instrument>();
-    for (const inst of this.scripMaster.searchInstruments(q, exchange, 400)) {
+    for (const found of this.scripMaster.searchInstruments(q, exchange, 400)) {
+      const inst = this.searchRow(found);
       candidates.set(`${inst.exchange}:${inst.token}`, inst);
     }
     const aliased = new Set<string>();
+    // The app's own index names ("NIFTYIT" finds NIFTY IT; index-aliases.ts),
+    // listed as Angel's index row.
+    for (const a of q.length >= 3 ? INDEX_ALIASES : []) {
+      if (a.exchange !== exchange || !a.symbol.startsWith(q)) continue;
+      const alias = this.scripMaster.getInstrument(a.symbol, exchange);
+      const inst = alias && this.scripMaster.getByToken(exchange, alias.token);
+      if (!inst || candidates.has(`${inst.exchange}:${inst.token}`)) continue;
+      candidates.set(`${inst.exchange}:${inst.token}`, inst);
+      aliased.add(inst.token);
+    }
     if (exchange === 'NSE' || exchange === 'BSE') {
       for (const hit of this.directory.matchByName(q, 60)) {
         const inst = this.scripMaster.getEquity(hit.symbol, exchange);
@@ -194,8 +209,10 @@ export class MarketService {
 
     const scored: { inst: Instrument; score: number }[] = [];
     for (const inst of candidates.values()) {
+      // An index's code row ranks as the index it stands for.
+      const row = this.scripMaster.indexTwin(inst) ?? inst;
       const ticker = inst.name.toUpperCase();
-      const company = this.companyNameOf(inst)?.toUpperCase() ?? '';
+      const company = this.companyNameOf(row)?.toUpperCase() ?? '';
       const companyWords = company.split(/[\s\-&().,/]+/).filter(Boolean);
       let score = 0;
       if (ticker === q) score = 1000;
@@ -212,12 +229,12 @@ export class MarketService {
       if (score === 0) continue;
       score += CAP_BOOST.get(ticker) ?? 0;
 
-      const series = nseSeriesOf(inst);
+      const series = nseSeriesOf(row);
       if (series !== null) {
         if (!EQUITY_SERIES.has(series)) score -= 600;
         else if (series !== 'EQ') score -= 5;
       }
-      if (inst.instrumentType === 'AMXIDX' || inst.instrumentType === 'INDEX') {
+      if (row.instrumentType === 'AMXIDX' || row.instrumentType === 'INDEX') {
         score += 15; // indices are what users usually mean by "nifty"
       }
       if (score > 0) scored.push({ inst, score });
@@ -353,13 +370,21 @@ export class MarketService {
       throw new ServiceUnavailableException(MARKET_DATA_LOADING);
     }
     const resolved: { inst: Instrument }[] = [];
+    // Indices the app lists that Angel has no row for: named, with why.
+    const unavailable: NonNullable<ReturnType<typeof unavailableIndex>>[] = [];
     for (const raw of symbols) {
       const inst = this.scripMaster.getInstrument(raw, exchange);
       if (inst) resolved.push({ inst });
+      else {
+        const missing = unavailableIndex(raw, exchange);
+        if (missing) unavailable.push(missing);
+      }
     }
     const tokensByExchange: Record<string, string[]> = {};
     for (const { inst } of resolved) {
-      (tokensByExchange[inst.exchange] ??= []).push(inst.token);
+      const tokens = (tokensByExchange[inst.exchange] ??= []);
+      // Two names can be one index ("BSE100" and "S&P BSE 100").
+      if (!tokens.includes(inst.token)) tokens.push(inst.token);
     }
     const byKey = new Map<string, MultiQuoteFetchedLike>();
     for (const [ex, tokens] of Object.entries(tokensByExchange)) {
@@ -395,6 +420,7 @@ export class MarketService {
           };
         })
         .filter((q) => q.ltp !== null),
+      ...(unavailable.length ? { unavailable } : {}),
       fetchedAt: new Date().toISOString(),
     };
   }
@@ -574,6 +600,27 @@ export class MarketService {
       throw new ServiceUnavailableException(MARKET_DATA_LOADING);
     }
     const inst = this.scripMaster.getInstrument(symbol, exchange);
+    // An index the app lists that Angel has no row for: an empty chart and
+    // the reason, which the app shows as "chart unavailable" (no retrying).
+    const missing = inst ? null : unavailableIndex(symbol, exchange);
+    if (missing) {
+      return {
+        symbol: missing.symbol,
+        tradingsymbol: null,
+        exchange: missing.exchange,
+        symboltoken: null,
+        interval,
+        candles: [] as {
+          t: string;
+          o: number;
+          h: number;
+          l: number;
+          c: number;
+          v: number;
+        }[],
+        reason: missing.reason,
+      };
+    }
     if (!inst) {
       throw new NotFoundException(
         notFoundMessage(symbol, exchange),
@@ -1083,16 +1130,39 @@ export class MarketService {
   }
 
   private toListItem(i: Instrument) {
+    // An index's code row (NSE 26000 "NIFTY") is listed as that index.
+    const index = this.scripMaster.indexTwin(i);
     return {
       symbol: i.name,
       tradingsymbol: i.symbol,
       symboltoken: i.token,
       exchange: i.exchange,
-      type: instrumentTypeLabel(i),
-      companyName: this.companyNameOf(i),
+      type: instrumentTypeLabel(index ?? i),
+      companyName: this.companyNameOf(index ?? i),
       lotSize: i.lotSize,
       tickSize: i.tickSize,
     };
+  }
+
+  /**
+   * One search row per index. Angel lists each F&O index twice, an index
+   * row and a share-typed code row (ScripMasterService.indexTwin): both
+   * become the row the index's name resolves to, the one /market/quotes
+   * and the tick socket use, so a result's token matches its live ticks.
+   */
+  private searchRow(inst: Instrument): Instrument {
+    const index =
+      this.scripMaster.indexTwin(inst) ??
+      (inst.instrumentType === 'AMXIDX' || inst.instrumentType === 'INDEX'
+        ? inst
+        : null);
+    if (!index) return inst;
+    const named = this.scripMaster.getInstrument(index.name, index.exchange);
+    const same =
+      named &&
+      (named.token === index.token ||
+        this.scripMaster.indexTwin(named)?.token === index.token);
+    return same ? named : inst;
   }
 }
 

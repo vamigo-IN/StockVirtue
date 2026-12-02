@@ -1,8 +1,9 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, ShieldCheck, Trash2 } from 'lucide-react';
+import { Download, Send, ShieldCheck, Trash2 } from 'lucide-react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -42,6 +43,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { api, errorMessage } from '@/portal/api';
+import { emailStatusLabel, followEmail } from '@/portal/email-delivery';
 import { formatDate, formatDateTime } from '@/portal/format';
 import type {
   PrivacyRequestsPage,
@@ -85,6 +87,50 @@ const isOpen = (r: PrivacyRequestView) =>
 const overdue = (r: PrivacyRequestView) =>
   isOpen(r) && new Date(r.dueAt).getTime() < Date.now();
 
+/** The last email sent about the request, and Resend when it failed. */
+function LastEmail({
+  request: r,
+  onResend,
+}: {
+  request: PrivacyRequestView;
+  onResend: (id: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const e = r.lastEmail;
+  if (!e) return null;
+  const failed = e.status === 'failed' || e.status === 'dropped';
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-2 text-xs',
+        failed ? 'text-destructive' : 'text-muted-foreground',
+      )}
+    >
+      <span>
+        {e.label}: {emailStatusLabel(e.status, e.attempts)}
+        {failed && e.lastError ? ` (${e.lastError})` : ''}
+      </span>
+      {failed && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onResend(r.id);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <Send /> {busy ? 'Sending…' : 'Resend email'}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function RequestStatus({ status }: { status: PrivacyRequestStatus }) {
   return (
     <Badge
@@ -105,7 +151,9 @@ function RequestStatus({ status }: { status: PrivacyRequestStatus }) {
 export function PrivacyRequestsView() {
   const [status, setStatus] = useState<string>('open');
   const [type, setType] = useState<string>('all');
-  const [openId, setOpenId] = useState<string | null>(null);
+  // ?request=<id>: where an alert about a failed answer email leads.
+  const params = useSearchParams();
+  const [openId, setOpenId] = useState<string | null>(params.get('request'));
   const query = {
     ...(status === 'overdue'
       ? { overdue: 'true' }
@@ -118,11 +166,23 @@ export function PrivacyRequestsView() {
     queryKey: ['privacy-requests', status, type],
     queryFn: () =>
       api<PrivacyRequestsPage>('staff/privacy/requests', { query }),
+    // Follows a queued answer email to delivered or failed.
+    refetchInterval: (q) =>
+      q.state.data?.items.some((i) => i.lastEmail?.status === 'queued')
+        ? 15_000
+        : false,
   });
   const items = (list.data?.items ?? []).filter(
     (r) => status !== 'open' || isOpen(r),
   );
-  const selected = list.data?.items.find((r) => r.id === openId) ?? null;
+  const inList = list.data?.items.find((r) => r.id === openId) ?? null;
+  // A request opened from a link may not be in this filter's page.
+  const single = useQuery({
+    queryKey: ['privacy-requests', 'one', openId],
+    queryFn: () => api<PrivacyRequestView>(`staff/privacy/requests/${openId}`),
+    enabled: !!openId && !!list.data && !inList,
+  });
+  const selected = inList ?? (openId ? (single.data ?? null) : null);
 
   return (
     <>
@@ -269,22 +329,59 @@ function RequestSheet({
   const refresh = () =>
     void qc.invalidateQueries({ queryKey: ['privacy-requests'] });
 
+  /**
+   * Follows the email this request just sent (the answer or the deletion
+   * notice): "Email queued", then "Delivered" or "Couldn't deliver" + Resend.
+   */
+  function follow(saved: PrivacyRequestView, what: string) {
+    if (saved.emailFailed) {
+      toast.error(`${what}: the email couldn’t be sent.`, {
+        duration: Infinity,
+        action: { label: 'Resend', onClick: () => void resend(saved.id) },
+      });
+      return;
+    }
+    followEmail(saved.lastEmail, {
+      what,
+      onSettled: refresh,
+      resend: () => void resend(saved.id),
+    });
+  }
+
+  /** Sends the request's last email again, built afresh from the request. */
+  async function resend(id: string) {
+    try {
+      const saved = await api<PrivacyRequestView>(
+        `staff/privacy/requests/${id}/resend-email`,
+        { method: 'POST' },
+      );
+      refresh();
+      follow(saved, `Email about ${saved.reference}`);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+
   async function update(status: PrivacyRequestStatus) {
     if (!r) return;
     setBusy(true);
     try {
-      await api(`staff/privacy/requests/${r.id}`, {
-        method: 'PATCH',
-        body: {
-          status,
-          ...(response.trim() ? { response: response.trim() } : {}),
+      const saved = await api<PrivacyRequestView>(
+        `staff/privacy/requests/${r.id}`,
+        {
+          method: 'PATCH',
+          body: {
+            status,
+            ...(response.trim() ? { response: response.trim() } : {}),
+          },
         },
-      });
-      toast.success(
-        status === 'RESOLVED' || status === 'REJECTED'
-          ? 'Answered. The person gets your answer by email.'
-          : 'Saved.',
       );
+      if (status === 'RESOLVED' || status === 'REJECTED') {
+        // "Answer to SV-…: email queued", then delivered or not.
+        follow(saved, `Answer to ${saved.reference}`);
+      } else {
+        toast.success('Saved.');
+      }
       refresh();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -423,6 +520,7 @@ function RequestSheet({
                     {r.handledBy ? ` by ${r.handledBy.displayName}` : ''}
                   </p>
                 )}
+                {r.lastEmail && <LastEmail request={r} onResend={resend} />}
               </div>
               {open && (
                 <div className="flex flex-wrap justify-end gap-2">
@@ -459,10 +557,14 @@ function RequestSheet({
               confirmLabel="Delete account"
               destructive
               onConfirm={async () => {
-                await api(`staff/privacy/requests/${r.id}/erase`, {
-                  method: 'POST',
-                });
+                const saved = await api<PrivacyRequestView>(
+                  `staff/privacy/requests/${r.id}/erase`,
+                  { method: 'POST' },
+                );
                 toast.success('Account deleted.');
+                if (saved.lastEmail) {
+                  follow(saved, `Deletion notice for ${saved.reference}`);
+                }
                 refresh();
               }}
             />

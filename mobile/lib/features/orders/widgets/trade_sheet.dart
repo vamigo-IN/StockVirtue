@@ -10,13 +10,16 @@ import '../../../core/company_names.dart';
 import '../../../core/design/tokens.dart';
 import '../../../core/error_mapper.dart';
 import '../../../core/fees.dart';
+import '../../../core/market_hours.dart';
 import '../../../core/money_format.dart';
+import '../../../core/pnl.dart';
 import '../../../core/preferences.dart';
 import '../../../data/models/order.dart';
 import '../../../data/models/tick.dart';
 import '../../../widgets/fno_badge.dart';
 import '../../../widgets/ui/market_widgets.dart';
 import '../../../widgets/ui/stock_logo.dart';
+import '../../market/market_calendar_text.dart';
 import '../../notifications/notifications_provider.dart';
 import '../../portfolio/portfolio_providers.dart';
 import '../../ticks/ticks_providers.dart';
@@ -282,6 +285,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
           );
       ref.invalidate(portfolioProvider);
       ref.invalidate(ordersListProvider);
+      ref.invalidate(todayPnlProvider);
       ref.invalidate(watchlistsListProvider);
       Analytics.instance.logTrade(
         side: _isBuy ? 'buy' : 'sell',
@@ -296,12 +300,18 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
       final name = _title;
       if (order.status == OrderStatus.filled) {
         final px = order.fillPrice?.toStringAsFixed(2) ?? '?';
+        final fill = order.pnl;
         unawaited(
           notifications.push(
             kind: AppNotificationKind.orderFilled,
             title: '$verb ${order.quantity} $name @ ₹$px',
-            body: '${widget.exchange} • ${_typeLabelFor(_type)} • '
-                '${_productLabel(_product, short: true)}',
+            // A close: realised before charges, the charges, then net.
+            body: fill != null && fill.closed
+                ? 'Realized ${pnlText(fill.realizedGross)} before '
+                    '${formatInr(fill.charges)} charges · net '
+                    '${pnlText(fill.realizedNet)}'
+                : '${widget.exchange} • ${_typeLabelFor(_type)} • '
+                    '${_productLabel(_product, short: true)}',
           ),
         );
       } else if (order.status == OrderStatus.rejected) {
@@ -317,6 +327,15 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
         // market is closed — it executes at the open price when the market
         // next opens. Other pending types wait for their price trigger.
         final isAfterMarket = _type == OrderType.market;
+        // When it reopens, from the live market calendar (a special session
+        // such as Muhurat trading counts).
+        final reopens = isAfterMarket
+            ? reopensText(
+                ref.read(marketCalendarProvider),
+                IstMoment.at(ref.read(marketClockProvider)()),
+                widget.exchange,
+              )
+            : null;
         unawaited(
           notifications.push(
             kind: AppNotificationKind.orderPlaced,
@@ -324,7 +343,8 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
                 '${isAfterMarket ? 'queued' : 'pending'}',
             body: isAfterMarket
                 ? 'Market is closed — this order will execute at the '
-                    'open price when the market reopens.'
+                    'open price when the market reopens'
+                    '${reopens == null ? '.' : ' ($reopens).'}'
                 : '${_typeLabelFor(_type)} order on ${widget.exchange} — '
                     'waiting for trigger',
           ),
@@ -699,21 +719,35 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
         _CostRow('Blocked from wallet', formatInr(margin + fees), total: true),
       ];
     }
+    // Selling out of a long: the estimated realised P&L at this price, by
+    // the shared formula, before charges; then the charges; then net.
+    final avg = widget.contract.positionAvgPrice;
+    final closing = !_isBuy && avg != null && widget.ownedQuantity > 0;
+    final estPnl =
+        closing ? unrealizedPnl(avgPrice: avg, ltp: price, quantity: _qty) : 0.0;
+    final estRows = closing
+        ? [
+            _CostRow(
+              'Est. P&L before charges (vs avg ${formatInr(avg)})',
+              formatInr(estPnl, sign: true),
+              color: context.market.changeColor(estPnl),
+            ),
+            _CostRow('Charges & taxes', formatInr(fees), muted: true),
+            _CostRow(
+              'Est. net P&L',
+              formatInr(estPnl - fees, sign: true),
+              color: context.market.changeColor(estPnl - fees),
+            ),
+          ]
+        : [_CostRow('Charges & taxes', formatInr(fees), muted: true)];
     if (!_isBuy && _onMargin) {
-      final avg = widget.contract.positionAvgPrice ?? price;
-      final pnl = (price - avg) * _qty;
       final owned = widget.ownedQuantity.abs();
       final released = owned > 0
           ? (widget.contract.positionMargin ?? 0) * _qty / owned
           : 0.0;
       return [
         _CostRow('Contract value', formatInr(notional), muted: true),
-        _CostRow(
-          'Est. P&L (vs avg ${formatInr(avg)})',
-          formatInr(pnl, sign: true),
-          color: context.market.changeColor(pnl),
-        ),
-        _CostRow('Charges & taxes', formatInr(fees), muted: true),
+        ...estRows,
         _CostRow('Margin released', formatInr(released), total: true),
       ];
     }
@@ -726,7 +760,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     }
     return [
       _CostRow('Order value', formatInr(notional)),
-      _CostRow('Charges & taxes', formatInr(fees), muted: true),
+      ...estRows,
       _CostRow('You receive', formatInr(notional - fees), total: true),
     ];
   }

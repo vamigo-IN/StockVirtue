@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/analytics.dart';
-import 'core/market_hours.dart';
 import 'core/navigation.dart';
 import 'core/theme.dart';
 import 'core/theme_provider.dart';
@@ -10,6 +9,7 @@ import 'features/auth/auth_controller.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/home/screens/shell_screen.dart';
 import 'features/market/company_directory_sync.dart';
+import 'features/market/market_calendar_loader.dart';
 import 'features/onboarding/onboarding_storage.dart';
 import 'features/notifications/push_service.dart';
 import 'features/onboarding/screens/onboarding_screen.dart';
@@ -33,10 +33,10 @@ class StockVirtueApp extends ConsumerWidget {
     // Re-checks the privacy notice on resume and when the API answers
     // `notice_required`, and brings the notice screen to the front.
     ref.watch(privacyLifecycleProvider);
-    // Fire-and-forget fetch of /market/holidays — the resolved list
-    // overrides the curated fallback inside market_hours.dart for every
-    // subsequent isMarketOpen() check.
-    ref.watch(liveMarketHolidaysProvider);
+    // The market calendar (hours, holidays, special sessions such as Muhurat
+    // trading): the saved copy at once, then the server's, refreshed on
+    // resume and every few minutes. Every isMarketOpen() check reads it.
+    ref.watch(marketCalendarLifecycleProvider);
     // Tops up the bundled company names with any fresh NSE listings.
     ref.watch(companyDirectorySyncProvider);
     final themeMode =

@@ -71,10 +71,13 @@ export class OrdersService {
     private readonly holidays: HolidaysService,
   ) {}
 
-  /// Market-hours check that honours the trading-holiday calendar. A bare
-  /// isMarketOpen() only knows weekends + time-of-day, so it treats a weekday
-  /// holiday (e.g. Muharram) as open — which would let orders fill on a day
-  /// the exchange is shut. Always route market-hours decisions through here.
+  /// Market-hours check that honours the market calendar (HolidaysService):
+  /// each segment's own hours and holidays, MCX's half days and special
+  /// sessions, so an order fills during Muhurat trading on a Sunday and never
+  /// on a holiday. A bare isMarketOpen() only knows weekends + time-of-day,
+  /// so it treats a weekday holiday (e.g. Muharram) as open — which would let
+  /// orders fill on a day the exchange is shut. Always route market-hours
+  /// decisions through here.
   private isTradingOpen(exchange?: string): boolean {
     return isMarketOpen(
       new Date(),

@@ -90,8 +90,14 @@ class AppUser {
   final String? displayName;
   /// Profile photo URL from a federated provider (e.g. Google). Null otherwise.
   final String? avatarUrl;
-  /// Whether the user opted in to a per-trade email on every order fill.
+  /// The daily trade summary by email (one email after the market closes on
+  /// days with trades). Off unless they turn it on.
   final bool tradeEmailsOptIn;
+
+  /// The daily trade summary in the app (an inbox notification with a push).
+  /// Null when the server is older and doesn't offer it: Settings then hides
+  /// the switch.
+  final bool? tradeSummaryInApp;
   final String status;
   final bool profileComplete;
   /// How the account signs in: 'email', 'google', or 'phone'. Determines which
@@ -133,6 +139,7 @@ class AppUser {
     required this.displayName,
     required this.avatarUrl,
     required this.tradeEmailsOptIn,
+    this.tradeSummaryInApp,
     required this.status,
     required this.profileComplete,
     required this.authProvider,
@@ -154,6 +161,7 @@ class AppUser {
     String? email,
     String? avatarUrl,
     bool? tradeEmailsOptIn,
+    bool? tradeSummaryInApp,
     bool? profileComplete,
     String? referredById,
     bool? needsPrivacyNotice,
@@ -171,6 +179,7 @@ class AppUser {
         displayName: displayName ?? this.displayName,
         avatarUrl: avatarUrl ?? this.avatarUrl,
         tradeEmailsOptIn: tradeEmailsOptIn ?? this.tradeEmailsOptIn,
+        tradeSummaryInApp: tradeSummaryInApp ?? this.tradeSummaryInApp,
         status: status,
         profileComplete: profileComplete ?? this.profileComplete,
         authProvider: authProvider,
@@ -197,6 +206,7 @@ class AppUser {
         displayName: displayName,
         avatarUrl: avatarUrl,
         tradeEmailsOptIn: tradeEmailsOptIn,
+        tradeSummaryInApp: tradeSummaryInApp,
         status: status,
         profileComplete: profileComplete,
         authProvider: authProvider,
@@ -223,6 +233,8 @@ class AppUser {
       displayName: json['displayName'] as String?,
       avatarUrl: json['avatarUrl'] as String?,
       tradeEmailsOptIn: json['tradeEmailsOptIn'] as bool? ?? false,
+      // Absent from older servers: null keeps the in-app switch hidden.
+      tradeSummaryInApp: json['tradeSummaryInApp'] as bool?,
       status: json['status'] as String? ?? 'ACTIVE',
       profileComplete: json['profileComplete'] as bool? ?? false,
       authProvider: json['authProvider'] as String? ?? 'phone',

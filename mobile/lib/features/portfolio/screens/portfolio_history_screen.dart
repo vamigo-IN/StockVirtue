@@ -13,6 +13,12 @@ const _downColor = Color(0xFFEF4444);
 /// cron. Snapshots are written at 00:05 IST so the most recent point is
 /// always "yesterday's close" — today's intraday equity lives on the main
 /// portfolio screen instead.
+///
+/// P&L here is trading only, like rooms and the leaderboard: the curve,
+/// the period's change, drawdown, best/worst day and the heatmap all use
+/// [PortfolioHistory.tradingCurve], which leaves out bonus credits (a
+/// referral bonus is money in, not profit). The latest equity shown is the
+/// real one.
 class PortfolioHistoryScreen extends ConsumerStatefulWidget {
   const PortfolioHistoryScreen({super.key});
 
@@ -83,6 +89,8 @@ class _Body extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final points = history.points;
+    final curve = history.tradingCurve;
+    final excluded = history.creditsExcluded;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
@@ -95,13 +103,13 @@ class _Body extends StatelessWidget {
         if (points.length < 2)
           const _EmptyHistory()
         else ...[
-          _SummaryHeader(points: points),
+          _SummaryHeader(points: points, curve: curve, excluded: excluded),
           const SizedBox(height: 14),
-          _EquityCurveCard(points: points),
+          _EquityCurveCard(points: points, curve: curve, excluded: excluded),
           const SizedBox(height: 14),
-          _StatsCard(points: points),
+          _StatsCard(points: points, curve: curve),
           const SizedBox(height: 14),
-          _HeatmapCard(points: points),
+          _HeatmapCard(points: points, curve: curve),
         ],
       ],
     );
@@ -208,14 +216,26 @@ class _WindowChips extends StatelessWidget {
 }
 
 class _SummaryHeader extends StatelessWidget {
-  const _SummaryHeader({required this.points});
+  const _SummaryHeader({
+    required this.points,
+    required this.curve,
+    required this.excluded,
+  });
   final List<PortfolioHistoryPoint> points;
+
+  /// The trading-only curve (see [PortfolioHistory.tradingCurve]).
+  final List<double> curve;
+
+  /// Bonus credits left out of the change.
+  final double excluded;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final first = points.first.totalEquity;
-    final last = points.last.totalEquity;
+    // The change is trading P&L (bonus credits left out); the percentage
+    // is on the equity at the start, as rooms measure returns.
+    final first = curve.first;
+    final last = curve.last;
     final change = last - first;
     final pct = first == 0 ? 0.0 : (change / first) * 100;
     final isUp = change >= 0;
@@ -249,7 +269,7 @@ class _SummaryHeader extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            formatInr(last),
+            formatInr(points.last.totalEquity),
             style: const TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.w700,
@@ -284,6 +304,17 @@ class _SummaryHeader extends StatelessWidget {
               ],
             ),
           ),
+          if (excluded > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Trading only: ${formatInr(excluded)} of bonus credits '
+              'in this period are not counted as P&L.',
+              style: TextStyle(
+                color: scheme.onSurface.withValues(alpha: 0.6),
+                fontSize: 11.5,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -291,8 +322,14 @@ class _SummaryHeader extends StatelessWidget {
 }
 
 class _EquityCurveCard extends StatelessWidget {
-  const _EquityCurveCard({required this.points});
+  const _EquityCurveCard({
+    required this.points,
+    required this.curve,
+    required this.excluded,
+  });
   final List<PortfolioHistoryPoint> points;
+  final List<double> curve;
+  final double excluded;
 
   @override
   Widget build(BuildContext context) {
@@ -310,7 +347,7 @@ class _EquityCurveCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Equity curve',
+            excluded > 0 ? 'Equity curve (trading only)' : 'Equity curve',
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
@@ -324,6 +361,7 @@ class _EquityCurveCard extends StatelessWidget {
               size: const Size(double.infinity, 200),
               painter: _EquityCurvePainter(
                 points: points,
+                values: curve,
                 gridColor: scheme.outlineVariant.withValues(alpha: 0.25),
                 textColor: scheme.onSurface.withValues(alpha: 0.55),
               ),
@@ -338,11 +376,16 @@ class _EquityCurveCard extends StatelessWidget {
 class _EquityCurvePainter extends CustomPainter {
   _EquityCurvePainter({
     required this.points,
+    required this.values,
     required this.gridColor,
     required this.textColor,
   });
 
+  /// For the date labels.
   final List<PortfolioHistoryPoint> points;
+
+  /// The plotted values, one per point (the trading-only curve).
+  final List<double> values;
   final Color gridColor;
   final Color textColor;
 
@@ -358,11 +401,11 @@ class _EquityCurvePainter extends CustomPainter {
     final plotHeight = size.height - topPad - bottomPad;
     if (plotWidth <= 0 || plotHeight <= 0) return;
 
-    var minV = points.first.totalEquity;
-    var maxV = points.first.totalEquity;
-    for (final p in points) {
-      if (p.totalEquity < minV) minV = p.totalEquity;
-      if (p.totalEquity > maxV) maxV = p.totalEquity;
+    var minV = values.first;
+    var maxV = values.first;
+    for (final v in values) {
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
     }
     // Add a touch of vertical breathing room so the line doesn't graze the
     // top/bottom edges. Floor the range to a small positive number so a
@@ -415,13 +458,13 @@ class _EquityCurvePainter extends CustomPainter {
     );
 
     // Curve.
-    final overallUp = points.last.totalEquity >= points.first.totalEquity;
+    final overallUp = values.last >= values.first;
     final lineColor = overallUp ? _upColor : _downColor;
     final dx = plotWidth / (points.length - 1);
     final path = Path();
     for (var i = 0; i < points.length; i++) {
       final x = leftPad + i * dx;
-      final t = (points[i].totalEquity - lo) / range;
+      final t = (values[i] - lo) / range;
       final y = topPad + plotHeight * (1 - t);
       if (i == 0) {
         path.moveTo(x, y);
@@ -462,7 +505,7 @@ class _EquityCurvePainter extends CustomPainter {
 
     // Latest dot.
     final lastX = leftPad + (points.length - 1) * dx;
-    final lastT = (points.last.totalEquity - lo) / range;
+    final lastT = (values.last - lo) / range;
     final lastY = topPad + plotHeight * (1 - lastT);
     canvas.drawCircle(
       Offset(lastX, lastY),
@@ -474,18 +517,20 @@ class _EquityCurvePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _EquityCurvePainter old) =>
       old.points != points ||
+      old.values != values ||
       old.gridColor != gridColor ||
       old.textColor != textColor;
 }
 
 class _StatsCard extends StatelessWidget {
-  const _StatsCard({required this.points});
+  const _StatsCard({required this.points, required this.curve});
   final List<PortfolioHistoryPoint> points;
+  final List<double> curve;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final stats = _computeStats(points);
+    final stats = _computeStats(points, curve);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
@@ -570,18 +615,20 @@ class _StatRow extends StatelessWidget {
 }
 
 class _HeatmapCard extends StatelessWidget {
-  const _HeatmapCard({required this.points});
+  const _HeatmapCard({required this.points, required this.curve});
   final List<PortfolioHistoryPoint> points;
+
+  /// The trading-only curve: a day's change is its trading P&L.
+  final List<double> curve;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
 
-    // Day-over-day deltas keyed by IST date.
+    // Day-over-day trading P&L keyed by IST date (bonus credits left out).
     final deltas = <String, double>{};
     for (var i = 1; i < points.length; i++) {
-      deltas[points[i].asOfDate] =
-          points[i].totalEquity - points[i - 1].totalEquity;
+      deltas[points[i].asOfDate] = curve[i] - curve[i - 1];
     }
     // Max-abs governs cell intensity so green and red are scaled the same.
     var maxAbs = 0.0;
@@ -792,10 +839,13 @@ class _Stats {
   final String? worstDayDate;
 }
 
-_Stats _computeStats(List<PortfolioHistoryPoint> points) {
-  var peak = points.first.totalEquity;
-  var trough = points.first.totalEquity;
-  var runningPeak = points.first.totalEquity;
+/// Peak, trough, drawdown and best/worst day over [values], the
+/// trading-only curve (so a bonus never makes a "best day" or hides a
+/// drawdown); [points] give the dates.
+_Stats _computeStats(List<PortfolioHistoryPoint> points, List<double> values) {
+  var peak = values.first;
+  var trough = values.first;
+  var runningPeak = values.first;
   var maxDD = 0.0;
   var maxDDPct = 0.0;
   var bestDay = 0.0;
@@ -804,7 +854,7 @@ _Stats _computeStats(List<PortfolioHistoryPoint> points) {
   String? worstDayDate;
 
   for (var i = 0; i < points.length; i++) {
-    final v = points[i].totalEquity;
+    final v = values[i];
     if (v > peak) peak = v;
     if (v < trough) trough = v;
     if (v > runningPeak) runningPeak = v;
@@ -814,7 +864,7 @@ _Stats _computeStats(List<PortfolioHistoryPoint> points) {
       maxDDPct = runningPeak == 0 ? 0 : (dd / runningPeak) * 100;
     }
     if (i > 0) {
-      final delta = v - points[i - 1].totalEquity;
+      final delta = v - values[i - 1];
       if (delta > bestDay) {
         bestDay = delta;
         bestDayDate = points[i].asOfDate;

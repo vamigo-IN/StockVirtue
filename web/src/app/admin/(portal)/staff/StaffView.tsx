@@ -1,6 +1,6 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Ban,
@@ -9,10 +9,12 @@ import {
   MoreHorizontal,
   RotateCcw,
   Search,
+  Send,
   ShieldCheck,
   UserPlus,
   Users,
 } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -59,6 +61,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { can } from '@/portal/access';
 import { api, errorMessage } from '@/portal/api';
+import { emailStatusLabel, followEmail } from '@/portal/email-delivery';
 import { formatDateTime, initials, timeAgo } from '@/portal/format';
 import {
   invalidateStaff,
@@ -76,13 +79,43 @@ type Pending =
   | { kind: 'revoke'; invitation: Invitation }
   | null;
 
+/**
+ * Follows an invitation's email: "Email queued", then "Delivered" or
+ * "Couldn't deliver" with Resend (a fresh invitation: a new link).
+ */
+function followInvitation(qc: QueryClient, invitation: Invitation) {
+  followEmail(invitation.lastEmail, {
+    what: `Invitation to ${invitation.email}`,
+    onSettled: () => invalidateStaff(qc),
+    resend: () => void resendInvitation(qc, invitation),
+  });
+}
+
+/** Resend: a new invitation replacing this one (the old link stops working). */
+async function resendInvitation(qc: QueryClient, invitation: Invitation) {
+  try {
+    const fresh = await api<Invitation>(
+      `staff/invitations/${invitation.id}/resend`,
+      { method: 'POST' },
+    );
+    invalidateStaff(qc);
+    followInvitation(qc, fresh);
+  } catch (err) {
+    toast.error(errorMessage(err));
+  }
+}
+
 export function StaffView() {
   const me = usePortalMe();
   const qc = useQueryClient();
   const members = useMembers();
   const invitations = useInvitations();
   const roles = useRoles();
-  const [tab, setTab] = useState('members');
+  // ?tab=invitations: where an alert about a failed invitation email leads.
+  const params = useSearchParams();
+  const [tab, setTab] = useState(
+    params.get('tab') === 'invitations' ? 'invitations' : 'members',
+  );
   const [inviteOpen, setInviteOpen] = useState(false);
   const [pending, setPending] = useState<Pending>(null);
   const [reason, setReason] = useState('');
@@ -157,6 +190,7 @@ export function StaffView() {
               onRevoke={(invitation) =>
                 setPending({ kind: 'revoke', invitation })
               }
+              onResend={(invitation) => resendInvitation(qc, invitation)}
             />
           )}
         </TabsContent>
@@ -471,13 +505,25 @@ function InvitationsTable({
   invitations,
   roles,
   onRevoke,
+  onResend,
 }: {
   invitations: Invitation[];
   roles: RoleInfo[];
   onRevoke: (i: Invitation) => void;
+  onResend: (i: Invitation) => Promise<void>;
 }) {
   const me = usePortalMe();
+  const [resending, setResending] = useState<string | null>(null);
   const name = (key: string) => roles.find((r) => r.key === key)?.name ?? key;
+  const canInvite = can(me, 'staff.invite');
+  async function resend(i: Invitation) {
+    setResending(i.id);
+    try {
+      await onResend(i);
+    } finally {
+      setResending(null);
+    }
+  }
   if (invitations.length === 0) {
     return (
       <EmptyState icon={MailPlus} title="No invitations yet">
@@ -514,7 +560,25 @@ function InvitationsTable({
                 </div>
               </TableCell>
               <TableCell>
-                <StatusBadge status={i.status} />
+                <div className="flex flex-col items-start gap-1">
+                  <StatusBadge status={i.status} />
+                  {i.lastEmail && i.status !== 'ACCEPTED' && (
+                    <span
+                      className={
+                        i.lastEmail.status === 'failed' ||
+                        i.lastEmail.status === 'dropped'
+                          ? 'text-xs font-medium text-destructive'
+                          : 'text-xs text-muted-foreground'
+                      }
+                      title={i.lastEmail.lastError ?? undefined}
+                    >
+                      {emailStatusLabel(
+                        i.lastEmail.status,
+                        i.lastEmail.attempts,
+                      )}
+                    </span>
+                  )}
+                </div>
               </TableCell>
               <TableCell
                 className="hidden text-sm text-muted-foreground md:table-cell"
@@ -526,11 +590,31 @@ function InvitationsTable({
                 {i.status === 'PENDING' ? formatDateTime(i.expiresAt) : '—'}
               </TableCell>
               <TableCell className="pr-4 text-right">
-                {i.status === 'PENDING' && can(me, 'staff.invite') && (
-                  <Button variant="ghost" size="sm" onClick={() => onRevoke(i)}>
-                    Revoke
-                  </Button>
-                )}
+                <div className="flex justify-end gap-1">
+                  {canInvite &&
+                    (i.status === 'PENDING' || i.status === 'EXPIRED') && (
+                      <Button
+                        variant={
+                          i.lastEmail?.status === 'failed' ? 'outline' : 'ghost'
+                        }
+                        size="sm"
+                        disabled={resending === i.id}
+                        onClick={() => void resend(i)}
+                        title="Send a new invitation link (the old one stops working)"
+                      >
+                        <Send /> {resending === i.id ? 'Sending…' : 'Resend'}
+                      </Button>
+                    )}
+                  {i.status === 'PENDING' && canInvite && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onRevoke(i)}
+                    >
+                      Revoke
+                    </Button>
+                  )}
+                </div>
               </TableCell>
             </TableRow>
           ))}
@@ -577,12 +661,13 @@ function InviteDialog({
     if (keys.length === 0) return setError('Pick at least one role.');
     setBusy(true);
     try {
-      await api('staff/invitations', {
+      const invitation = await api<Invitation>('staff/invitations', {
         method: 'POST',
         body: { email: email.trim(), roleKeys: keys },
       });
       invalidateStaff(qc);
-      toast.success(`Invitation sent to ${email.trim()}.`);
+      // "Email queued" now; "Delivered" or "Couldn't deliver" (Resend) next.
+      followInvitation(qc, invitation);
       setBusy(false);
       reset(false);
       onSent();

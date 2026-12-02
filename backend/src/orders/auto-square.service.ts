@@ -16,19 +16,90 @@ import {
 } from '@prisma/client';
 import { isCommodityExchange } from '../common/contract-specs';
 import { isExchange } from '../common/exchange';
-import { commodityCloseMinutes, istNow } from '../common/market-hours';
+import {
+  addDays,
+  calendarOf,
+  DayPlan,
+  istDate,
+  istInstant,
+  MarketCalendar,
+  mcxCloseMinutes,
+} from '../common/market-calendar';
+import { HolidaysService } from '../market/holidays.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LimitWatcherService } from './limit-watcher.service';
 import { OrdersService } from './orders.service';
 
-// 15:20 IST = 09:50 UTC. Indian intraday squares off around this time at most
-// retail brokers.
-const SQUARE_OFF_UTC_HOUR = 9;
-const SQUARE_OFF_UTC_MINUTE = 50;
-const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+// 15:20 IST, 10 minutes before the 15:30 close: Indian intraday squares off
+// around this time at most retail brokers. It runs every day; on a day whose
+// NSE and BSE session ends at another time (a special session, e.g. Muhurat
+// trading) it also runs EQUITY_SQUARE_LEAD_MIN before that close.
+const EQUITY_REGULAR_CLOSE_MIN = 15 * 60 + 30;
+const EQUITY_SQUARE_LEAD_MIN = 10;
+const EQUITY_SQUARE_MIN = EQUITY_REGULAR_CLOSE_MIN - EQUITY_SQUARE_LEAD_MIN;
 // MCX intraday (MIS) is squared off this long before the evening close
-// (23:30 / 23:55 IST, depending on US daylight saving).
+// (23:30 / 23:55 IST, depending on US daylight saving), or before an earlier
+// close (a morning-only holiday, a special session).
 const MCX_SQUARE_LEAD_MIN = 15;
+/** The timers wake at least this often to re-plan from the calendar. */
+const RE_PLAN_MS = 60 * 60 * 1000;
+
+/** The square-off before a close other than the regular one, or null. */
+function earlySquareOff(
+  plan: DayPlan,
+  regularCloseMin: number,
+  leadMin: number,
+): number | null {
+  const last = plan.windows[plan.windows.length - 1];
+  if (!last || last.close === regularCloseMin) return null;
+  return istInstant(plan.date, Math.max(last.open, last.close - leadMin));
+}
+
+/**
+ * When NSE/BSE intraday positions are squared off on an IST date (minutes
+ * after midnight), or null on a day equity doesn't trade: 15:20 on a regular
+ * day, 10 minutes before a special session's close otherwise.
+ */
+export function equitySquareOffMinutes(
+  cal: MarketCalendar,
+  ymd: string,
+): number | null {
+  const windows = cal.plan(ymd, 'EQ').windows;
+  const last = windows[windows.length - 1];
+  if (!last) return null;
+  return last.close === EQUITY_REGULAR_CLOSE_MIN
+    ? EQUITY_SQUARE_MIN
+    : Math.max(last.open, last.close - EQUITY_SQUARE_LEAD_MIN);
+}
+
+/** The next equity square-off after `now` (ms). */
+export function nextEquitySquareOff(cal: MarketCalendar, now: number): number {
+  const today = istDate(now);
+  for (let i = 0; i < 3; i++) {
+    const ymd = addDays(today, i);
+    const candidates = [
+      istInstant(ymd, EQUITY_SQUARE_MIN),
+      earlySquareOff(cal.plan(ymd, 'EQ'), EQUITY_REGULAR_CLOSE_MIN, EQUITY_SQUARE_LEAD_MIN),
+    ].filter((t): t is number => t !== null && t > now);
+    if (candidates.length > 0) return Math.min(...candidates);
+  }
+  return now + 86_400_000;
+}
+
+/** The next MCX square-off after `now` (ms). */
+export function nextCommoditySquareOff(cal: MarketCalendar, now: number): number {
+  const today = istDate(now);
+  for (let i = 0; i < 3; i++) {
+    const ymd = addDays(today, i);
+    const close = mcxCloseMinutes(ymd);
+    const candidates = [
+      istInstant(ymd, close - MCX_SQUARE_LEAD_MIN),
+      earlySquareOff(cal.plan(ymd, 'MCX'), close, MCX_SQUARE_LEAD_MIN),
+    ].filter((t): t is number => t !== null && t > now);
+    if (candidates.length > 0) return Math.min(...candidates);
+  }
+  return now + 86_400_000;
+}
 
 export interface SquareResult {
   cancelled: number;
@@ -54,6 +125,8 @@ export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AutoSquareService.name);
   private timer: NodeJS.Timeout | null = null;
   private mcxTimer: NodeJS.Timeout | null = null;
+  private equityTarget: number | null = null;
+  private mcxTarget: number | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -61,7 +134,12 @@ export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
     private readonly orders: OrdersService,
     @Inject(forwardRef(() => LimitWatcherService))
     private readonly limitWatcher: LimitWatcherService,
+    private readonly holidays: HolidaysService,
   ) {}
+
+  private calendar(): MarketCalendar {
+    return calendarOf(this.holidays.getCachedHolidayDates());
+  }
 
   onModuleInit() {
     this.scheduleNext();
@@ -73,46 +151,43 @@ export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
     if (this.mcxTimer) clearTimeout(this.mcxTimer);
   }
 
+  /// The timers wake at least hourly to re-plan, so a special session the
+  /// owner enters on the day still gets its square-off.
   private scheduleNext() {
-    const now = new Date();
-    const target = new Date(now);
-    target.setUTCHours(SQUARE_OFF_UTC_HOUR, SQUARE_OFF_UTC_MINUTE, 0, 0);
-    if (target <= now) {
-      target.setUTCDate(target.getUTCDate() + 1);
+    const now = Date.now();
+    const target = nextEquitySquareOff(this.calendar(), now);
+    if (target !== this.equityTarget) {
+      this.equityTarget = target;
+      this.logger.log(
+        `Next intraday auto-square at ${new Date(target).toISOString()} (in ${Math.round((target - now) / 60_000)} min)`,
+      );
     }
-    const delay = target.getTime() - now.getTime();
-    this.timer = setTimeout(() => {
-      void this.run('equity').finally(() => this.scheduleNext());
-    }, delay);
-    this.logger.log(
-      `Next intraday auto-square at ${target.toISOString()} (in ${Math.round(delay / 60_000)} min)`,
+    this.timer = setTimeout(
+      () => {
+        if (Date.now() < target - 1000) return this.scheduleNext();
+        void this.run('equity').finally(() => this.scheduleNext());
+      },
+      Math.max(1000, Math.min(target, now + RE_PLAN_MS) - now),
     );
   }
 
-  /// Next MCX square-off instant: (evening close − lead) IST on the next day
-  /// it hasn't passed yet. The close moves with US daylight saving, so it's
-  /// recomputed for each candidate day.
+  /// Next MCX square-off instant: (evening close − lead) IST, which moves with
+  /// US daylight saving, or (an earlier close − lead) on a day MCX ends early.
   private scheduleNextCommodity() {
-    const now = new Date();
-    let target: Date | null = null;
-    for (let dayOffset = 0; dayOffset < 3 && !target; dayOffset++) {
-      const ist = istNow(new Date(now.getTime() + dayOffset * 86_400_000));
-      const istMidnightUtcMs =
-        Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) -
-        IST_OFFSET_MS;
-      const minutes =
-        commodityCloseMinutes(new Date(istMidnightUtcMs + 12 * 3_600_000)) -
-        MCX_SQUARE_LEAD_MIN;
-      const candidate = new Date(istMidnightUtcMs + minutes * 60_000);
-      if (candidate > now) target = candidate;
+    const now = Date.now();
+    const target = nextCommoditySquareOff(this.calendar(), now);
+    if (target !== this.mcxTarget) {
+      this.mcxTarget = target;
+      this.logger.log(
+        `Next MCX intraday auto-square at ${new Date(target).toISOString()} (in ${Math.round((target - now) / 60_000)} min)`,
+      );
     }
-    const at = target ?? new Date(now.getTime() + 86_400_000);
-    const delay = at.getTime() - now.getTime();
-    this.mcxTimer = setTimeout(() => {
-      void this.run('commodity').finally(() => this.scheduleNextCommodity());
-    }, delay);
-    this.logger.log(
-      `Next MCX intraday auto-square at ${at.toISOString()} (in ${Math.round(delay / 60_000)} min)`,
+    this.mcxTimer = setTimeout(
+      () => {
+        if (Date.now() < target - 1000) return this.scheduleNextCommodity();
+        void this.run('commodity').finally(() => this.scheduleNextCommodity());
+      },
+      Math.max(1000, Math.min(target, now + RE_PLAN_MS) - now),
     );
   }
 

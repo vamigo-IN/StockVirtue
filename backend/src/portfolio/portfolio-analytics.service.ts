@@ -1,28 +1,37 @@
 import { Injectable } from '@nestjs/common';
 import { OrderSide, OrderStatus, OrderProduct } from '@prisma/client';
 import { paiseToRupees } from '../common/money';
+import { positionKey, tradingSeries } from '../pnl/pnl.math';
+import { realizedPnlJson } from '../pnl/pnl.serializer';
+import { PnlService } from '../pnl/pnl.service';
 import { PrismaService } from '../prisma/prisma.service';
 
-/// One row of the per-symbol P&L table on /portfolio/analytics.
+/// One row of the per-symbol P&L table on /portfolio/analytics: one
+/// position (exchange + contract + product), from the centralised P&L.
 export interface SymbolPnL {
   symbol: string;
   exchange: string;
-  /// Total filled buys (lifetime), in rupees.
+  /// The contract and product of this row (an underlying can have several).
+  tradingsymbol: string;
+  product: OrderProduct;
+  /// Total filled buys of this position (lifetime), in rupees.
   invested: number;
-  /// Sum of realizedPnL on this position row(s). Already net of fees.
+  /// Realised P&L BEFORE charges (lifetime); the charges are `fees`.
   realizedPnL: number;
   /// Open quantity (signed: positive = long, negative = short).
   openQty: number;
   avgPrice: number;
-  /// Current LTP × abs(qty) at portfolio-call time — null when we
-  /// couldn't fetch a quote (the live-LTP path lives on the main
-  /// portfolio service; analytics is lighter and skips it).
+  /// The open leg at its average price (analytics doesn't fetch quotes;
+  /// the live value is on the portfolio).
   currentValue: number | null;
-  /// realized + unrealized for the open leg.
+  /// Net realised P&L: realizedPnL − fees (open legs aren't priced here).
   totalPnL: number;
-  /// Number of FILLED orders touching this symbol.
+  /// Filled orders of this position.
   trades: number;
+  /// Charges and taxes on this position's fills, each fill once.
   fees: number;
+  /// The same split under the shared names.
+  pnl: { realizedGross: number; charges: number; realizedNet: number };
 }
 
 /// Aggregate risk metrics derived from the trailing equity curve in
@@ -32,9 +41,9 @@ export interface RiskMetrics {
   /// Number of snapshot points used. Metrics below are unreliable
   /// when points < 30.
   points: number;
-  /// (last - first) / first × 100. Same number the history screen's
-  /// header already shows; included so the analytics page is
-  /// self-contained.
+  /// (last - first) / first × 100 on the trading-only curve (bonus
+  /// credits excluded). Same number the history screen's header shows;
+  /// included so the analytics page is self-contained.
   totalReturnPct: number;
   /// Annualised standard deviation of daily returns × √252.
   annualisedVolPct: number;
@@ -87,71 +96,49 @@ export interface CapGainsReport {
 
 @Injectable()
 export class PortfolioAnalyticsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly pnl: PnlService,
+  ) {}
 
-  /// Lifetime per-symbol P&L: realized from `positions.realizedPnLP`
-  /// plus any open-leg unrealized (computed from `positions.avgPriceP`
-  /// vs the live LTP cached on the position row when available).
-  ///
-  /// We deliberately don't fetch SmartAPI here — analytics shouldn't
-  /// add a multi-quote roundtrip on every render. The user-facing
-  /// number sums realized P&L (always exact) + unrealized = 0 for
-  /// rows where currentValue is null. The main portfolio screen
-  /// covers live LTP separately.
+  /// Lifetime P&L per position, from the centralised calculation: each
+  /// row's realised (before charges), charges, trade count and buys come
+  /// from that position's own fills. (They used to be grouped by the
+  /// underlying name, so every NIFTY contract and the CNC and MIS rows of a
+  /// stock repeated each other's fees and trades, and the realised figure
+  /// already had the closing charges deducted with the fees shown beside
+  /// it.) No quotes: the open leg is shown at its average price.
   async perSymbolPnL(userId: string): Promise<SymbolPnL[]> {
     const positions = await this.prisma.position.findMany({
       where: { userId },
       orderBy: { openedAt: 'asc' },
     });
-
-    // Index trade counts + fees from filled orders so each row carries
-    // a "how often did I touch this" stat.
-    const fillsBySymbol = new Map<
-      string,
-      { trades: number; fees: bigint; investedP: bigint }
-    >();
-    const filled = await this.prisma.order.findMany({
-      where: { userId, status: OrderStatus.FILLED },
-      select: {
-        symbol: true,
-        exchange: true,
-        side: true,
-        quantity: true,
-        fillPriceP: true,
-        feesP: true,
-      },
-    });
-    for (const o of filled) {
-      const key = `${o.exchange}:${o.symbol}`;
-      const slot = fillsBySymbol.get(key) ?? {
-        trades: 0,
-        fees: 0n,
-        investedP: 0n,
-      };
-      slot.trades += 1;
-      slot.fees += o.feesP;
-      if (o.side === OrderSide.BUY && o.fillPriceP != null) {
-        slot.investedP += o.fillPriceP * BigInt(o.quantity);
-      }
-      fillsBySymbol.set(key, slot);
-    }
+    const report = await this.pnl.allTime(userId, { positions });
+    const byKey = new Map(report.positions.map((p) => [p.key, p]));
 
     return positions.map((p) => {
-      const key = `${p.exchange}:${p.symbol}`;
-      const f = fillsBySymbol.get(key);
+      const r = byKey.get(positionKey(p));
+      const split = realizedPnlJson({
+        realizedGrossP: r?.realizedGrossP ?? 0n,
+        chargesP: r?.chargesP ?? 0n,
+        realizedNetP: r?.realizedNetP ?? 0n,
+        unrealizedP: 0n,
+        netP: 0n,
+      });
       return {
         symbol: p.symbol,
         exchange: p.exchange,
-        invested: f ? paiseToRupees(f.investedP) : 0,
-        realizedPnL: paiseToRupees(p.realizedPnLP),
+        tradingsymbol: p.tradingsymbol,
+        product: p.product,
+        invested: paiseToRupees(r?.boughtP ?? 0n),
+        realizedPnL: split.realizedGross,
         openQty: p.quantity,
         avgPrice: paiseToRupees(p.avgPriceP),
-        // Analytics keeps it simple: open leg's mark-to-avg-price. The
-        // main portfolio endpoint pulls live LTP — we don't duplicate.
         currentValue: paiseToRupees(p.avgPriceP * BigInt(Math.abs(p.quantity))),
-        totalPnL: paiseToRupees(p.realizedPnLP),
-        trades: f?.trades ?? 0,
-        fees: f ? paiseToRupees(f.fees) : 0,
+        totalPnL: split.realizedNet,
+        trades: r?.fills ?? 0,
+        fees: split.charges,
+        pnl: split,
       };
     });
   }
@@ -160,12 +147,22 @@ export class PortfolioAnalyticsService {
   /// PortfolioSnapshot history. Beta vs Nifty stays null for now —
   /// we'd need to snapshot a benchmark curve to wire it; the field is
   /// in the response shape so the client doesn't break when we do.
+  ///
+  /// Trading only, like rooms and the leaderboard: the curve is the
+  /// equity with every bonus credit received after the first snapshot
+  /// taken out, so a referral bonus never counts as a return.
   async riskMetrics(userId: string): Promise<RiskMetrics> {
-    const snaps = await this.prisma.portfolioSnapshot.findMany({
-      where: { userId },
-      orderBy: { asOfDate: 'asc' },
-      select: { asOfDate: true, totalEquityP: true },
-    });
+    const [snaps, credits] = await Promise.all([
+      this.prisma.portfolioSnapshot.findMany({
+        where: { userId },
+        orderBy: { asOfDate: 'asc' },
+        select: { asOfDate: true, totalEquityP: true, createdAt: true },
+      }),
+      this.prisma.walletCredit.findMany({
+        where: { userId },
+        select: { amountP: true, createdAt: true },
+      }),
+    ]);
     if (snaps.length < 2) {
       return {
         points: snaps.length,
@@ -179,7 +176,10 @@ export class PortfolioAnalyticsService {
       };
     }
 
-    const equities = snaps.map((s) => Number(s.totalEquityP));
+    const equities = tradingSeries(
+      snaps.map((s) => ({ at: s.createdAt, equityP: s.totalEquityP })),
+      credits.map((c) => ({ at: c.createdAt, amountP: c.amountP })),
+    ).map((p) => Number(p.tradingEquityP));
     const first = equities[0];
     const last = equities[equities.length - 1];
     const totalReturnPct = first > 0 ? ((last - first) / first) * 100 : 0;
@@ -255,23 +255,18 @@ export class PortfolioAnalyticsService {
     userId: string,
     opts: { from?: Date; to?: Date } = {},
   ): Promise<CapGainsReport> {
+    // Every fill up to `to`: a sale inside the window can come out of lots
+    // bought before it, so `from` only filters the disposals below.
     const orders = await this.prisma.order.findMany({
       where: {
         userId,
         status: OrderStatus.FILLED,
-        ...(opts.from || opts.to
-          ? {
-              filledAt: {
-                ...(opts.from ? { gte: opts.from } : {}),
-                ...(opts.to ? { lte: opts.to } : {}),
-              },
-            }
-          : {}),
+        ...(opts.to ? { filledAt: { lte: opts.to } } : {}),
       },
       orderBy: [{ filledAt: 'asc' }, { createdAt: 'asc' }],
     });
 
-    // FIFO buy queue per (symbol, exchange, product). Long lots only —
+    // FIFO buy queue per (contract, exchange, product). Long lots only —
     // short positions aren't really "capital gains"; for the simulator
     // they're realized P&L tracked separately on the Position row.
     type Lot = {
@@ -287,7 +282,9 @@ export class PortfolioAnalyticsService {
     for (const o of orders) {
       if (o.fillPriceP == null || o.filledAt == null) continue;
       if (!earliest) earliest = o.filledAt;
-      const key = `${o.exchange}:${o.symbol}:${o.product}`;
+      // Per contract (token), not per underlying: a NIFTY option lot must
+      // never be "sold" by a NIFTY futures fill.
+      const key = `${o.exchange}:${o.symboltoken}:${o.product}`;
       const queue = lots.get(key) ?? [];
       const price = paiseToRupees(o.fillPriceP);
       const fees = paiseToRupees(o.feesP);
@@ -320,17 +317,20 @@ export class PortfolioAnalyticsService {
           head.filledAt,
           o.filledAt,
         );
-        rows.push({
-          symbol: o.symbol,
-          exchange: o.exchange,
-          quantity: take,
-          buyDate: head.filledAt.toISOString().slice(0, 10),
-          sellDate: o.filledAt.toISOString().slice(0, 10),
-          buyPrice: head.pricePerShare,
-          sellPrice: price,
-          gain,
-          term,
-        });
+        // A window lists only its own disposals (their lots may predate it).
+        if (!opts.from || o.filledAt >= opts.from) {
+          rows.push({
+            symbol: o.symbol,
+            exchange: o.exchange,
+            quantity: take,
+            buyDate: head.filledAt.toISOString().slice(0, 10),
+            sellDate: o.filledAt.toISOString().slice(0, 10),
+            buyPrice: head.pricePerShare,
+            sellPrice: price,
+            gain,
+            term,
+          });
+        }
         head.qty -= take;
         head.feeAlloc -= buyFeeSlice;
         remaining -= take;
@@ -350,7 +350,7 @@ export class PortfolioAnalyticsService {
       shortTermTotal,
       longTermTotal,
       total: shortTermTotal + longTermTotal,
-      from: earliest?.toISOString().slice(0, 10) ?? null,
+      from: (opts.from ?? earliest)?.toISOString().slice(0, 10) ?? null,
       to: new Date().toISOString().slice(0, 10),
     };
   }

@@ -44,6 +44,8 @@ export const marketPath = {
   ticker: (): string => 'ticker',
   sectors: (): string => 'sectors',
   ipos: (): string => 'ipos',
+  /** The market calendar's "now" (server only; not on the browser proxy). */
+  status: (): string => 'status',
 
   /** `quotes?symbols=A,B` for the sorted set (null when there is nothing to ask). */
   quotes(refs: readonly string[]): string | null {

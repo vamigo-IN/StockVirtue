@@ -53,6 +53,11 @@ export const RETENTION = {
   closedRequests: 3 * 365 * DAY_MS,
   /** Admin console sign-ins, sessions and devices. */
   adminSecurity: 365 * DAY_MS,
+  /** The email delivery log (who we emailed, what kind, whether it arrived;
+   *  never the content): emails delivered, or codes dropped unsent… */
+  emailDeliveries: 30 * DAY_MS,
+  /** …and emails that could not be delivered, kept longer to look into. */
+  failedEmailDeliveries: 90 * DAY_MS,
 } as const;
 
 /**

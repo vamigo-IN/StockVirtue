@@ -1,3 +1,4 @@
+import '../../core/pnl.dart';
 import '../../data/models/portfolio.dart';
 import '../../data/models/tick.dart';
 import '../../widgets/fno_badge.dart';
@@ -23,6 +24,7 @@ TickSubscription subForPosition(PortfolioPosition p) {
 /// A position's values overlaid with the latest live LTP (when present);
 /// current value and unrealised P&L are recomputed so the holding moves
 /// continuously while the market is open, without re-hitting the API.
+/// Unrealised always comes from the one shared formula, [unrealizedPnl].
 class LivePosition {
   final double? ltp;
   final double currentValue;
@@ -34,13 +36,18 @@ class LivePosition {
   /// P&L for margined futures (their margin never left the balance).
   final double equityContribution;
 
+  /// This position's realised / charges / net split with the live
+  /// unrealised figure.
+  final PnlBreakdown pnl;
+
   const LivePosition(
     this.ltp,
     this.currentValue,
     this.unrealizedPnL,
     this.unrealizedPnLPct,
-    this.equityContribution,
-  );
+    this.equityContribution, [
+    this.pnl = PnlBreakdown.zero,
+  ]);
 
   factory LivePosition.of(PortfolioPosition p, double? liveLtp) {
     final ltp = liveLtp ?? p.ltp;
@@ -56,16 +63,18 @@ class LivePosition {
         p.unrealizedPnL,
         p.unrealizedPnLPct,
         equity,
+        p.pnl.withUnrealized(p.unrealizedPnL),
       );
     }
+    final pnl =
+        unrealizedPnl(avgPrice: p.avgPrice, ltp: ltp, quantity: p.quantity);
+    final live = p.pnl.withUnrealized(pnl);
     if (p.leveraged && !isShort) {
-      final pnl = (ltp - p.avgPrice) * absQty;
       final pct = p.margin > 0 ? (pnl / p.margin) * 100 : 0.0;
-      return LivePosition(ltp, p.margin + pnl, pnl, pct, pnl);
+      return LivePosition(ltp, p.margin + pnl, pnl, pct, pnl, live);
     }
     final invested = p.invested;
     final currentAbs = ltp * absQty;
-    final pnl = isShort ? invested - currentAbs : currentAbs - invested;
     final pct = invested > 0 ? (pnl / invested) * 100 : 0.0;
     return LivePosition(
       ltp,
@@ -73,16 +82,19 @@ class LivePosition {
       pnl,
       pct,
       isShort ? -currentAbs : currentAbs,
+      live,
     );
   }
 }
 
 /// Live-overlaid totals for the equity hero / home strip. Cost basis
 /// (invested) doesn't move; equity = cash + each position's contribution.
+/// [pnl] is the whole book's split (all time) with the live unrealised.
 typedef LiveSummary = ({
   double totalEquity,
   double unrealizedPnL,
   double invested,
+  PnlBreakdown pnl,
 });
 
 LiveSummary liveSummaryOf(PortfolioSnapshot snap, Map<String, Tick> ticks) {
@@ -97,5 +109,6 @@ LiveSummary liveSummaryOf(PortfolioSnapshot snap, Map<String, Tick> ticks) {
     totalEquity: equity,
     unrealizedPnL: unrealized,
     invested: snap.summary.invested,
+    pnl: snap.summary.pnl.withUnrealized(unrealized),
   );
 }

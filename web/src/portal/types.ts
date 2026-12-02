@@ -51,6 +51,8 @@ export interface Invitation {
   expiresAt: string;
   createdAt: string;
   acceptedAt: string | null;
+  /** The invitation email's delivery (null: none logged). */
+  lastEmail?: EmailDeliveryState | null;
 }
 
 export interface InvitationPreview {
@@ -559,6 +561,98 @@ export interface MarketSource {
 export interface TickerSettings {
   version: number;
   config: import('@/market/types').TickerConfig;
+}
+
+// ── Market calendar (GET /staff/market/calendar) ─────────────────────────
+
+export type CalendarEntryKind = 'SPECIAL_SESSION' | 'HOLIDAY' | 'TRADING_DAY';
+
+/** An entry kept in the portal. Times are "HH:MM", IST (stored as minutes). */
+export interface CalendarEntryView {
+  id: string;
+  date: string;
+  kind: CalendarEntryKind;
+  segments: import('@/market/types').MarketSegment[];
+  name: string;
+  note: string | null;
+  opensAt: string | null;
+  closesAt: string | null;
+  /** A special session without times yet. */
+  timingsTba: boolean;
+  source: string | null;
+  sourceUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What the portal sends to create or change an entry. */
+export interface CalendarEntryBody {
+  date: string;
+  kind: CalendarEntryKind;
+  segments: import('@/market/types').MarketSegment[];
+  name: string;
+  note: string | null;
+  opensAt: string | null;
+  closesAt: string | null;
+  source: string | null;
+  sourceUrl: string | null;
+}
+
+/** A segment's regular weekly hours. */
+export interface RegularHoursRow {
+  id: import('@/market/types').MarketSegment;
+  name: string;
+  exchanges: string[];
+  days: string;
+  preOpen: { start: string; end: string } | null;
+  sessions: { start: string; end: string; label: string | null }[];
+  note: string | null;
+}
+
+/** An exchange holiday as synced (MCX: which sessions still trade). */
+export interface SyncedHoliday {
+  date: string;
+  segment: import('@/market/types').MarketSegment;
+  name: string;
+  morning?: boolean;
+  evening?: boolean;
+}
+
+export interface MarketCalendarOverview {
+  /** Today in IST, "YYYY-MM-DD". */
+  today: string;
+  /** The exchanges' holidays (NSE's list, else the bundled copy). */
+  synced: {
+    source: 'nse' | 'curated';
+    fetchedAt: string | null;
+    checkedAt: string | null;
+    url: string;
+    /** This year and next. */
+    holidays: SyncedHoliday[];
+    /** Special sessions the exchange's data announces (Muhurat trading). */
+    specials: {
+      date: string;
+      segments: import('@/market/types').MarketSegment[];
+      name: string;
+      note: string | null;
+      source: string | null;
+      sourceUrl: string | null;
+    }[];
+  };
+  /** The owner's entries, from 90 days back. */
+  entries: CalendarEntryView[];
+  regular: RegularHoursRow[];
+  /** Every day that differs from a plain week, today to 12 months ahead. */
+  upcoming: import('@/market/types').CalendarEvent[];
+}
+
+export interface CalendarSyncResult {
+  ok: boolean;
+  source: 'nse' | 'curated';
+  fetchedAt: string | null;
+  checkedAt: string | null;
+  holidays: number;
+  message: string;
 }
 
 export interface SavedWidget {
@@ -1087,6 +1181,10 @@ export interface PrivacyRequestView {
     eraseAfter: string | null;
   } | null;
   handledBy: { id: string; displayName: string } | null;
+  /** The last email staff sent about it (the answer or the deletion notice). */
+  lastEmail?: EmailDeliveryState | null;
+  /** Set on an update whose answer email failed at once. */
+  emailFailed?: boolean;
 }
 
 export interface PrivacyRequestsPage {
@@ -1339,4 +1437,114 @@ export interface NoticeGateView {
    * only when the API sends it (requested from W7-B).
    */
   activeAccounts?: number;
+}
+
+// ─── Email delivery (/api/v1/staff/mail/…) ──────────────────────────────
+// Every email the API sends has a row in its delivery log. Actions that send
+// one answer at once with its delivery ("queued"); the portal then polls it
+// to "Delivered" or "Couldn't deliver" (with Resend).
+
+/** An email's state as the portal shows it. */
+export type EmailStatus = 'queued' | 'sent' | 'failed' | 'dropped';
+
+/** Where an email can be sent again: a portal page, or (href null) elsewhere. */
+export interface EmailSource {
+  label: string;
+  href: string | null;
+}
+
+/** The last email about something (an invitation, a privacy request). */
+export interface EmailDeliveryState {
+  deliveryId: string;
+  kind: string;
+  label: string;
+  status: EmailStatus;
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET staff/mail/deliveries/:id: what the portal polls after "Email queued". */
+export interface EmailDeliveryStatus {
+  deliveryId: string;
+  kind: string;
+  label: string;
+  status: EmailStatus;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  sentAt: string | null;
+  failedAt: string | null;
+  updatedAt: string;
+  source: EmailSource | null;
+}
+
+/** GET staff/mail/alerts: your emails that couldn't be delivered. */
+export interface EmailAlert {
+  deliveryId: string;
+  kind: string;
+  label: string;
+  recipient: string;
+  failedAt: string | null;
+  lastError: string | null;
+  source: EmailSource | null;
+}
+
+export type EmailLogStatus =
+  | 'QUEUED'
+  | 'SENT'
+  | 'FAILED'
+  | 'DROPPED'
+  | 'DIRECT_SENT';
+
+/** A row of the Email delivery page (mail.view). */
+export interface EmailLogRow {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  lane: 'priority' | 'bulk';
+  kind: string;
+  label: string;
+  recipient: string;
+  /** Null for code emails (never kept). */
+  subject: string | null;
+  status: EmailLogStatus;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  sentAt: string | null;
+  failedAt: string | null;
+  requestedBy: {
+    type: 'staff' | 'user' | 'console' | 'system';
+    name: string | null;
+  };
+  /** A failed bulk email without a code or private link, still stored. */
+  retryable: boolean;
+  retryBlockedReason: string | null;
+  source: EmailSource | null;
+}
+
+export interface EmailLogPage {
+  items: EmailLogRow[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface EmailCounts {
+  queued: number;
+  /** Delivered, including those sent without the queue. */
+  sent: number;
+  directSent: number;
+  failed: number;
+  dropped: number;
+  total: number;
+}
+
+export interface EmailSummary {
+  last24h: EmailCounts;
+  last7d: EmailCounts;
+  kinds: { key: string; label: string }[];
 }

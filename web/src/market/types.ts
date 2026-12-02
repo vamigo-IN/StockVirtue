@@ -68,6 +68,68 @@ export interface TickerData {
   items: MarketQuote[];
 }
 
+// ── The market calendar (GET /market/calendar, /market/status) ──────────
+
+/**
+ * A segment of the market calendar: EQ is NSE and BSE equity, FO equity
+ * derivatives, CDS currency derivatives, MCX commodities.
+ */
+export type MarketSegment = 'EQ' | 'FO' | 'CDS' | 'MCX';
+
+/** One segment on a calendar day. Times are "HH:MM", IST. */
+export interface SegmentDay {
+  status: 'open' | 'closed' | 'partial' | 'special';
+  /** The day's trading windows; empty when closed or timings are pending. */
+  sessions: { start: string; end: string }[];
+  timingsTba: boolean;
+  name: string | null;
+  note: string | null;
+  source: string | null;
+  sourceUrl: string | null;
+}
+
+/** A day that differs from a plain week: a holiday, a special session… */
+export interface CalendarEvent {
+  /** IST date, "YYYY-MM-DD". */
+  date: string;
+  weekday: string;
+  kind: 'holiday' | 'special' | 'partial' | 'tradingDay';
+  name: string;
+  note: string | null;
+  segments: Record<MarketSegment, SegmentDay>;
+}
+
+/** One segment now (GET /market/status). */
+export interface SegmentStatus {
+  segment: MarketSegment;
+  name: string;
+  state: 'open' | 'preOpen' | 'closed';
+  reason: string;
+  message: string;
+  session: {
+    kind: 'regular' | 'special' | 'partial';
+    name: string | null;
+    start: string;
+    end: string;
+  } | null;
+  opensAt: string | null;
+  closesAt: string | null;
+}
+
+/**
+ * GET /market/status: open or closed per segment, today's holiday or
+ * special session, and the next few days that differ from a plain week.
+ * Older APIs don't have it (404).
+ */
+export interface MarketStatusData {
+  now: string;
+  /** Today in IST, "YYYY-MM-DD", when the answer was made. */
+  date: string;
+  segments: Record<MarketSegment, SegmentStatus>;
+  today: CalendarEvent | null;
+  upcoming: CalendarEvent[];
+}
+
 export interface QuotesData {
   right: DataRight;
   attribution: string;

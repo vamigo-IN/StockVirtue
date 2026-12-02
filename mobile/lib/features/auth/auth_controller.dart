@@ -287,13 +287,25 @@ class AuthController extends AsyncNotifier<AppUser?> {
 
   // ── Preferences ──────────────────────────────────────────────────
 
-  /// Opt in/out of per-trade emails; reflects the saved value into auth state.
-  Future<void> setTradeEmails(bool enabled) async {
-    final value =
-        await ref.read(authRepositoryProvider).setTradeEmails(enabled);
+  /// Daily trade summary by email on/off; reflects the saved value into
+  /// auth state.
+  Future<void> setTradeEmails(bool enabled) => setTradeSummary(email: enabled);
+
+  /// Turns the daily trade summary's channels on or off ([email], [inApp];
+  /// null leaves one as it is) and reflects what the server saved into auth
+  /// state.
+  Future<void> setTradeSummary({bool? email, bool? inApp}) async {
+    final saved = await ref
+        .read(authRepositoryProvider)
+        .setTradeSummary(email: email, inApp: inApp);
     final current = state.value;
     if (current != null) {
-      state = AsyncData<AppUser?>(current.copyWith(tradeEmailsOptIn: value));
+      state = AsyncData<AppUser?>(
+        current.copyWith(
+          tradeEmailsOptIn: saved.email,
+          tradeSummaryInApp: saved.inApp,
+        ),
+      );
     }
   }
 

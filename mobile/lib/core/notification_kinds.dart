@@ -11,4 +11,9 @@ enum AppNotificationKind {
   positionAutoSquare,
   expirySettlement,
   info,
+
+  /// The daily trade summary (server kind 'trade-summary'): its inbox item
+  /// opens the Daily summary screen. Turned on and off in Settings › Daily
+  /// trade summary, not with a mute.
+  tradeSummary,
 }

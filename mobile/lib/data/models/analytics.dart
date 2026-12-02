@@ -1,18 +1,32 @@
-/// One row in the per-symbol P&L list. Mirrors the SymbolPnL DTO on
-/// the backend — `currentValue` is null when the analytics call
-/// couldn't quote the symbol (rare; the screen falls back to drawing
-/// the realized number only).
+import '../../core/pnl.dart';
+
+/// One row in the per-symbol P&L list: one position (exchange + contract +
+/// product). Mirrors the SymbolPnL DTO on the backend.
 class SymbolPnL {
   final String symbol;
   final String exchange;
+
+  /// The contract and product (null from an older server, which grouped an
+  /// underlying's contracts together).
+  final String? tradingsymbol;
+  final String? product;
   final double invested;
+
+  /// Realised P&L: before charges from a current server (see [pnl]); from
+  /// an older one, net of the closing fills' charges only.
   final double realizedPnL;
   final int openQty;
   final double avgPrice;
   final double? currentValue;
   final double totalPnL;
   final int trades;
+
+  /// Charges and taxes on this position's fills.
   final double fees;
+
+  /// Realised before charges, charges and net realised (not priced:
+  /// unrealised is 0 here). Legacy (not exact) from an older server.
+  final PnlBreakdown pnl;
 
   const SymbolPnL({
     required this.symbol,
@@ -25,11 +39,16 @@ class SymbolPnL {
     required this.totalPnL,
     required this.trades,
     required this.fees,
+    required this.pnl,
+    this.tradingsymbol,
+    this.product,
   });
 
   factory SymbolPnL.fromJson(Map<String, dynamic> json) => SymbolPnL(
         symbol: json['symbol'] as String,
         exchange: json['exchange'] as String,
+        tradingsymbol: json['tradingsymbol'] as String?,
+        product: json['product'] as String?,
         invested: (json['invested'] as num).toDouble(),
         realizedPnL: (json['realizedPnL'] as num).toDouble(),
         openQty: (json['openQty'] as num).toInt(),
@@ -38,6 +57,11 @@ class SymbolPnL {
         totalPnL: (json['totalPnL'] as num).toDouble(),
         trades: (json['trades'] as num).toInt(),
         fees: (json['fees'] as num).toDouble(),
+        pnl: PnlBreakdown.tryParse(json['pnl']) ??
+            PnlBreakdown.legacy(
+              realized: (json['realizedPnL'] as num).toDouble(),
+              charges: (json['fees'] as num).toDouble(),
+            ),
       );
 }
 

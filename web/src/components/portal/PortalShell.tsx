@@ -2,6 +2,7 @@
 
 import {
   Bot,
+  CalendarDays,
   ChartCandlestick,
   ClipboardCheck,
   ExternalLink,
@@ -18,6 +19,7 @@ import {
   Library,
   Link2,
   LogOut,
+  MailCheck,
   Menu,
   Newspaper,
   PanelsTopLeft,
@@ -49,6 +51,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
+import { EmailAlerts } from '@/components/portal/EmailAlerts';
 import { cn } from '@/lib/utils';
 import { can } from '@/portal/access';
 import { api, ApiError, errorMessage } from '@/portal/api';
@@ -206,6 +209,12 @@ const NAV: { title?: string; items: NavItem[] }[] = [
         permission: 'market.configure',
       },
       {
+        href: '/admin/market/calendar',
+        label: 'Market calendar',
+        icon: CalendarDays,
+        permission: 'market.configure',
+      },
+      {
         href: '/admin/settings',
         label: 'Site settings',
         icon: Globe,
@@ -233,6 +242,12 @@ const NAV: { title?: string; items: NavItem[] }[] = [
         icon: ScrollText,
         permission: 'audit.read',
       },
+      {
+        href: '/admin/email',
+        label: 'Email delivery',
+        icon: MailCheck,
+        permission: 'mail.view',
+      },
       { href: '/admin/security', label: 'Security', icon: KeyRound },
     ],
   },
@@ -241,6 +256,22 @@ const NAV: { title?: string; items: NavItem[] }[] = [
 function isActive(pathname: string, href: string) {
   if (href === '/admin') return pathname === '/admin';
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/**
+ * The nav entry for this page: the longest href that matches, so
+ * /admin/market/calendar lights "Market calendar" and not "Market data".
+ */
+function activeHref(pathname: string): string | null {
+  let best: string | null = null;
+  for (const section of NAV) {
+    for (const it of section.items) {
+      if (isActive(pathname, it.href) && it.href.length > (best?.length ?? -1)) {
+        best = it.href;
+      }
+    }
+  }
+  return best;
 }
 
 function Brand() {
@@ -270,6 +301,7 @@ function SidebarNav({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const current = activeHref(pathname);
   const incoming = useIncomingCount(can(me, 'sources.read'));
   return (
     <nav
@@ -292,7 +324,7 @@ function SidebarNav({
             )}
             <ul className="flex flex-col gap-0.5">
               {items.map((it) => {
-                const active = isActive(pathname, it.href);
+                const active = it.href === current;
                 return (
                   <li key={it.href}>
                     <Link
@@ -471,6 +503,7 @@ export function PortalShell({
               Newsroom
             </span>
             <div className="flex-1" />
+            <EmailAlerts />
             <Button
               variant="ghost"
               size="sm"

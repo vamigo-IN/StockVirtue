@@ -9,6 +9,11 @@
 ///     P&L to equity; "invested" is the blocked margin.
 ///   • short (legacy F&O shorts) — sale proceeds were credited at open, so the
 ///     position is a liability of its market value.
+///
+/// Unrealised P&L is the centralised formula (pnl/pnl.math.ts):
+/// (mark − average) × signed quantity, gross of charges.
+
+import { unrealizedPnlP } from '../pnl/pnl.math';
 
 export interface ValuablePosition {
   quantity: number; // signed
@@ -38,8 +43,9 @@ export function valuePosition(
   const costAbs = p.avgPriceP * absQty;
   // No quote → mark at cost so equity neither jumps nor collapses.
   const markAbs = ltpP !== null ? ltpP * absQty : costAbs;
+  const unrealizedP = unrealizedPnlP(p.quantity, p.avgPriceP, ltpP);
   if (p.leveraged && !isShort) {
-    const pnl = markAbs - costAbs;
+    const pnl = unrealizedP;
     return {
       investedP: p.marginP,
       currentP: p.marginP + pnl,
@@ -52,7 +58,7 @@ export function valuePosition(
     return {
       investedP: costAbs,
       currentP: markAbs,
-      unrealizedP: costAbs - markAbs,
+      unrealizedP,
       equityP: -markAbs,
       exposureP: markAbs,
     };
@@ -60,7 +66,7 @@ export function valuePosition(
   return {
     investedP: costAbs,
     currentP: markAbs,
-    unrealizedP: markAbs - costAbs,
+    unrealizedP,
     equityP: markAbs,
     exposureP: markAbs,
   };

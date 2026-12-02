@@ -249,6 +249,7 @@ export class PrivacyService {
         ...this.consent.view(user),
         adultConfirmedAt: user.adultConfirmedAt,
         tradeEmails: user.tradeEmailsOptIn,
+        tradeSummaryInApp: user.tradeSummaryInApp,
         consentHistory: consents,
         nominee,
         requests,

@@ -7,6 +7,11 @@ import { StaffModule } from '../staff/staff.module';
 import { TicksModule } from '../ticks/ticks.module';
 import { InstrumentsService } from './instruments.service';
 import { MarketCache } from './market-cache';
+import {
+  MarketCalendarController,
+  MarketCalendarStaffController,
+} from './market-calendar.controllers';
+import { MarketCalendarService } from './market-calendar.service';
 import { MarketClock } from './market-clock';
 import { MarketConfigService } from './market-config.service';
 import { MarketDataService } from './market-data.service';
@@ -39,6 +44,8 @@ import { WidgetPresetsService } from './widget-presets.service';
     MarketPublicController,
     MarketStaffController,
     WidgetPresetsController,
+    MarketCalendarController,
+    MarketCalendarStaffController,
   ],
   providers: [
     MarketClock,
@@ -50,6 +57,7 @@ import { WidgetPresetsService } from './widget-presets.service';
     MarketDataService,
     MarketStreamService,
     WidgetPresetsService,
+    MarketCalendarService,
   ],
 })
 export class MarketDisplayModule {}

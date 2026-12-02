@@ -1,3 +1,5 @@
+import '../../core/pnl.dart';
+
 enum OrderSide { buy, sell }
 
 enum OrderType { market, limit, stopLoss, stopLossLimit, trailingStop }
@@ -61,7 +63,13 @@ class OrderRecord {
   final double? trailAmount;
   final double? fillPrice;
   final double? notional;
+
+  /// Charges and taxes taken on this fill.
   final double fees;
+
+  /// This fill's own P&L: what it closed, before charges, and its charges.
+  /// Null for orders that didn't fill, and from an older server.
+  final FillPnl? pnl;
   final OrderStatus status;
   final String? rejectReason;
   final DateTime createdAt;
@@ -84,6 +92,7 @@ class OrderRecord {
     required this.fillPrice,
     required this.notional,
     required this.fees,
+    this.pnl,
     required this.status,
     required this.rejectReason,
     required this.createdAt,
@@ -118,6 +127,7 @@ class OrderRecord {
         fillPrice: (json['fillPrice'] as num?)?.toDouble(),
         notional: (json['notional'] as num?)?.toDouble(),
         fees: (json['fees'] as num?)?.toDouble() ?? 0,
+        pnl: FillPnl.tryParse(json['pnl']),
         status: _statusFromString(json['status'] as String),
         rejectReason: json['rejectReason'] as String?,
         createdAt:

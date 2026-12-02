@@ -1,129 +1,179 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/design/tokens.dart';
 import '../../../core/market_hours.dart';
 import '../../../widgets/ui/market_widgets.dart';
+import '../../market/market_calendar_text.dart';
+import '../../market/screens/market_calendar_screen.dart';
 
-/// Compact market-status row: NSE/BSE session state with a countdown, the
-/// MCX evening session when commodities are trading after equities close,
-/// and the holiday calendar one tap away. Equity trading runs 09:15–15:30
-/// IST with a 09:00–09:15 pre-open auction. Minute-resolution countdowns
-/// only need a slow refresh, so the row re-renders every 15 seconds.
-class MarketStatusCard extends StatefulWidget {
+/// Compact market-status row: the NSE & BSE session from the live market
+/// calendar with a countdown, MCX when commodities trade while equities are
+/// shut, and the days that matter:
+///   • "Special session today: Muhurat trading, 2:20–3:30 pm" on the day;
+///   • "Upcoming: Muhurat trading, Sun 8 Nov" in the week before;
+///   • "Markets closed tomorrow: Christmas" before a holiday.
+/// Tapping it opens the market calendar. Redraws every 15 seconds and when
+/// the calendar changes.
+class MarketStatusCard extends ConsumerWidget {
   const MarketStatusCard({super.key});
 
   @override
-  State<MarketStatusCard> createState() => _MarketStatusCardState();
-}
-
-class _MarketStatusCardState extends State<MarketStatusCard> {
-  Timer? _ticker;
-  DateTime _now = DateTime.now();
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
-    });
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     final m = context.market;
-    final ist = istNow(_now);
-    final state = marketState(ist);
-    final mcxOpen = isMarketOpen(ist, 'MCX');
+    final calendar = ref.watch(marketCalendarProvider);
+    final summary = summarizeMarket(calendar, marketMomentOf(ref));
+    final state = summary.equity;
     final color = switch (state.kind) {
       MarketStateKind.open => m.up,
       MarketStateKind.preOpen => m.warning,
       MarketStateKind.holiday => m.violet,
       MarketStateKind.closed => scheme.outline,
     };
-    final title = switch (state.kind) {
-      MarketStateKind.open => 'Market open',
-      MarketStateKind.preOpen => 'Pre-open session',
-      MarketStateKind.holiday => 'Market holiday',
-      MarketStateKind.closed => 'Market closed',
-    };
-    // After 15:30 the equity session is shut but MCX trades till late.
-    final mcxLine = !state.isOpen && mcxOpen
-        ? 'MCX commodities open till '
-            '${_clock12(commodityCloseMinutes(ist))}'
-        : null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
       child: AppCard(
         radius: AppRadius.md,
-        padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+        onTap: () => openMarketCalendar(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _StatusDot(color: color, glow: state.isOpen),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: title,
-                          style: TextStyle(color: state.isOpen ? color : null),
-                        ),
-                        TextSpan(
-                          text: '  NSE · BSE',
-                          style: t.labelSmall?.copyWith(
-                            color: scheme.onSurfaceVariant,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _StatusDot(color: color, glow: state.isOpen),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: summary.title,
+                                    style: TextStyle(
+                                      color: state.isOpen ? color : null,
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: '  NSE · BSE',
+                                    style: t.labelSmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const _CalendarCue(),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        keepTimesTogether(summary.line),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.bodySmall,
+                      ),
+                      if (summary.mcxLine case final mcx?) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          keepTimesTogether(mcx),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.bodySmall?.copyWith(
+                            color: m.gold,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _nextEventFor(ist),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.bodySmall,
-                  ),
-                  if (mcxLine != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      mcxLine,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.bodySmall?.copyWith(
-                        color: m.gold,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ],
+                ),
+              ],
+            ),
+            for (final note in summary.notes)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(46, 6, 0, 0),
+                child: _NoteLine(note: note),
               ),
-            ),
-            TextButton.icon(
-              onPressed: () => _showHolidaysSheet(context),
-              icon: const Icon(Icons.event_note_rounded, size: 18),
-              label: const Text('Holidays'),
-            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "Calendar ›": the whole card opens the market calendar.
+class _CalendarCue extends StatelessWidget {
+  const _CalendarCue();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.calendar_month_rounded, size: 15, color: color),
+        const SizedBox(width: 4),
+        Text(
+          'Calendar',
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(color: color),
+        ),
+        Icon(Icons.chevron_right_rounded, size: 16, color: color),
+      ],
+    );
+  }
+}
+
+class _NoteLine extends StatelessWidget {
+  const _NoteLine({required this.note});
+  final MarketNote note;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.market;
+    final (icon, color) = switch (note.kind) {
+      MarketNoteKind.specialToday => (Icons.auto_awesome_rounded, m.gold),
+      MarketNoteKind.closedNext => (Icons.event_busy_rounded, m.warning),
+      MarketNoteKind.upcomingSpecial => (Icons.event_available_rounded, m.info),
+    };
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(icon, size: 15, color: color),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            keepTimesTogether(note.text),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -156,224 +206,4 @@ class _StatusDot extends StatelessWidget {
       ),
     );
   }
-}
-
-void _showHolidaysSheet(BuildContext context) {
-  showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (ctx) {
-      final ist = istNow();
-      final all = holidaysFor(ist.year);
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-        shrinkWrap: true,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Row(
-              children: [
-                const Icon(Icons.event_busy, size: 20),
-                const SizedBox(width: 8),
-                Text(
-                  'NSE & BSE holidays ${ist.year}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 16,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          for (final h in all)
-            _HolidayRow(
-              date: h.date,
-              name: h.name,
-              isPast: h.date.isBefore(DateTime(ist.year, ist.month, ist.day)),
-            ),
-          const SizedBox(height: 12),
-          Text(
-            'Source: BSE / NSE annual trading calendar. Schedule is subject '
-            'to revision by the exchanges.',
-            style: TextStyle(
-              fontSize: 11,
-              color: Theme.of(
-                ctx,
-              ).colorScheme.onSurface.withValues(alpha: 0.55),
-            ),
-          ),
-        ],
-      );
-    },
-  );
-}
-
-class _HolidayRow extends StatelessWidget {
-  const _HolidayRow({
-    required this.date,
-    required this.name,
-    required this.isPast,
-  });
-  final DateTime date;
-  final String name;
-  final bool isPast;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Container(
-            width: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  _monthShort(date.month),
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.5,
-                    color: scheme.onSurface.withValues(alpha: 0.6),
-                  ),
-                ),
-                Text(
-                  '${date.day}',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: isPast
-                        ? scheme.onSurface.withValues(alpha: 0.4)
-                        : scheme.onSurface,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              name,
-              style: TextStyle(
-                fontWeight: isPast ? FontWeight.w400 : FontWeight.w600,
-                color: isPast
-                    ? scheme.onSurface.withValues(alpha: 0.55)
-                    : scheme.onSurface,
-              ),
-            ),
-          ),
-          if (!isPast)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(5),
-              ),
-              child: Text(
-                _dayName(date.weekday),
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.primary,
-                  letterSpacing: 0.4,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─── Date utilities ──────────────────────────────────────────────────────
-
-String _fmtDate(DateTime d) => '${d.day} ${_monthShort(d.month)}';
-
-String _monthShort(int m) {
-  const names = [
-    'JAN',
-    'FEB',
-    'MAR',
-    'APR',
-    'MAY',
-    'JUN',
-    'JUL',
-    'AUG',
-    'SEP',
-    'OCT',
-    'NOV',
-    'DEC',
-  ];
-  return names[m - 1];
-}
-
-String _dayName(int weekday) {
-  const names = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
-  return names[weekday - 1];
-}
-
-// ─── Market state ───────────────────────────────────────────────────────
-
-/// "11:30 PM" for minutes after IST midnight.
-String _clock12(int minutes) {
-  final h24 = minutes ~/ 60;
-  final h = h24 % 12 == 0 ? 12 : h24 % 12;
-  final m = (minutes % 60).toString().padLeft(2, '0');
-  return '$h:$m ${h24 >= 12 ? 'PM' : 'AM'}';
-}
-
-/// "2h 15m" / "7m" — rounded up, so the last minute reads "1m", not "0m".
-String _countdown(int seconds) {
-  final mins = (seconds / 60).ceil();
-  final h = mins ~/ 60;
-  final m = mins % 60;
-  return h > 0 ? '${h}h ${m}m' : '${m}m';
-}
-
-/// One-line "what's next" for the status row.
-String _nextEventFor(DateTime ist) {
-  final state = marketState(ist);
-  final nowSec = (ist.hour * 60 + ist.minute) * 60 + ist.second;
-  switch (state.kind) {
-    case MarketStateKind.open:
-      return 'Closes in ${_countdown((15 * 60 + 30) * 60 - nowSec)} · '
-          'at 3:30 PM';
-    case MarketStateKind.preOpen:
-      return 'Pre-open auction · trading starts in '
-          '${_countdown((9 * 60 + 15) * 60 - nowSec)}';
-    case MarketStateKind.holiday:
-      final name = todayHoliday(ist);
-      final next = _nextOpenLabel(ist);
-      return name == null ? next : '$name · $next';
-    case MarketStateKind.closed:
-      return _nextOpenLabel(ist);
-  }
-}
-
-String _nextOpenLabel(DateTime ist) {
-  // Walk forward up to 10 days to find the next trading day at 09:15.
-  for (var i = 0; i < 10; i++) {
-    final target = DateTime(ist.year, ist.month, ist.day + i);
-    if (target.weekday == DateTime.saturday ||
-        target.weekday == DateTime.sunday) {
-      continue;
-    }
-    if (marketState(target).kind == MarketStateKind.holiday) continue;
-    // Same day but already past close → keep walking.
-    if (i == 0) {
-      final mins = ist.hour * 60 + ist.minute;
-      if (mins >= 15 * 60 + 30) continue;
-      if (mins < 9 * 60) return 'Opens today at 9:15 AM';
-    }
-    if (i == 0) return 'Opens today at 9:15 AM';
-    if (i == 1) return 'Opens tomorrow at 9:15 AM';
-    return 'Opens ${_fmtDate(target)} at 9:15 AM';
-  }
-  return 'Closed';
 }

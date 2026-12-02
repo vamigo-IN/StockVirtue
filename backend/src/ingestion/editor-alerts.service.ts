@@ -88,7 +88,9 @@ export class EditorAlertsService {
       .join('\n')}\n\nOpen Incoming news: ${link}`;
     for (const address of to) {
       try {
-        await this.mail.notify(address, subject, subject, html, text);
+        await this.mail.notify(address, subject, subject, html, text, {
+          kind: 'editor-alert',
+        });
       } catch (err) {
         this.logger.warn(
           `Couldn't email the new-items alert: ${(err as Error).message}`,

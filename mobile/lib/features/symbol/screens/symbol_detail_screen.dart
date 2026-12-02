@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/company_info.dart';
 import '../../../core/company_names.dart';
+import '../../../core/market_hours.dart';
 import '../../../core/money_format.dart';
+import '../../../core/pnl.dart';
+import '../../portfolio/portfolio_live.dart';
 import '../../../data/models/order.dart';
 import '../../bookmarks/bookmarks_storage.dart';
 import '../../../data/models/portfolio.dart';
@@ -19,6 +22,7 @@ import '../../chart/screens/chart_screen.dart';
 import '../../home/indices_universe.dart';
 import '../../home/recently_viewed_storage.dart';
 import '../../options/screens/option_chain_screen.dart';
+import '../../market/market_calendar_text.dart';
 import '../../market/market_repository.dart';
 import '../../orders/widgets/trade_sheet.dart';
 import '../../portfolio/portfolio_providers.dart';
@@ -351,8 +355,18 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
           side == OrderSide.buy ? _upColor : _downColor,
         );
       case OrderStatus.pending:
+        // When its market next opens, from the live market calendar.
+        final reopens = order.type == OrderType.market
+            ? reopensText(
+                ref.read(marketCalendarProvider),
+                IstMoment.at(ref.read(marketClockProvider)()),
+                order.exchange,
+              )
+            : null;
         final msg = order.type == OrderType.market
-            ? 'Order queued — fills at the next market open'
+            ? reopens == null
+                ? 'Order queued — fills at the next market open'
+                : 'Order queued — fills at the next open, $reopens'
             : 'Order placed — waiting for your price';
         return (msg, const Color(0xFFF59E0B));
       case OrderStatus.rejected:
@@ -517,7 +531,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
                   );
                 }),
                 if (position != null) ...[
-                  _PositionCard(position: position),
+                  _PositionCard(position: position, liveLtp: tick?.ltp),
                   const SizedBox(height: 16),
                 ],
                 if (_isIndex) ...[
@@ -1021,13 +1035,18 @@ class _StatCell extends StatelessWidget {
 }
 
 class _PositionCard extends StatelessWidget {
-  const _PositionCard({required this.position});
+  const _PositionCard({required this.position, this.liveLtp});
   final PortfolioPosition position;
+
+  /// The symbol's live price: the card moves with it, like the portfolio
+  /// tile (same shared formula, [LivePosition]).
+  final double? liveLtp;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isUp = position.unrealizedPnL >= 0;
+    final live = LivePosition.of(position, liveLtp);
+    final isUp = live.unrealizedPnL >= 0;
     final color = isUp ? _upColor : _downColor;
     final qty = position.quantity;
     final isShort = qty < 0;
@@ -1080,21 +1099,49 @@ class _PositionCard extends StatelessWidget {
                   label: position.leveraged ? 'Exposure' : 'Current',
                   value: formatInr(
                     position.leveraged
-                        ? position.contractValue
-                        : position.currentValue,
+                        ? (live.ltp ?? position.avgPrice) * qty.abs()
+                        : live.currentValue,
                   ),
                 ),
               ),
               Expanded(
                 child: _MiniMetric(
-                  label: 'P&L',
-                  value:
-                      '${isUp ? '+' : ''}${formatInr(position.unrealizedPnL)}',
+                  label: 'Unrealized P&L',
+                  value: pnlText(live.unrealizedPnL),
                   color: color,
                 ),
               ),
             ],
           ),
+          // This position's realised (before charges), charges and net
+          // incl. open; an older server can't split them.
+          if (live.pnl.exact) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _MiniMetric(
+                    label: 'Realized',
+                    value: pnlText(live.pnl.realizedGross),
+                    color: live.pnl.realizedGross >= 0 ? _upColor : _downColor,
+                  ),
+                ),
+                Expanded(
+                  child: _MiniMetric(
+                    label: 'Charges',
+                    value: chargesText(live.pnl.charges ?? 0),
+                  ),
+                ),
+                Expanded(
+                  child: _MiniMetric(
+                    label: 'Net P&L incl. open',
+                    value: pnlText(live.pnl.net ?? 0),
+                    color: (live.pnl.net ?? 0) >= 0 ? _upColor : _downColor,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

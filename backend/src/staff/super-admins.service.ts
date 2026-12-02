@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { StaffStatus } from '@prisma/client';
 import { AuditActor, AuditService } from '../audit/audit.service';
 import { AppConfig, NewsroomConfig } from '../config/configuration';
+import { MailDeliveries } from '../mail/mail-deliveries';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SUPER_ADMIN } from '../rbac/rbac.catalog';
@@ -48,11 +49,15 @@ export class SuperAdminsService {
     private readonly mail: MailService,
     private readonly rbac: RbacService,
     config: ConfigService<AppConfig, true>,
+    private readonly deliveries: MailDeliveries,
   ) {
     this.cfg = config.get('newsroom', { infer: true });
   }
 
-  /** Super Admins, and invitations to the role not yet accepted. */
+  /**
+   * Super Admins, and invitations to the role not yet accepted, each with
+   * its email's delivery (`lastEmail`).
+   */
   async overview() {
     const [members, invitations] = await Promise.all([
       this.prisma.staffProfile.findMany({
@@ -70,6 +75,11 @@ export class SuperAdminsService {
         orderBy: { createdAt: 'desc' },
       }),
     ]);
+    const emails = await this.deliveries.latestFor(
+      'StaffInvitation',
+      invitations.map((i) => i.id),
+      ['staff-invite'],
+    );
     return {
       admins: members.map((m) => ({
         staffId: m.id,
@@ -82,6 +92,7 @@ export class SuperAdminsService {
         id: i.id,
         email: i.email,
         expiresAt: i.expiresAt,
+        lastEmail: emails.get(i.id) ?? null,
       })),
       portalUrl: this.cfg.portalUrl,
     };
@@ -135,6 +146,44 @@ export class SuperAdminsService {
     }
 
     // Not in the newsroom yet: the portal's own invitation flow.
+    await this.invite(email, role.name, by);
+    return 'invited';
+  }
+
+  /**
+   * Resend: a fresh invitation (new link, new expiry) replacing this one.
+   * The old link is never sent again.
+   */
+  async resendInvitation(invitationId: string, by: ConsoleActor) {
+    const inv = UUID.test(invitationId)
+      ? await this.prisma.staffInvitation.findFirst({
+          where: { id: invitationId, roleKeys: { has: SUPER_ADMIN } },
+        })
+      : null;
+    if (!inv) throw new NotFoundException('No invitation with that id.');
+    if (inv.acceptedAt) {
+      throw new BadRequestException(
+        'This invitation was accepted: they are a Super Admin already.',
+      );
+    }
+    const role = await this.prisma.role.findUnique({
+      where: { key: SUPER_ADMIN },
+    });
+    await this.invite(inv.email, role?.name ?? 'Super Admin', by, inv.id);
+    return inv.email;
+  }
+
+  /**
+   * A Super Admin invitation and its email, queued: the console lists the
+   * email's delivery ("queued", "delivered", "couldn't deliver" + Resend).
+   * If the email can't even be queued, the invitation is withdrawn (503).
+   */
+  private async invite(
+    email: string,
+    roleName: string,
+    by: ConsoleActor,
+    resentFrom?: string,
+  ): Promise<void> {
     const token = newOpaqueToken();
     const now = new Date();
     const expiresAt = new Date(
@@ -166,6 +215,7 @@ export class SuperAdminsService {
           entityType: 'StaffInvitation',
           entityId: created.id,
           after: { email, roles: [SUPER_ADMIN] },
+          ...(resentFrom ? { meta: { resentFrom } } : {}),
           ip: by.ip,
           userAgent: by.userAgent,
         },
@@ -178,9 +228,11 @@ export class SuperAdminsService {
     try {
       await this.mail.sendStaffInvitation(email, {
         inviterName: 'The StockVirtue admin team',
-        roleNames: [role.name],
+        roleNames: [roleName],
         acceptUrl,
         expiresAt,
+        sender: { kind: 'console' },
+        invitationId: invitation.id,
       });
     } catch (err) {
       this.logger.error(`Invitation email failed: ${(err as Error).message}`);
@@ -192,7 +244,6 @@ export class SuperAdminsService {
         "The invitation email couldn't be sent. Check the email (SMTP) settings and try again.",
       );
     }
-    return 'invited';
   }
 
   /** Takes the role away; the account, any other roles and the history stay. */

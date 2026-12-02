@@ -635,6 +635,7 @@ export function userDetailBody(u: NonNullable<UserDetailLike>): string {
         <td class="px-3 py-2 text-right">${p.quantity}</td>
         <td class="px-3 py-2 text-right">${esc(inr(p.avgPrice))}</td>
         <td class="px-3 py-2 text-right ${p.realizedPnL >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${esc(inr(p.realizedPnL))}</td>
+        <td class="px-3 py-2 text-right text-zinc-400">${esc(inr(p.charges))}</td>
       </tr>`,
     )
     .join('');
@@ -697,9 +698,10 @@ export function userDetailBody(u: NonNullable<UserDetailLike>): string {
           <th class="px-3 py-2 text-left">Where</th>
           <th class="px-3 py-2 text-right">Qty</th>
           <th class="px-3 py-2 text-right">Avg</th>
-          <th class="px-3 py-2 text-right">Realized P&amp;L</th>
+          <th class="px-3 py-2 text-right">Realized P&amp;L (gross)</th>
+          <th class="px-3 py-2 text-right">Charges</th>
         </tr></thead>
-        <tbody>${positionRows || `<tr><td colspan="5" class="px-3 py-8 text-center text-zinc-500">No positions.</td></tr>`}</tbody>
+        <tbody>${positionRows || `<tr><td colspan="6" class="px-3 py-8 text-center text-zinc-500">No positions.</td></tr>`}</tbody>
       </table>
     </section>
     <section class="mt-6 bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden">
@@ -748,6 +750,7 @@ export interface UserDetailLike {
     quantity: number;
     avgPrice: number;
     realizedPnL: number;
+    charges: number;
   }>;
   ordersPretty: Array<{
     id: string;
@@ -1616,7 +1619,17 @@ export function newsroomBody(opts: {
     status: string;
     lastPortalLoginAt: Date | null;
   }[];
-  invitations: { id: string; email: string; expiresAt: Date }[];
+  invitations: {
+    id: string;
+    email: string;
+    expiresAt: Date;
+    /// The invitation email's delivery (null: none logged).
+    lastEmail?: {
+      status: 'queued' | 'sent' | 'failed' | 'dropped';
+      attempts: number;
+      lastError: string | null;
+    } | null;
+  }[];
   portalUrl: string;
   /// Result of the last action, echoed back after the redirect.
   notice: { ok: boolean; message: string } | null;
@@ -1671,20 +1684,50 @@ export function newsroomBody(opts: {
         <tbody>${rows}</tbody>
       </table></div>`
     : `<p class="text-sm text-amber-300">The newsroom has no Super Admin yet. Add one below.</p>`;
+  // The invitation email's delivery: queued, delivered, or failed (Resend).
+  const emailState = (e: (typeof opts.invitations)[number]['lastEmail']) => {
+    if (!e) return '';
+    if (e.status === 'sent') {
+      return ` · <span class="text-emerald-300">Email delivered</span>`;
+    }
+    if (e.status === 'queued') {
+      return ` · <span class="text-amber-300">Email queued${e.attempts > 0 ? `, retrying (try ${e.attempts})` : ''}</span>`;
+    }
+    return ` · <span class="text-rose-300 font-semibold">Couldn't deliver the email</span>${e.lastError ? `<div class="text-[11px] text-rose-300/80 mt-0.5">${esc(e.lastError)}</div>` : ''}`;
+  };
+  const anyQueued = opts.invitations.some(
+    (i) => i.lastEmail?.status === 'queued',
+  );
   const invitations = opts.invitations.length
     ? `<div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
         <h2 class="font-bold mb-1">Waiting to be accepted</h2>
-        <p class="text-xs text-zinc-500 mb-4">Invitations to become a Super Admin. Each link works once, until it expires.</p>
+        <p class="text-xs text-zinc-500 mb-4">Invitations to become a Super Admin. Each link works once, until it expires. Resend sends a new link and cancels the old one.</p>
         <ul class="divide-y divide-zinc-800">${opts.invitations
-          .map(
-            (i) => `<li class="flex flex-wrap items-center gap-3 py-3">
-              <div class="min-w-0"><div class="font-medium text-sm">${esc(i.email)}</div><div class="text-[11px] text-zinc-500">Expires ${when(i.expiresAt)}</div></div>
-              <form method="post" action="/admin/newsroom/invitations/${esc(i.id)}/revoke" class="ml-auto">
+          .map((i) => {
+            const failed =
+              i.lastEmail?.status === 'failed' ||
+              i.lastEmail?.status === 'dropped';
+            return `<li class="flex flex-wrap items-center gap-3 py-3">
+              <div class="min-w-0"><div class="font-medium text-sm">${esc(i.email)}</div><div class="text-[11px] text-zinc-500">Expires ${when(i.expiresAt)}${emailState(i.lastEmail)}</div></div>
+              <form method="post" action="/admin/newsroom/invitations/${esc(i.id)}/resend" class="ml-auto">
+                <button class="${btn} ${
+                  failed
+                    ? 'bg-indigo-500/15 text-indigo-200 border-indigo-500/50 hover:bg-indigo-500/25'
+                    : 'text-zinc-300 border-zinc-700 hover:border-indigo-500/50 hover:text-indigo-200'
+                }">Resend</button>
+              </form>
+              <form method="post" action="/admin/newsroom/invitations/${esc(i.id)}/revoke">
                 <button class="${btn} text-zinc-300 border-zinc-700 hover:border-rose-500/50 hover:text-rose-300">Cancel invitation</button>
               </form>
-            </li>`,
-          )
+            </li>`;
+          })
           .join('')}</ul>
+        ${
+          anyQueued
+            ? `<p class="text-[11px] text-zinc-500 mt-3">This page refreshes by itself until the queued email is delivered or fails.</p>
+        <script>(function wait(){setTimeout(function(){var a=document.activeElement;if(document.visibilityState==='visible'&&!(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA')))location.replace('/admin/newsroom');else wait();},10000);})();</script>`
+            : ''
+        }
       </div>`
     : '';
   return `

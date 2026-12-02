@@ -477,7 +477,11 @@ export class SiteService {
       ]) + this.mail.quote(saved.message);
     const text = `From: ${saved.name} <${saved.email}>\nSubject: ${saved.subject || '—'}\n\n${saved.message}`;
     await this.safeMail(
-      () => this.mail.notify(to, subject, 'New website message', html, text),
+      () =>
+        this.mail.notify(to, subject, 'New website message', html, text, {
+          kind: 'contact-message',
+          context: { type: 'ContactMessage', id: saved.id },
+        }),
       `contact notify (id ${saved.id})`,
     );
 
@@ -498,6 +502,10 @@ export class SiteService {
           'Thanks for contacting us',
           ackHtml,
           ackText,
+          {
+            kind: 'contact-ack',
+            context: { type: 'ContactMessage', id: saved.id },
+          },
         ),
       `contact ack (id ${saved.id})`,
     );
@@ -565,12 +573,18 @@ export class SiteService {
       this.mail.quote(msg.message),
     ].join('');
     const text = `Hi ${msg.name},\n\n${replyText}\n\n— In reply to your message:\n${msg.message}`;
+    // Sent from the admin console; a failure shows on the Email delivery page.
     await this.mail.notify(
       msg.email,
       `Re: ${msg.subject || 'Your message to StockVirtue'}`,
       'A reply from StockVirtue',
       html,
       text,
+      {
+        kind: 'contact-reply',
+        sender: { kind: 'console' },
+        context: { type: 'ContactMessage', id: msg.id },
+      },
     );
     await this.prisma.contactMessage.update({
       where: { id },
@@ -580,7 +594,7 @@ export class SiteService {
 
   /** Run a mail send without letting a failure bubble up to the caller. */
   private async safeMail(
-    fn: () => Promise<void>,
+    fn: () => Promise<unknown>,
     label: string,
   ): Promise<void> {
     try {

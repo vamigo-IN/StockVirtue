@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../notifications_provider.dart';
 import '../../../widgets/ui/skeletons.dart';
+import '../trade_summary.dart';
+import 'trade_summary_screen.dart';
 
 class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
@@ -138,13 +140,23 @@ class _NotificationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final (icon, color) = _stylingFor(notification.kind);
-    return Container(
+    // A daily trade summary opens its screen; it says so with a label and a
+    // chevron.
+    final summary = notification.kind == AppNotificationKind.tradeSummary
+        ? TradeSummaryNote.tryParse(notification.data)
+        : null;
+    // Ink, not Container: the tap ripple shows over the tile's background.
+    final tile = Ink(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        color: summary != null
+            ? color.withValues(alpha: 0.08)
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
+          color: summary != null
+              ? color.withValues(alpha: 0.35)
+              : scheme.outlineVariant.withValues(alpha: 0.3),
         ),
       ),
       child: Row(
@@ -165,6 +177,18 @@ class _NotificationTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (summary != null) ...[
+                  Text(
+                    'DAILY SUMMARY',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                      color: color,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                ],
                 Row(
                   children: [
                     Flexible(
@@ -200,8 +224,27 @@ class _NotificationTile extends StatelessWidget {
               ],
             ),
           ),
+          if (summary != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 6, top: 8),
+              child: Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: scheme.onSurface.withValues(alpha: 0.5),
+              ),
+            ),
         ],
       ),
+    );
+    if (summary == null) return tile;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => TradeSummaryScreen(note: summary),
+        ),
+      ),
+      child: tile,
     );
   }
 
@@ -237,6 +280,8 @@ class _NotificationTile extends StatelessWidget {
           ),
         AppNotificationKind.info =>
           (Icons.info_outline, const Color(0xFF6366F1)),
+        AppNotificationKind.tradeSummary =>
+          (Icons.summarize_outlined, const Color(0xFF14B8A6)),
       };
 
   static String _relativeTime(DateTime at) {

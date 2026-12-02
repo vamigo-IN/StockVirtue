@@ -52,7 +52,8 @@ export const PERMISSIONS = [
   { key: 'widgets.delete', description: 'Delete market widgets' },
   {
     key: 'market.configure',
-    description: 'Choose ticker instruments and market data rights',
+    description:
+      'Choose ticker instruments and market data rights, and keep the market calendar',
   },
 
   // Sources and AI
@@ -110,6 +111,15 @@ export const PERMISSIONS = [
   // Insight and security
   { key: 'analytics.read', description: 'View analytics and reports' },
   { key: 'audit.read', description: 'View the audit log' },
+  {
+    key: 'mail.view',
+    description:
+      'See email delivery: counts, failed emails and the delivery log (addresses included)',
+  },
+  {
+    key: 'mail.manage',
+    description: 'Retry failed emails from the email delivery log',
+  },
   { key: 'security.manage', description: 'Manage security settings' },
 ] as const satisfies readonly PermissionDef[];
 

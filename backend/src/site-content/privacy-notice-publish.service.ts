@@ -479,7 +479,7 @@ export class PrivacyNoticePublishService {
       let sent = 0;
       for (const addr of to) {
         try {
-          await this.mail.notify(addr, subject, subject, html, text);
+          await this.mail.notify(addr, subject, subject, html, text, { kind: 'privacy-notice-update' });
           sent++;
         } catch (err) {
           this.logger.warn(`Couldn't email ${addr} about the minor privacy change: ${(err as Error).message}`);

@@ -17,18 +17,26 @@ export function hubTitle(slug: LandingSlug, category?: CategoryContext | null): 
  * the breadcrumbs (R1); the description (`standfirst`): the CMS
  * description, else the LANDING_PAGES text; the sub-sections as quiet
  * links in a row (public-e2e: "Derivatives" on Markets); and, on Markets
- * and Commodities, a MarketStatus line on the right from 1024 px. No count
- * line. Server component.
+ * and Commodities, a MarketStatus line on the right from 1024 px. On
+ * Markets, the market calendar's quiet line sits under it (on its own row
+ * below 1024 px, where the status line is hidden). No count line. Server
+ * component.
  */
 export function HubHead({
   slug,
   category,
   status = false,
+  calendar,
 }: {
   slug: LandingSlug;
   category?: CategoryContext | null;
   /** The MarketStatus line (Markets and Commodities only). */
   status?: boolean;
+  /**
+   * The market calendar's line (Markets): a special session today or the
+   * next holiday within a week (calendarLine). Nothing when null.
+   */
+  calendar?: string | null;
 }) {
   const title = hubTitle(slug, category);
   const subs = category?.children ?? [];
@@ -38,12 +46,22 @@ export function HubHead({
       summary={category?.description || LANDING_PAGES[slug].description}
       crumbs={[{ name: 'News', href: newsPath.home() }, { name: title }]}
     >
-      {subs.length || status ? (
+      {subs.length || status || calendar ? (
         <div className={s.headRow}>
           <SubSections items={subs} />
-          {status ? (
-            <div className={s.headStatus}>
-              <MarketStatus variant="line" media="(min-width: 1024px)" />
+          {status || calendar ? (
+            <div
+              className={s.headStatus}
+              data-calendar={calendar ? '' : undefined}
+            >
+              {status ? (
+                <MarketStatus variant="line" media="(min-width: 1024px)" />
+              ) : null}
+              {calendar ? (
+                <p className={s.headCalendar} data-market-calendar="">
+                  {calendar}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>

@@ -1,19 +1,22 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../features/market/market_repository.dart';
+import 'market_calendar.dart';
 
-/// Single source of truth for "is the Indian equity market open right now?".
-/// NSE & BSE equity trading: 09:15–15:30 IST, Mon–Fri, excluding the
-/// holiday list (live-fetched from the backend; falls back to the
-/// hand-curated list when the network is unavailable).
+export 'market_calendar.dart';
+
+/// Single source of truth for "is this market open right now?", per segment:
+/// NSE & BSE equity, F&O, currency and MCX commodities, with holidays, MCX
+/// half days and special sessions (Muhurat trading on a Sunday).
 ///
-/// The pure timezone helpers stay synchronous so widgets can call them
-/// directly. The dynamic holiday list overrides the static one via
-/// [bindLiveHolidays] — call this once at app start (we wire it up in
-/// `marketHoursLifecycleProvider` below) and from then on every
-/// [marketState] / [isMarketOpen] call honours the latest fetch.
+/// Every check reads the market calendar the app holds ([MarketCalendar]):
+/// the live one from the backend (see market_calendar_loader.dart, started
+/// from app.dart), else the copy last saved on the phone, else an older
+/// server's holiday list, else the hours and holidays bundled with the app.
+/// The helpers stay synchronous so widgets can call them directly; widgets
+/// that must redraw when the calendar changes watch [marketCalendarProvider].
 
 const _istOffset = Duration(hours: 5, minutes: 30);
 
@@ -38,81 +41,32 @@ DateTime istNow([DateTime? at]) {
   );
 }
 
-enum MarketStateKind { open, preOpen, closed, holiday }
+// ─── The calendar every check reads ───────────────────────────────────────
 
-class MarketState {
-  final MarketStateKind kind;
-  final String label;
-  const MarketState(this.kind, this.label);
+MarketCalendar _current = MarketCalendar.bundled();
 
-  bool get isOpen => kind == MarketStateKind.open;
-  bool get isPreOpen => kind == MarketStateKind.preOpen;
-  bool get isActive => isOpen || isPreOpen;
+/// The calendar the synchronous helpers below decide with.
+MarketCalendar get currentMarketCalendar => _current;
+
+/// Replaces the calendar for every later check. The loader calls this
+/// through [MarketCalendarNotifier.publish], which also redraws watchers.
+void bindMarketCalendar(MarketCalendar calendar) => _current = calendar;
+
+/// Back to the bundled hours and holidays (tests).
+@visibleForTesting
+void resetMarketCalendar() => _current = MarketCalendar.bundled();
+
+/// `at` as the helpers have always read it: null is now; a UTC value is a
+/// real instant; anything else holds the IST wall clock in its fields (what
+/// [istNow] returns).
+IstMoment _moment(DateTime? at) {
+  if (at == null) return IstMoment.at(DateTime.now());
+  return at.isUtc ? IstMoment.at(at) : IstMoment.wall(at);
 }
 
-/// Commodity exchanges (MCX/NCO) trade 09:00 IST to 23:30 — or 23:55 while
-/// the US is on daylight-saving time, since MCX follows COMEX/NYMEX hours.
-/// Mirrors the backend `market-hours.ts` window.
-bool _isCommodityExchange(String? exchange) =>
-    exchange == 'MCX' || exchange == 'NCO';
-
-/// nth Sunday (1-based) of a month, as a day-of-month.
-int _nthSunday(int year, int month, int n) {
-  final firstDow = DateTime.utc(year, month, 1).weekday % 7; // Sun = 0
-  final firstSunday = 1 + ((7 - firstDow) % 7);
-  return firstSunday + (n - 1) * 7;
-}
-
-/// US daylight saving (2nd Sunday of March → 1st Sunday of November) for an
-/// IST wall-clock date.
-bool isUsDaylightSaving(DateTime ist) {
-  final m = ist.month;
-  if (m < 3 || m > 11) return false;
-  if (m > 3 && m < 11) return true;
-  if (m == 3) return ist.day >= _nthSunday(ist.year, 3, 2);
-  return ist.day < _nthSunday(ist.year, 11, 1);
-}
-
-/// Minutes after IST midnight when the MCX evening session ends.
-int commodityCloseMinutes(DateTime ist) =>
-    isUsDaylightSaving(ist) ? 23 * 60 + 55 : 23 * 60 + 30;
-
-/// "23:55" / "23:30" — for copy such as "MCX trades 09:00–23:55 IST".
-String commodityCloseLabel([DateTime? at]) {
-  final mins = commodityCloseMinutes(at ?? istNow());
-  final h = (mins ~/ 60).toString().padLeft(2, '0');
-  final m = (mins % 60).toString().padLeft(2, '0');
-  return '$h:$m';
-}
-
-MarketState marketState([DateTime? at, String? exchange]) {
-  final ist = at == null ? istNow() : (at.isUtc ? at.add(_istOffset) : at);
-  if (_isHoliday(ist)) {
-    return const MarketState(MarketStateKind.holiday, 'CLOSED · HOLIDAY');
-  }
-  if (ist.weekday == DateTime.saturday || ist.weekday == DateTime.sunday) {
-    return const MarketState(MarketStateKind.closed, 'CLOSED · WEEKEND');
-  }
-  final mins = ist.hour * 60 + ist.minute;
-  if (_isCommodityExchange(exchange)) {
-    const start = 9 * 60; // 09:00
-    final end = commodityCloseMinutes(ist);
-    if (mins >= start && mins < end) {
-      return const MarketState(MarketStateKind.open, 'MARKET OPEN');
-    }
-    return const MarketState(MarketStateKind.closed, 'CLOSED');
-  }
-  const preOpenStart = 9 * 60;
-  const openStart = 9 * 60 + 15;
-  const openEnd = 15 * 60 + 30;
-  if (mins >= openStart && mins < openEnd) {
-    return const MarketState(MarketStateKind.open, 'MARKET OPEN');
-  }
-  if (mins >= preOpenStart && mins < openStart) {
-    return const MarketState(MarketStateKind.preOpen, 'PRE-OPEN');
-  }
-  return const MarketState(MarketStateKind.closed, 'CLOSED');
-}
+/// Whether [exchange]'s segment (NSE & BSE equity when null) trades at [at].
+MarketState marketState([DateTime? at, String? exchange]) =>
+    _current.stateAt(_moment(at), segmentOfExchange(exchange));
 
 bool isMarketOpen([DateTime? at, String? exchange]) =>
     marketState(at, exchange).isOpen;
@@ -120,130 +74,102 @@ bool isMarketOpen([DateTime? at, String? exchange]) =>
 bool isMarketActive([DateTime? at, String? exchange]) =>
     marketState(at, exchange).isActive;
 
+/// When [exchange] next opens after [at] (null: not within a month), as a
+/// window on the calendar.
+MarketWindow? nextMarketOpen([DateTime? at, String? exchange]) =>
+    _current.nextWindow(_moment(at), segmentOfExchange(exchange));
+
+// ─── MCX's evening close (US daylight saving time) ────────────────────────
+
+/// US daylight saving (2nd Sunday of March → 1st Sunday of November) for an
+/// IST wall-clock date.
+bool isUsDaylightSaving(DateTime ist) =>
+    usDaylightSavingOn(ist.year, ist.month, ist.day);
+
+/// Minutes after IST midnight when the MCX evening session ends on a regular
+/// day: 23:55 during US daylight saving time, else 23:30.
+int commodityCloseMinutes(DateTime ist) =>
+    isUsDaylightSaving(ist) ? 23 * 60 + 55 : 23 * 60 + 30;
+
+/// "23:55" / "23:30" — for copy such as "MCX trades 09:00–23:55 IST".
+String commodityCloseLabel([DateTime? at]) =>
+    hhmm(commodityCloseMinutes(at ?? istNow()));
+
+// ─── Holidays (the older API, read from the calendar) ─────────────────────
+
 class MarketHoliday {
   final DateTime date;
   final String name;
   const MarketHoliday(this.date, this.name);
 }
 
-bool _isHoliday(DateTime ist) {
-  for (final h in holidaysFor(ist.year)) {
-    if (h.date.year == ist.year &&
-        h.date.month == ist.month &&
-        h.date.day == ist.day) {
-      return true;
-    }
-  }
-  return false;
+MarketHoliday _holiday(MapEntry<String, String> e) {
+  final d = DateTime.parse(e.key);
+  return MarketHoliday(DateTime(d.year, d.month, d.day), e.value);
 }
 
+/// Today's NSE & BSE holiday, if the market is shut for one.
 String? todayHoliday([DateTime? at]) {
-  final ist = at == null ? istNow() : (at.isUtc ? at.add(_istOffset) : at);
-  for (final h in holidaysFor(ist.year)) {
-    if (h.date.year == ist.year &&
-        h.date.month == ist.month &&
-        h.date.day == ist.day) {
-      return h.name;
+  final p = _current.plan(_moment(at).date, MarketSegment.eq);
+  return p.kind == DayKind.holiday ? (p.name ?? 'Trading holiday') : null;
+}
+
+/// The next NSE & BSE holiday from today, within this year and the next.
+MarketHoliday? upcomingHoliday([DateTime? at]) {
+  final today = _moment(at).date;
+  final year = int.parse(today.substring(0, 4));
+  for (final y in [year, year + 1]) {
+    for (final e in _current.equityHolidaysIn(y)) {
+      if (e.key.compareTo(today) >= 0) return _holiday(e);
     }
   }
   return null;
 }
 
-MarketHoliday? upcomingHoliday([DateTime? at]) {
-  final ist = at == null ? istNow() : (at.isUtc ? at.add(_istOffset) : at);
-  final today = DateTime(ist.year, ist.month, ist.day);
-  for (final h in holidaysFor(ist.year)) {
-    if (!h.date.isBefore(today)) return h;
-  }
-  return null;
-}
+/// NSE & BSE holidays in [year], from the calendar the app holds.
+List<MarketHoliday> holidaysFor(int year) =>
+    [for (final e in _current.equityHolidaysIn(year)) _holiday(e)];
 
-/// Holiday list for the given year. Returns whichever has been bound
-/// via [bindLiveHolidays] (post-startup fetch from /market/holidays) or
-/// falls back to the curated baseline below.
-List<MarketHoliday> holidaysFor(int year) {
-  final live = _liveHolidays;
-  if (live != null) {
-    final filtered = live.where((h) => h.date.year == year).toList();
-    if (filtered.isNotEmpty) return filtered;
-  }
-  if (year == 2026) return _holidays2026;
-  if (year == 2025) return _holidays2025;
-  return const [];
-}
-
-/// In-memory override for [holidaysFor] populated by the live fetch.
-/// Null until the first successful /market/holidays response lands.
-List<MarketHoliday>? _liveHolidays;
-
-/// Called by [liveMarketHolidaysProvider] when the backend's holiday
-/// payload arrives. Replaces the static list for every subsequent
-/// market-hours check.
+/// Uses [list] as the plain holiday list for dates the live calendar doesn't
+/// cover (what an older server's GET /market/holidays gives).
 void bindLiveHolidays(List<MarketHoliday> list) {
-  _liveHolidays = List.unmodifiable(list);
+  _current = _current.withHolidays(mergeHolidayLists(
+    {for (final h in list) ymdOf(h.date): h.name},
+    bundledEquityHolidays,
+  ));
 }
 
-final _holidays2026 = <MarketHoliday>[
-  MarketHoliday(DateTime(2026, 1, 26), 'Republic Day'),
-  MarketHoliday(DateTime(2026, 2, 17), 'Maha Shivaratri'),
-  MarketHoliday(DateTime(2026, 3, 3), 'Holi'),
-  MarketHoliday(DateTime(2026, 3, 19), 'Eid-ul-Fitr (Ramadan Eid)'),
-  MarketHoliday(DateTime(2026, 3, 27), 'Good Friday'),
-  MarketHoliday(DateTime(2026, 4, 14), 'Dr. Ambedkar Jayanti'),
-  MarketHoliday(DateTime(2026, 5, 1), 'Maharashtra Day'),
-  MarketHoliday(DateTime(2026, 5, 27), 'Eid-ul-Adha (Bakri Eid)'),
-  MarketHoliday(DateTime(2026, 6, 26), 'Muharram'),
-  MarketHoliday(DateTime(2026, 8, 15), 'Independence Day'),
-  MarketHoliday(DateTime(2026, 8, 27), 'Ganesh Chaturthi'),
-  MarketHoliday(DateTime(2026, 10, 2), 'Mahatma Gandhi Jayanti'),
-  MarketHoliday(DateTime(2026, 11, 9), 'Diwali (Laxmi Pujan)'),
-  MarketHoliday(DateTime(2026, 11, 25), 'Guru Nanak Jayanti'),
-  MarketHoliday(DateTime(2026, 12, 25), 'Christmas'),
-];
+// ─── Providers ────────────────────────────────────────────────────────────
 
-final _holidays2025 = <MarketHoliday>[
-  MarketHoliday(DateTime(2025, 2, 26), 'Maha Shivaratri'),
-  MarketHoliday(DateTime(2025, 3, 14), 'Holi'),
-  MarketHoliday(DateTime(2025, 3, 31), 'Eid-ul-Fitr'),
-  MarketHoliday(DateTime(2025, 4, 10), 'Mahavir Jayanti'),
-  MarketHoliday(DateTime(2025, 4, 14), 'Ambedkar Jayanti'),
-  MarketHoliday(DateTime(2025, 4, 18), 'Good Friday'),
-  MarketHoliday(DateTime(2025, 5, 1), 'Maharashtra Day'),
-  MarketHoliday(DateTime(2025, 8, 15), 'Independence Day'),
-  MarketHoliday(DateTime(2025, 8, 27), 'Ganesh Chaturthi'),
-  MarketHoliday(DateTime(2025, 10, 2), 'Mahatma Gandhi Jayanti'),
-  MarketHoliday(DateTime(2025, 10, 21), 'Diwali (Laxmi Pujan)'),
-  MarketHoliday(DateTime(2025, 10, 22), 'Balipratipada'),
-  MarketHoliday(DateTime(2025, 11, 5), 'Guru Nanak Jayanti'),
-  MarketHoliday(DateTime(2025, 12, 25), 'Christmas'),
-];
+/// The clock the market widgets read; tests replace it.
+final marketClockProvider =
+    Provider<DateTime Function()>((ref) => DateTime.now);
 
-/// Pulls the trading-holiday calendar from the backend once per app
-/// session and binds it via [bindLiveHolidays]. The payload's `source`
-/// field exposes whether NSE's live API or the curated fallback was
-/// used — surfaced on the market-status card as a "verified" badge.
-final liveMarketHolidaysProvider =
-    FutureProvider<MarketHolidaysPayload>((ref) async {
-  final repo = ref.watch(marketRepositoryProvider);
-  final payload = await repo.getHolidays();
-  bindLiveHolidays([
-    for (final h in payload.holidays)
-      MarketHoliday(
-        DateTime(h.date.year, h.date.month, h.date.day),
-        h.name,
-      ),
-  ]);
-  return payload;
-});
+/// The calendar the app decides with. Watch it to redraw when it changes;
+/// the loader (market_calendar_loader.dart) publishes into it.
+final marketCalendarProvider =
+    NotifierProvider<MarketCalendarNotifier, MarketCalendar>(
+  MarketCalendarNotifier.new,
+);
 
-/// Streams the live market state, ticking every 15 seconds. Cheap timer —
-/// consumers should `.select((s) => s.isOpen)` so they only rebuild on the
-/// open/closed transitions, not every tick.
-final marketStateProvider = StreamProvider<MarketState>((ref) {
-  final controller = StreamController<MarketState>();
-  controller.add(marketState());
+class MarketCalendarNotifier extends Notifier<MarketCalendar> {
+  @override
+  MarketCalendar build() => _current;
+
+  /// Makes [calendar] the one every check reads, and redraws watchers.
+  void publish(MarketCalendar calendar) {
+    bindMarketCalendar(calendar);
+    state = calendar;
+  }
+}
+
+/// The time, every 15 seconds: drives countdowns and open/closed flips.
+final marketTickProvider = StreamProvider<DateTime>((ref) {
+  final now = ref.watch(marketClockProvider);
+  final controller = StreamController<DateTime>();
+  controller.add(now());
   final timer = Timer.periodic(const Duration(seconds: 15), (_) {
-    if (!controller.isClosed) controller.add(marketState());
+    if (!controller.isClosed) controller.add(now());
   });
   ref.onDispose(() {
     timer.cancel();
@@ -252,9 +178,27 @@ final marketStateProvider = StreamProvider<MarketState>((ref) {
   return controller.stream;
 });
 
-/// Convenience: true while the regular session is live. Rebuilds only on
-/// the open/closed flip thanks to the stream selector.
-final marketOpenProvider = Provider<bool>((ref) {
-  final state = ref.watch(marketStateProvider).value;
-  return state?.isOpen ?? isMarketOpen();
+/// The moment the market widgets show: the latest tick, else the clock.
+IstMoment marketMoment(Ref ref) => IstMoment.at(
+      ref.watch(marketTickProvider).value ?? ref.read(marketClockProvider)(),
+    );
+
+/// NSE & BSE equity now, on the live calendar. Recomputed every 15 seconds
+/// and whenever the calendar changes; select what you need, e.g.
+/// `marketStateProvider.select((s) => s.isOpen)`.
+final marketStateProvider = Provider<MarketState>((ref) {
+  final calendar = ref.watch(marketCalendarProvider);
+  return calendar.stateAt(marketMoment(ref), MarketSegment.eq);
 });
+
+/// One exchange's segment now (MCX, NFO, …), like [marketStateProvider].
+final exchangeStateProvider =
+    Provider.family<MarketState, String>((ref, exchange) {
+  final calendar = ref.watch(marketCalendarProvider);
+  return calendar.stateAt(marketMoment(ref), segmentOfExchange(exchange));
+});
+
+/// Convenience: true while NSE & BSE trade. Rebuilds only on the flip.
+final marketOpenProvider = Provider<bool>(
+  (ref) => ref.watch(marketStateProvider.select((s) => s.isOpen)),
+);

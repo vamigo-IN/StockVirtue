@@ -1,9 +1,5 @@
 import { MarketDataRight, MarketInstrumentKind } from '@prisma/client';
-import {
-  commodityCloseMinutes,
-  istNow,
-  marketSession,
-} from '../common/market-hours';
+import { calendarOf, segmentOf } from '../common/market-calendar';
 
 /**
  * What a reader may be shown of a price, and how it must be labelled. Pure
@@ -60,59 +56,31 @@ export function rightFor(
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
-const IST_MS = 330 * 60_000;
-const DAY_MS = 86_400_000;
-
-function ymd(istMs: number): string {
-  return new Date(istMs).toISOString().slice(0, 10);
-}
-
-/** Session close for an exchange, in minutes after IST midnight. */
-function closeMinutes(exchange: string, at: Date): number {
-  if (exchange === 'MCX') return commodityCloseMinutes(at);
-  if (exchange === 'CDS') return 17 * 60;
-  return 15 * 60 + 30;
-}
-
-/** Is the exchange's regular session open now? (CDS: 09:00–17:00 IST.) */
+/**
+ * Is the exchange's session open now? `holidays` is the market calendar
+ * (HolidaysService), so holidays per segment, MCX's half days and special
+ * sessions such as Muhurat trading all count; a bare Set of dates shuts
+ * every segment on those dates.
+ */
 export function sessionOpen(
   exchange: string,
   at: Date,
-  holidays?: Set<string>,
+  holidays?: Set<string> | null,
 ): boolean {
-  if (exchange !== 'CDS') {
-    return marketSession(at, holidays, exchange).kind === 'open';
-  }
-  const ist = istNow(at);
-  const dow = ist.getUTCDay();
-  if (dow === 0 || dow === 6 || holidays?.has(ymd(ist.getTime()))) {
-    return false;
-  }
-  const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
-  return mins >= 9 * 60 && mins < 17 * 60;
+  return calendarOf(holidays).isOpen(at, exchange);
 }
 
 /**
  * When the most recent completed session closed, as ms epoch: today's close
- * once it has passed on a trading day, else the previous trading day's.
+ * once it has passed on a trading day, else the previous trading day's (a
+ * special session's close counts, e.g. Muhurat trading on a Sunday).
  */
 export function lastSessionClose(
   exchange: string,
   at: Date,
-  holidays?: Set<string>,
+  holidays?: Set<string> | null,
 ): number {
-  const istNowMs = at.getTime() + IST_MS;
-  for (let back = 0; back < 15; back++) {
-    const dayIst = istNowMs - back * DAY_MS;
-    const midnightIst = dayIst - (dayIst % DAY_MS);
-    const dow = new Date(midnightIst).getUTCDay();
-    if (dow === 0 || dow === 6 || holidays?.has(ymd(midnightIst))) continue;
-    const closeIst =
-      midnightIst +
-      closeMinutes(exchange, new Date(midnightIst - IST_MS)) * 60_000;
-    if (closeIst <= istNowMs) return closeIst - IST_MS;
-  }
-  return at.getTime();
+  return calendarOf(holidays).lastClose(at, segmentOf(exchange));
 }
 
 function changeOf(ltp: number, prevClose: number, currency: boolean) {

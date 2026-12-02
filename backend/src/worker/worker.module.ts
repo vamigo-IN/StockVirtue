@@ -22,7 +22,9 @@ import { SourcePicturesService } from '../ingestion/source-pictures.service';
 import { StockMatcherService } from '../ingestion/stock-matcher.service';
 import { MailModule } from '../mail/mail.module';
 import { CompanyDirectoryService } from '../market/company-directory.service';
+import { HolidaysService } from '../market/holidays.service';
 import { MediaService } from '../newsroom/media/media.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AccountErasureService } from '../privacy/account-erasure.service';
 import { ConsentService } from '../privacy/consent.service';
 import { NoticeGateService } from '../privacy/notice-gate.service';
@@ -43,10 +45,18 @@ import {
   NewsPushScheduler,
 } from '../newsroom/push/news-push.processor';
 import { NewsPushService } from '../newsroom/push/news-push.service';
+import { PnlModule } from '../pnl/pnl.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { QueueModule, QUEUES } from '../queue/queue.module';
 import { RedisModule } from '../redis/redis.module';
 import { StorageService } from '../storage/storage.service';
+import { RealtimeBusService } from '../ticks/realtime-bus.service';
+import {
+  TradeSummaryProcessor,
+  TradeSummaryScheduler,
+} from '../trade-summary/trade-summary.processor';
+import { SUMMARY_NOTIFIER } from '../trade-summary/trade-summary.in-app';
+import { TradeSummaryService } from '../trade-summary/trade-summary.service';
 import {
   MaintenanceProcessor,
   MaintenanceScheduler,
@@ -61,7 +71,14 @@ import {
  * company names, for stock mapping) is provided on its own: it has no broker
  * dependencies and reads the API's cached copy. News pushes need only the
  * Firebase Admin credentials (FirebaseAdminService), not the notifications
- * module, which belongs to the API.
+ * module, which belongs to the API. Likewise the market calendar
+ * (HolidaysService: Redis, the database and NSE's holiday list, no broker)
+ * for the daily trade summary, which also uses the centralised P&L
+ * (PnlModule: Prisma only) and, for its in-app channel, NotificationsService
+ * with just what it needs (Firebase for the push, RealtimeBusService to
+ * reach an open app through the API's sockets over Redis), not the
+ * notifications module, which belongs to the API. The worker also sends all
+ * bulk email.
  */
 @Module({
   imports: [
@@ -75,13 +92,18 @@ import {
     PrismaModule,
     AuditModule,
     RedisModule,
-    MailModule,
+    // Email: both lanes. The API works the code lane too (BullMQ gives each
+    // job to one worker), so codes still go out while this process is down.
+    MailModule.forRoot({ consume: ['priority', 'bulk'] }),
     QueueModule,
+    // The centralised P&L (the daily trade summary's in-app numbers).
+    PnlModule,
     BullModule.registerQueue({ name: QUEUES.maintenance }),
     BullModule.registerQueue({ name: QUEUES.publishing }),
     BullModule.registerQueue({ name: QUEUES.ingest }),
     BullModule.registerQueue({ name: QUEUES.ai }),
     BullModule.registerQueue({ name: QUEUES.push }),
+    BullModule.registerQueue({ name: QUEUES.tradeSummary }),
   ],
   providers: [
     MaintenanceProcessor,
@@ -129,6 +151,19 @@ import {
     // reloaded on the API's Redis message.
     PrivacyNoticeService,
     NoticeGateService,
+    // The daily trade summary, by email and in the app (16:00 IST on
+    // trading days). Its inbox item goes through NotificationsService
+    // (inbox row, a Redis message for an open app, FCM push).
+    RealtimeBusService,
+    NotificationsService,
+    { provide: SUMMARY_NOTIFIER, useExisting: NotificationsService },
+    // It reads orders and positions from the database and the market
+    // calendar (holidays and special sessions, from Redis and the
+    // database), never the order engine or the broker.
+    HolidaysService,
+    TradeSummaryService,
+    TradeSummaryProcessor,
+    TradeSummaryScheduler,
   ],
 })
 export class WorkerModule {}

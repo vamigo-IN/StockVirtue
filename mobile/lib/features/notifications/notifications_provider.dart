@@ -11,13 +11,16 @@ import 'notifications_repository.dart';
 export '../../core/notification_kinds.dart' show AppNotificationKind;
 
 /// Maps a backend notification `kind` string to the client's display enum.
-/// The server uses: info | order | price | achievement | reminder | admin.
+/// The server uses: info | order | price | achievement | reminder | admin |
+/// trade-summary.
 AppNotificationKind kindFromServer(String? kind) {
   switch (kind) {
     case 'order':
       return AppNotificationKind.orderFilled;
     case 'price':
       return AppNotificationKind.priceAlert;
+    case 'trade-summary':
+      return AppNotificationKind.tradeSummary;
     // achievement / reminder / admin / info all render with the info style.
     default:
       return AppNotificationKind.info;
@@ -32,6 +35,10 @@ class AppNotification {
   final DateTime at;
   final bool read;
 
+  /// The server's payload for this notification (e.g. a daily trade
+  /// summary's window and totals); null when it has none.
+  final Map<String, dynamic>? data;
+
   const AppNotification({
     required this.id,
     required this.kind,
@@ -39,6 +46,7 @@ class AppNotification {
     required this.body,
     required this.at,
     this.read = false,
+    this.data,
   });
 
   AppNotification copyWith({bool? read}) => AppNotification(
@@ -48,6 +56,7 @@ class AppNotification {
         body: body,
         at: at,
         read: read ?? this.read,
+        data: data,
       );
 
   /// From a `/notifications` inbox row.
@@ -60,6 +69,9 @@ class AppNotification {
       at: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
       read: json['read'] as bool? ?? false,
+      data: json['data'] is Map
+          ? Map<String, dynamic>.from(json['data'] as Map)
+          : null,
     );
   }
 }

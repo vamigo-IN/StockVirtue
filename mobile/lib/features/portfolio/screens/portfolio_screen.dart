@@ -7,6 +7,7 @@ import '../../../core/company_names.dart';
 import '../../../core/design/tokens.dart';
 import '../../../core/market_hours.dart';
 import '../../../core/money_format.dart';
+import '../../../core/pnl.dart';
 import '../../../data/models/order.dart';
 import '../../../data/models/portfolio.dart';
 import '../../../widgets/empty_state.dart';
@@ -616,14 +617,19 @@ class _MiniCard extends StatelessWidget {
   }
 }
 
-class _MetricsCard extends StatelessWidget {
+class _MetricsCard extends ConsumerWidget {
   const _MetricsCard({required this.snap});
   final PortfolioSnapshot snap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final s = snap.summary;
+    // The book's P&L split (all time) with the live unrealised figure:
+    // rebuilds only when one of the figures changes.
+    final pnl = ref.watch(
+      latestTicksProvider.select((m) => liveSummaryOf(snap, m).pnl),
+    );
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
       decoration: BoxDecoration(
@@ -642,18 +648,16 @@ class _MetricsCard extends StatelessWidget {
             margin: const EdgeInsets.symmetric(vertical: 8),
             color: scheme.outlineVariant.withValues(alpha: 0.2),
           ),
-          _MetricRow(
-            label: 'Realized P&L (lifetime)',
-            value:
-                '${s.totalRealizedPnL >= 0 ? '+' : ''}${formatInr(s.totalRealizedPnL)}',
-            valueColor:
-                s.totalRealizedPnL >= 0 ? _upColor : _downColor,
-          ),
-          _MetricRow(
-            label: 'Brokerage & taxes paid',
-            value: formatInr(s.totalFeesPaid),
-            valueColor: scheme.onSurface.withValues(alpha: 0.7),
-          ),
+          // Gross first, then charges, then net (each charge once).
+          for (final row in pnlRows(pnl))
+            _MetricRow(
+              label: row.label,
+              value: row.text,
+              valueColor: row.isCharge
+                  ? scheme.onSurface.withValues(alpha: 0.7)
+                  : (row.value >= 0 ? _upColor : _downColor),
+              strong: row.kind == PnlRowKind.net,
+            ),
           if (snap.wallet.marginReserved > 0)
             _MetricRow(
               label: 'Margin blocked (futures)',
@@ -669,22 +673,30 @@ class _MetricsCard extends StatelessWidget {
               valueColor: context.market.gold,
             ),
           Builder(builder: (context) {
-            // Win ratio over positions that have actually realized something
-            // (a partial sell, a cover-short, a settlement). We deliberately
-            // ignore zero-PnL positions so an opening leg of an existing
-            // trade doesn't dilute the ratio toward 0.
-            final settled = snap.positions
-                .where((p) => p.realizedPnL != 0)
-                .toList();
-            if (settled.isEmpty) return const SizedBox.shrink();
-            final winners =
-                settled.where((p) => p.realizedPnL > 0).length;
-            final ratio = winners / settled.length;
+            // Win ratio over every position that has realized something (a
+            // full or partial close, a cover, a settlement), counting a win
+            // after its charges. The server counts closed positions too;
+            // an older one doesn't, so fall back to the open ones.
+            final int total;
+            final int winners;
+            if (s.realizedPositions != null && s.winningPositions != null) {
+              total = s.realizedPositions!;
+              winners = s.winningPositions!;
+            } else {
+              final settled =
+                  snap.positions.where((p) => p.realizedPnL != 0).toList();
+              total = settled.length;
+              winners = settled.where((p) => p.realizedPnL > 0).length;
+            }
+            if (total == 0) return const SizedBox.shrink();
+            final ratio = winners / total;
             final color = ratio >= 0.5 ? _upColor : _downColor;
             return _MetricRow(
-              label: 'Win ratio (closed positions)',
+              label: s.realizedPositions != null
+                  ? 'Win ratio (after charges)'
+                  : 'Win ratio (closed positions)',
               value: '${(ratio * 100).toStringAsFixed(1)}% '
-                  '($winners / ${settled.length})',
+                  '($winners / $total)',
               valueColor: color,
             );
           }),
@@ -699,11 +711,15 @@ class _MetricRow extends StatelessWidget {
     required this.label,
     required this.value,
     this.valueColor,
+    this.strong = false,
   });
 
   final String label;
   final String value;
   final Color? valueColor;
+
+  /// A total (net P&L): drawn a touch heavier.
+  final bool strong;
 
   @override
   Widget build(BuildContext context) {
@@ -712,20 +728,24 @@ class _MetricRow extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12.5,
-              color: Theme.of(context)
-                  .colorScheme
-                  .onSurface
-                  .withValues(alpha: 0.62),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: strong ? FontWeight.w700 : null,
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: strong ? 0.85 : 0.62),
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           Text(
             value,
             style: TextStyle(
-              fontWeight: FontWeight.w600,
+              fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
               fontSize: 13,
               color: valueColor,
             ),
@@ -907,6 +927,10 @@ class _PositionTile extends ConsumerWidget {
                 ),
               ],
             ),
+            if (live.pnl.exact) ...[
+              const SizedBox(height: 6),
+              _PositionPnlLine(pnl: live.pnl),
+            ],
             const SizedBox(height: 10),
             Container(
               height: 1,
@@ -962,6 +986,45 @@ class _PositionTile extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// A position's own realised (before charges), charges and net incl. open,
+/// under its live unrealised P&L. Realised is left out until something
+/// closes.
+class _PositionPnlLine extends StatelessWidget {
+  const _PositionPnlLine({required this.pnl});
+  final PnlBreakdown pnl;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted =
+        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    final net = pnl.net ?? 0;
+    return Text.rich(
+      TextSpan(
+        style: TextStyle(fontSize: 11.5, color: muted),
+        children: [
+          if (pnl.realizedGross != 0)
+            TextSpan(
+              text: 'Realized ${formatInrCompact(pnl.realizedGross, sign: true)} · ',
+            ),
+          TextSpan(
+            text: 'Charges ${formatInrCompact(pnl.charges ?? 0)} · ',
+          ),
+          const TextSpan(text: 'Net '),
+          TextSpan(
+            text: formatInrCompact(net, sign: true),
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: net >= 0 ? _upColor : _downColor,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
     );
   }
 }

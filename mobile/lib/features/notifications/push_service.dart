@@ -14,6 +14,8 @@ import '../news/screens/news_reader_screen.dart';
 import '../ticks/ticks_providers.dart';
 import 'notifications_provider.dart';
 import 'notifications_repository.dart';
+import 'screens/trade_summary_screen.dart';
+import 'trade_summary.dart';
 
 const _androidChannel = AndroidNotificationChannel(
   'stockvirtue_default',
@@ -55,6 +57,10 @@ NewsTap? _newsFromPayload(String? payload) {
     campaignId: parts.length > 2 && parts[2].isNotEmpty ? parts[2] : null,
   );
 }
+
+/// A daily trade summary push's summary (FCM data: every value a string).
+TradeSummaryNote? _summaryFromData(Map<String, dynamic> data) =>
+    data['kind'] == tradeSummaryKind ? TradeSummaryNote.tryParse(data) : null;
 
 /// Shows OS notifications and manages the FCM device token. Transport only:
 /// the backend decides what/when to notify; this displays what arrives and
@@ -214,6 +220,21 @@ void _openNews(NewsTap tap) {
   }
 }
 
+/// Opens a tapped daily trade summary push's screen, like [_openNews].
+void _openSummary(TradeSummaryNote note) {
+  void go() {
+    rootNavigatorKey.currentState?.push(
+      MaterialPageRoute(builder: (_) => TradeSummaryScreen(note: note)),
+    );
+  }
+
+  if (rootNavigatorKey.currentState == null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => go());
+  } else {
+    go();
+  }
+}
+
 /// Wires push end-to-end while a user is signed in and has accepted the
 /// current privacy notice (until then the server refuses the device token,
 /// under the app notice gate, and the app is behind the notice screen; it
@@ -225,7 +246,8 @@ void _openNews(NewsTap tap) {
 ///  • refreshes the inbox when a foreground FCM message arrives, and shows
 ///    news pushes (which only come by FCM) on the news channel,
 ///  • opens the story when a news push is tapped (app closed, in the
-///    background, or showing).
+///    background, or showing), and the Daily summary when a daily trade
+///    summary push is (app closed or in the background).
 /// Watch once from the widget tree, like [socketLifecycleProvider].
 final pushLifecycleProvider = Provider<void>((ref) {
   final push = ref.read(pushServiceProvider);
@@ -257,6 +279,11 @@ final pushLifecycleProvider = Provider<void>((ref) {
       final tap = initial == null ? null : _newsFromData(initial.data);
       if (tap != null) {
         _openNews(tap);
+        return;
+      }
+      final summary = initial == null ? null : _summaryFromData(initial.data);
+      if (summary != null) {
+        _openSummary(summary);
         return;
       }
     } catch (_) {}
@@ -292,11 +319,14 @@ final pushLifecycleProvider = Provider<void>((ref) {
         ref.read(notificationsProvider.notifier).refresh();
       }));
     } catch (_) {}
-    // A news push tapped while the app was in the background.
+    // A news or daily summary push tapped while the app was in the
+    // background.
     try {
       subs.add(FirebaseMessaging.onMessageOpenedApp.listen((message) {
         final news = _newsFromData(message.data);
         if (news != null) _openNews(news);
+        final summary = _summaryFromData(message.data);
+        if (summary != null) _openSummary(summary);
       }));
     } catch (_) {}
     // Realtime server notifications over the app's Socket.IO connection.

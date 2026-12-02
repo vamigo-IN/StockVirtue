@@ -314,10 +314,15 @@ model User {
   /// Profile photo URL from a federated provider (e.g. Google `picture`
   /// claim). Backfilled on each sign-in; null for users without one.
   avatarUrl   String?
-  /// Opt-in for a per-trade email on every order fill. Default OFF — an active
-  /// user fills many orders/day, so this would be spammy on by default.
-  /// High-signal emails (referral redeemed, password reset) are always sent.
+  /// The daily trade summary by EMAIL (the name is kept for older apps): one
+  /// email after the market closes (16:00 IST) on days with trades, listing
+  /// them all with the day's P&L. Default OFF. (It used to be an email per
+  /// fill.) High-signal emails (referral redeemed, password reset) are always
+  /// sent.
   tradeEmailsOptIn Boolean @default(false)
+  /// The daily trade summary IN THE APP: the same summary as a notification
+  /// (inbox, and a push to their phones). Default OFF; on days they trade.
+  tradeSummaryInApp Boolean @default(false)
   /// Set the first time achievements are evaluated for this account. New
   /// accounts get it stamped at creation (so their genuine first unlock
   /// notifies). Existing accounts are null until their first evaluation,
@@ -518,12 +523,16 @@ model DeviceToken {
 model Notification {
   id        String    @id @default(cuid())
   userId    String
-  kind      String    @default("info") // info | order | price | achievement | reminder | admin
+  kind      String    @default("info") // info | order | price | achievement | reminder | admin | trade-summary
   title     String
   body      String
   data      Json? // optional deep-link payload (e.g. { symbol })
   readAt    DateTime?
   createdAt DateTime  @default(now())
+  /// Set for a notification that must exist at most once, e.g. the daily
+  /// trade summary ("trade-summary:<userId>:<date>"): a re-run of its job
+  /// creates no second one. Null for everything else.
+  dedupeKey String?   @unique
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1897,6 +1906,53 @@ model MarketWidget {
   @@map("market_widgets")
 }
 
+/// The market calendar's segments: NSE and BSE equity, equity derivatives
+/// (NFO, BFO), currency derivatives (CDS) and MCX commodities.
+enum MarketSegment {
+  EQ
+  FO
+  CDS
+  MCX
+}
+
+enum MarketCalendarEntryKind {
+  /// A special or partial session: its segments trade only in its window.
+  /// Without times it is "timings to be announced" (closed until entered).
+  SPECIAL_SESSION
+  /// Closed all day, whatever the exchanges' data says.
+  HOLIDAY
+  /// Regular hours, whatever the exchanges' data says (a holiday called off,
+  /// or a full session on a weekend).
+  TRADING_DAY
+}
+
+/// Market-calendar entries kept in the portal (Market calendar, holders of
+/// market.configure). They override the exchanges' synced holidays for their
+/// date and segments; the synced holidays themselves live in Redis.
+model MarketCalendarEntry {
+  id          String                  @id @default(uuid()) @db.Uuid
+  /// IST calendar date.
+  date        DateTime                @db.Date
+  kind        MarketCalendarEntryKind
+  segments    MarketSegment[]
+  name        String                  @db.VarChar(80)
+  note        String?                 @db.VarChar(280)
+  /// Minutes after IST midnight (860 = 14:20). Both null on a special
+  /// session = timings to be announced.
+  opensAt     Int?
+  closesAt    Int?
+  /// Where it comes from, e.g. "NSE circular NSE/CMTR/76941 (19 Oct 2026)".
+  source      String?                 @db.VarChar(200)
+  sourceUrl   String?                 @db.VarChar(500)
+  createdById String?                 @db.Uuid
+  updatedById String?                 @db.Uuid
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+
+  @@index([date])
+  @@map("market_calendar_entries")
+}
+
 /// The widgets in each article, rebuilt on every save: usage counts for saved
 /// widgets, and the stocks published stories are allowed to quote.
 model NewsWidgetInstance {
@@ -2269,4 +2325,71 @@ model AiJob {
   @@index([requestedById, createdAt(sort: Desc)])
   @@index([status, createdAt])
   @@map("ai_jobs")
+}
+
+// ─── Email delivery log ─────────────────────────────────────────────────────
+
+/// What became of an email (the portal's Email delivery page).
+enum EmailDeliveryStatus {
+  /// Waiting in the queue, or between retries (attempts > 0).
+  QUEUED
+  /// The SMTP server accepted it from the queue.
+  SENT
+  /// Every try failed, or the SMTP server refused it for good.
+  FAILED
+  /// A one-time code still waiting when it expired: dropped, never sent.
+  DROPPED
+  /// Sent at once without the queue: Redis was unavailable, or the caller had
+  /// to know it left before recording anything (the inactivity notice).
+  DIRECT_SENT
+}
+
+/// One email we sent or tried to send, from the moment it was asked for: the
+/// log behind the portal's Email delivery page, the "Email queued" ->
+/// "Delivered" / "Couldn't deliver" confirmations, and the failure alerts to
+/// the staff member who asked for it. Never the body, a code or a link: the
+/// subject only for emails without one (null on the code lane and for private
+/// links). Kept 30 days once delivered, 90 when it failed (privacy retention).
+/// Ids are plain values, not relations, so the log outlives what it names.
+model EmailDelivery {
+  id                 String              @id @default(uuid()) @db.Uuid
+  /// "priority" (one-time codes) or "bulk" (everything else).
+  lane               String              @db.VarChar(16)
+  /// What the email is, e.g. "staff-invite", "verify-code", "trade-summary".
+  kind               String              @db.VarChar(40)
+  /// The address, lower-cased.
+  recipient          String              @db.VarChar(320)
+  subject            String?             @db.VarChar(200)
+  status             EmailDeliveryStatus @default(QUEUED)
+  attempts           Int                 @default(0)
+  /// The last error, without addresses or codes (at most 300 characters).
+  lastError          String?             @db.VarChar(300)
+  /// The BullMQ job; null when it was sent without the queue.
+  jobId              String?             @db.VarChar(200)
+  /// One logical email per key: a re-run (a daily job) never sends twice.
+  idempotencyKey     String?             @unique @db.VarChar(200)
+  /// It held a one-time code or a private link, whose body is removed when it
+  /// fails: only its source can send it again, with a fresh code or link.
+  sensitive          Boolean             @default(false)
+  /// Who asked for it: "staff", "user", "console" (the admin console) or
+  /// "system".
+  requestedBy        String              @default("system") @db.VarChar(16)
+  requestedByStaffId String?             @db.Uuid
+  requestedByUserId  String?
+  /// What it is about, e.g. "StaffInvitation" and its id: where Resend lives.
+  contextType        String?             @db.VarChar(40)
+  contextId          String?             @db.VarChar(64)
+  /// When the staff member who asked for it dismissed its failure alert.
+  alertDismissedAt   DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  sentAt             DateTime?
+  failedAt           DateTime?
+
+  @@index([createdAt])
+  @@index([status, createdAt])
+  @@index([requestedByStaffId, status])
+  @@index([contextType, contextId])
+  @@index([recipient])
+  @@map("email_deliveries")
 }
