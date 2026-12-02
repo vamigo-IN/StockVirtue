@@ -3,8 +3,9 @@ import java.io.FileInputStream
 
 plugins {
     id("com.android.application")
-    id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // AGP 9: no kotlin-android here (Flutter 3.50 template); with
+    // android.builtInKotlin=false the Flutter Gradle Plugin applies Kotlin.
+    // The Flutter Gradle Plugin must be applied after the Android plugin.
     id("dev.flutter.flutter-gradle-plugin")
     // Reads google-services.json and generates the Firebase config resources.
     id("com.google.gms.google-services")
@@ -30,10 +31,6 @@ android {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {
@@ -76,6 +73,13 @@ android {
                 "proguard-rules.pro",
             )
         }
+    }
+}
+
+// AGP 9: the Kotlin options moved out of android {} (Flutter 3.50 template).
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
