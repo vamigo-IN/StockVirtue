@@ -53,7 +53,7 @@ import { NoticeGateModule } from './privacy/notice-gate.module';
       isGlobal: true,
       load: [configuration],
       validationSchema,
-      validationOptions: { abortEarly: false },
+      validationOptions: { libraryOptions: { abortEarly: false } },
       cache: true,
     }),
     // Baseline per-IP rate limit on every HTTP route (defence-in-depth on top

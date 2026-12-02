@@ -127,7 +127,7 @@ async function bootstrap() {
   app.setGlobalPrefix('api', {
     exclude: [
       { path: 'admin', method: RequestMethod.ALL },
-      { path: 'admin/(.*)', method: RequestMethod.ALL },
+      { path: 'admin/{*path}', method: RequestMethod.ALL },
     ],
   });
   // URI versioning for the newsroom APIs (/api/v1/...). Every existing
