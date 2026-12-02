@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Resources the app loads by name at run time, which the resource shrinker
+  can't see: flutter_local_notifications takes '@drawable/ic_stat_notify'
+  from Dart (push_service.dart). Listed so a release build never drops them,
+  even with optimised resource shrinking (gradle.properties).
+-->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_notify,@color/notification_accent,@mipmap/ic_launcher" />
