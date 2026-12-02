@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { uniqueViolationTargets } from '../common/prisma-errors';
 import { AchievementsService } from '../achievements/achievements.service';
 import { paiseToRupees } from '../common/money';
 import { PortfolioService } from '../portfolio/portfolio.service';
@@ -575,14 +576,6 @@ export class RoomsService {
   }
 
   private isUniqueViolation(err: unknown, target: string): boolean {
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === 'P2002'
-    ) {
-      const meta = err.meta?.target;
-      if (Array.isArray(meta) && meta.includes(target)) return true;
-      if (typeof meta === 'string' && meta === target) return true;
-    }
-    return false;
+    return uniqueViolationTargets(err).includes(target);
   }
 }

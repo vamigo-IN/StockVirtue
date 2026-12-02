@@ -11,6 +11,8 @@
  * a minute (the API caches permissions briefly).
  */
 import { PrismaClient, StaffStatus } from '@prisma/client';
+import { config as loadEnv } from 'dotenv';
+import { createPrismaAdapter } from '../prisma/prisma-adapter';
 import { SYSTEM_ROLE_KEYS } from '../rbac/rbac.catalog';
 import { syncRbacCatalog } from '../rbac/rbac.sync';
 import { normalizeEmail } from '../staff/staff-crypto';
@@ -101,7 +103,9 @@ async function main(): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  const prisma = new PrismaClient();
+  // Prisma 7 no longer reads .env by itself (run this from backend/).
+  loadEnv({ quiet: true });
+  const prisma = new PrismaClient({ adapter: createPrismaAdapter() });
   try {
     const r = await grantStaffRole(prisma, {
       email,
