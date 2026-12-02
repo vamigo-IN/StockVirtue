@@ -14,6 +14,8 @@ import { ArticleBlocksService } from './content/article-blocks.service';
 import { WidgetValidation } from './content/widget-validation.service';
 import { HomepageController } from './homepage/homepage.controller';
 import { HomepageService } from './homepage/homepage.service';
+import { NewsHubsController } from './homepage/hubs.controller';
+import { NewsHubsService } from './homepage/hubs.service';
 import { MediaController } from './media/media.controller';
 import { MediaService } from './media/media.service';
 import { MediaStorageController } from './media/media-storage.controller';
@@ -53,6 +55,7 @@ import { TaxonomyService } from './taxonomy/taxonomy.service';
     MediaStorageController,
     StockSearchController,
     HomepageController,
+    NewsHubsController,
     // Before PublicNewsController: /news/bookmarks is not an article address.
     NewsReaderController,
     PublicNewsController,
@@ -70,6 +73,7 @@ import { TaxonomyService } from './taxonomy/taxonomy.service';
     NewsCache,
     SiteRevalidator,
     HomepageService,
+    NewsHubsService,
     PublicNewsService,
     WidgetValidation,
     ArticleBlocksService,

@@ -1,19 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { Position, Wallet } from '@prisma/client';
+import { Wallet } from '@prisma/client';
 import { commoditySpec } from '../common/contract-specs';
 import { Exchange } from '../common/exchange';
+import { addDays, istDate, istInstant } from '../common/market-calendar';
 import { paiseToRupees, rupeesToPaise } from '../common/money';
 import { valuePosition } from '../common/valuation';
 import { CompanyDirectoryService } from '../market/company-directory.service';
 import { ScripMasterService } from '../market/scrip-master.service';
+import {
+  positionKey,
+  priceKey,
+  totalsOf,
+  tradingSeries,
+} from '../pnl/pnl.math';
+import { pnlJson, reportJson } from '../pnl/pnl.serializer';
+import { PnlService } from '../pnl/pnl.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SmartApiService } from '../smartapi/smartapi.service';
 import { WalletService } from '../wallet/wallet.service';
-
-interface PositionWithLive {
-  position: Position;
-  ltp: number | null;
-}
 
 export interface TotalsP {
   totalEquityP: bigint;
@@ -35,8 +39,18 @@ export class PortfolioService {
     private readonly smartapi: SmartApiService,
     private readonly scripMaster: ScripMasterService,
     private readonly directory: CompanyDirectoryService,
+    private readonly pnl: PnlService,
   ) {}
 
+  /// The portfolio, with P&L from the centralised calculation (pnl/): for
+  /// the whole book and for each open position, realised (before charges),
+  /// charges, net realised, unrealised (live) and net incl. open.
+  ///
+  /// Legacy fields: `realizedPnL` / `totalRealizedPnL` are realised P&L
+  /// BEFORE charges (they used to be the engine's booked figure, net of the
+  /// closing fill's charges only, so with `totalFeesPaid` beside them every
+  /// closing charge was counted twice); `totalFeesPaid` is every fill's
+  /// charges, once. Unrealised and equity are unchanged.
   async getPortfolio(userId: string) {
     const [wallet, allPositions] = await Promise.all([
       this.wallet.get(userId),
@@ -47,13 +61,26 @@ export class PortfolioService {
     ]);
 
     const openPositions = allPositions.filter((p) => p.quantity !== 0);
-    const enriched = await this.enrichWithLtp(openPositions);
+    const ltpByKey = await this.fetchLtpMap(openPositions);
+
+    const [report, creditsAgg] = await Promise.all([
+      this.pnl.allTime(userId, {
+        prices: toPaiseMap(ltpByKey),
+        positions: allPositions,
+      }),
+      this.prisma.walletCredit.aggregate({
+        where: { userId },
+        _sum: { amountP: true },
+      }),
+    ]);
+    const pnlByKey = new Map(report.positions.map((p) => [p.key, p]));
 
     let investedP = 0n;
     let currentP = 0n;
     let unrealizedP = 0n;
     let equityP = wallet.balanceP;
-    const positions = enriched.map(({ position, ltp }) => {
+    const positions = openPositions.map((position) => {
+      const ltp = ltpByKey.get(priceKey(position)) ?? null;
       const v = valuePosition(
         position,
         ltp !== null ? rupeesToPaise(ltp) : null,
@@ -67,6 +94,9 @@ export class PortfolioService {
         position.symboltoken,
       );
       const spec = commoditySpec(position.exchange, position.symbol);
+      // This position's own fills (all time) and its live unrealised.
+      const pnl =
+        pnlByKey.get(positionKey(position)) ?? totalsOf(0n, 0n, v.unrealizedP);
       return {
         symbol: position.symbol,
         tradingsymbol: position.tradingsymbol,
@@ -99,27 +129,13 @@ export class PortfolioService {
           v.investedP === 0n
             ? 0
             : (Number(v.unrealizedP) / Number(v.investedP)) * 100,
-        realizedPnL: paiseToRupees(position.realizedPnLP),
+        // Realised P&L before charges (this position's charges: pnl.charges).
+        realizedPnL: paiseToRupees(pnl.realizedGrossP),
+        pnl: pnlJson(pnl),
         openedAt: position.openedAt.toISOString(),
       };
     });
 
-    const totalRealizedP = allPositions.reduce(
-      (acc, p) => acc + p.realizedPnLP,
-      0n,
-    );
-
-    const [feesAgg, creditsAgg] = await Promise.all([
-      this.prisma.order.aggregate({
-        where: { userId, status: 'FILLED' },
-        _sum: { feesP: true },
-      }),
-      this.prisma.walletCredit.aggregate({
-        where: { userId },
-        _sum: { amountP: true },
-      }),
-    ]);
-    const totalFeesP = feesAgg._sum.feesP ?? 0n;
     const totalCreditsP = creditsAgg._sum.amountP ?? 0n;
 
     return {
@@ -139,15 +155,73 @@ export class PortfolioService {
         invested: paiseToRupees(investedP),
         currentValue: paiseToRupees(currentP),
         unrealizedPnL: paiseToRupees(unrealizedP),
-        totalRealizedPnL: paiseToRupees(totalRealizedP),
-        totalFeesPaid: paiseToRupees(totalFeesP),
+        // Realised P&L before charges; the charges are totalFeesPaid.
+        totalRealizedPnL: paiseToRupees(report.realizedGrossP),
+        totalFeesPaid: paiseToRupees(report.chargesP),
         totalMarginReserved: paiseToRupees(wallet.marginReservedP),
         totalEquity: paiseToRupees(equityP),
         // Referral bonuses & promos received — money in, not trading profit.
         totalCredits: paiseToRupees(totalCreditsP),
         positionsCount: positions.length,
+        // The broker-style split, all time. net = realizedNet + unrealized
+        // = totalEquity − starting balance − totalCredits.
+        pnl: {
+          ...pnlJson(report),
+          realizedPositions: report.realizedPositions,
+          winningPositions: report.winningPositions,
+        },
       },
     };
+  }
+
+  /// P&L for a period, from the centralised calculation. No period: all
+  /// time, open positions at live prices. `today`, or `from`/`to` (IST
+  /// dates, both inclusive): realised (before charges), charges and net
+  /// realised of the fills in it, each close at the position's running
+  /// average. Open positions aren't priced for a period.
+  async getPnl(
+    userId: string,
+    period: {
+      today?: boolean;
+      from?: string;
+      to?: string;
+      /** An exact window [start, end), e.g. a daily trade summary's. */
+      start?: Date;
+      end?: Date;
+    },
+    now = new Date(),
+  ) {
+    if (period.start && period.end) {
+      const report = await this.pnl.window(userId, {
+        start: period.start,
+        end: period.end,
+      });
+      return { period: 'window', ...reportJson(report, false) };
+    }
+    if (period.today || period.from || period.to) {
+      const today = istDate(now);
+      const fromDay = period.today ? today : (period.from ?? '2000-01-01');
+      const toDay = period.today ? today : (period.to ?? today);
+      const report = await this.pnl.window(userId, {
+        start: new Date(istInstant(fromDay, 0)),
+        end: new Date(istInstant(addDays(toDay, 1), 0)),
+      });
+      return {
+        period: period.today ? 'today' : 'range',
+        ...reportJson(report, false),
+      };
+    }
+    const positions = await this.prisma.position.findMany({
+      where: { userId },
+    });
+    const ltpByKey = await this.fetchLtpMap(
+      positions.filter((p) => p.quantity !== 0),
+    );
+    const report = await this.pnl.allTime(userId, {
+      prices: toPaiseMap(ltpByKey),
+      positions,
+    });
+    return { period: 'all', ...reportJson(report, true) };
   }
 
   /// Paise-level totals reused by the snapshot writer, rooms and the
@@ -211,22 +285,41 @@ export class PortfolioService {
 
   /// Reads the user's daily portfolio snapshots back as a series.
   /// `days = null` returns all snapshots; otherwise returns the trailing N.
+  ///
+  /// P&L is trading only, as in rooms and on the leaderboard: each point
+  /// also carries the bonus credits received by the time it was captured
+  /// (`credits`) and the trading P&L to date (`tradingPnL` = equity −
+  /// starting balance − credits). A day's P&L is the change in
+  /// `tradingPnL`, never the change in `totalEquity`, which a referral
+  /// bonus also moves. `totalEquity` stays the real equity.
   async getHistory(userId: string, days: number | null) {
-    const rows = await this.prisma.portfolioSnapshot.findMany({
-      where: {
-        userId,
-        ...(days != null
-          ? {
-              asOfDate: {
-                gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000),
-              },
-            }
-          : {}),
-      },
-      orderBy: { asOfDate: 'asc' },
-    });
+    const [rows, credits] = await Promise.all([
+      this.prisma.portfolioSnapshot.findMany({
+        where: {
+          userId,
+          ...(days != null
+            ? {
+                asOfDate: {
+                  gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000),
+                },
+              }
+            : {}),
+        },
+        orderBy: { asOfDate: 'asc' },
+      }),
+      this.prisma.walletCredit.findMany({
+        where: { userId },
+        select: { amountP: true, createdAt: true },
+      }),
+    ]);
+    // A snapshot's equity is captured when its row is written (createdAt);
+    // a credit lands in the same transaction as the balance it grows.
+    const trading = tradingSeries(
+      rows.map((r) => ({ at: r.createdAt, equityP: r.totalEquityP })),
+      credits.map((c) => ({ at: c.createdAt, amountP: c.amountP })),
+    );
     return {
-      points: rows.map((r) => ({
+      points: rows.map((r, i) => ({
         asOfDate: r.asOfDate.toISOString().slice(0, 10),
         totalEquity: paiseToRupees(r.totalEquityP),
         invested: paiseToRupees(r.investedP),
@@ -234,20 +327,11 @@ export class PortfolioService {
         unrealizedPnL: paiseToRupees(r.unrealizedPnLP),
         balance: paiseToRupees(r.balanceP),
         marginReserved: paiseToRupees(r.marginReservedP),
+        credits: paiseToRupees(trading[i].creditsP),
+        tradingPnL: paiseToRupees(trading[i].tradingPnlP),
       })),
       fetchedAt: new Date().toISOString(),
     };
-  }
-
-  private async enrichWithLtp(
-    positions: Position[],
-  ): Promise<PositionWithLive[]> {
-    if (positions.length === 0) return [];
-    const ltpMap = await this.fetchLtpMap(positions);
-    return positions.map((p) => ({
-      position: p,
-      ltp: ltpMap.get(`${p.exchange}:${p.symboltoken}`) ?? null,
-    }));
   }
 
   /// `exchange:token` → LTP for every distinct contract, in ≤50-token
@@ -283,4 +367,11 @@ export class PortfolioService {
     }
     return ltpByKey;
   }
+}
+
+/** Rupee LTPs (`exchange:token`) as paise, for the P&L calculation. */
+function toPaiseMap(ltpByKey: Map<string, number>): Map<string, bigint> {
+  const out = new Map<string, bigint>();
+  for (const [key, ltp] of ltpByKey) out.set(key, rupeesToPaise(ltp));
+  return out;
 }

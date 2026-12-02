@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { CommodityBoard } from '@/components/market/CommodityBoard';
 import { IpoWatch } from '@/components/market/IpoBoard';
 import { MostRead } from '@/components/news/MostRead';
@@ -64,9 +64,12 @@ export function StoryRail({
   snapshot,
   ipos,
   mostRead,
+  ad,
   className,
 }: {
   article: NewsArticle;
+  /** The story sidebar ad place (portal › Ads), above Most read. */
+  ad?: ReactNode;
   snapshot: Snapshot | null;
   /** getIpos(), fetched only when the category module is IPO watch. */
   ipos: IpoBoard | null;
@@ -84,6 +87,7 @@ export function StoryRail({
   );
   const foot: ReactNode[] = [];
   if (lead && moduleEl) foot.push(<div key="module">{moduleEl}</div>);
+  if (ad) foot.push(<Fragment key="ad">{ad}</Fragment>);
   if (mostRead.length) {
     foot.push(<MostRead key="most-read" title="Most read" items={mostRead} />);
   }

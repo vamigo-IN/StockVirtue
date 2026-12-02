@@ -1,7 +1,9 @@
 /// Curated catalogue of Indian indices grouped by category. The home strip
 /// shows the top of [broad]; the IndicesScreen renders every group as its
-/// own section. Symbols are the short names that resolve via the scrip-
-/// master `name`-key fallback we set up for index lookups.
+/// own section. Symbols are the app's short names: the backend resolves
+/// each one to its index (backend/src/market/index-aliases.ts) and answers
+/// under the same name, which is what the screens match quotes on. Keep the
+/// two lists in step when adding an index.
 library;
 
 class IndexEntry {
@@ -66,12 +68,9 @@ const sectoralIndices = <IndexEntry>[
       fullName: 'Nifty PSU Bank'),
   IndexEntry(symbol: 'NIFTYPVTBANK', exchange: 'NSE',
       fullName: 'Nifty Private Bank'),
-  IndexEntry(symbol: 'NIFTYHEALTHCARE', exchange: 'NSE',
-      fullName: 'Nifty Healthcare'),
-  IndexEntry(symbol: 'NIFTYCONSUMERDURABLES', exchange: 'NSE',
-      fullName: 'Nifty Consumer Durables'),
-  IndexEntry(symbol: 'NIFTYOILGAS', exchange: 'NSE',
-      fullName: 'Nifty Oil & Gas'),
+  // Nifty Healthcare, Nifty Consumer Durables and Nifty Oil & Gas are left
+  // out: our data provider (Angel One) has no prices for them, so they
+  // could only ever show a dash.
   IndexEntry(symbol: 'BANKEX', exchange: 'BSE', fullName: 'BSE Bankex'),
 ];
 

@@ -13,6 +13,7 @@ import { AuditService } from '../audit/audit.service';
 import { hashPassword, verifyPassword } from '../common/password';
 import { enforceRateLimit } from '../common/rate-limit';
 import { AppConfig, NewsroomConfig } from '../config/configuration';
+import { MailDeliveries, staffSender } from '../mail/mail-deliveries';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -55,6 +56,7 @@ export class StaffService {
     private readonly mail: MailService,
     private readonly users: UsersService,
     config: ConfigService<AppConfig, true>,
+    private readonly deliveries: MailDeliveries,
   ) {
     this.cfg = config.get('newsroom', { infer: true });
   }
@@ -368,11 +370,19 @@ export class StaffService {
 
   // ── Invitations ─────────────────────────────────────────────────────
 
+  /**
+   * Invites someone and queues the email; the reply carries the email's
+   * delivery (`lastEmail`: its id and "queued"), which the portal follows to
+   * "Delivered" or "Couldn't deliver". A failure after the retries reaches
+   * the inviter as a portal alert, with Resend on the invitation.
+   */
   async createInvitation(
     actor: StaffPrincipal,
     rawEmail: string,
     roleKeys: string[],
     client: ClientInfo,
+    /** The invitation this one replaces (Resend). */
+    resentFrom?: string,
   ) {
     const email = normalizeEmail(rawEmail);
     const keys = [...new Set(roleKeys)];
@@ -422,6 +432,7 @@ export class StaffService {
           entityType: 'StaffInvitation',
           entityId: created.id,
           after: { email, roles: keys },
+          ...(resentFrom ? { meta: { resentFrom } } : {}),
           ...client,
         },
         tx,
@@ -438,6 +449,8 @@ export class StaffService {
         roleNames: roles.map((r) => r.name),
         acceptUrl,
         expiresAt,
+        sender: staffSender(actor),
+        invitationId: invitation.id,
       });
     } catch (err) {
       this.logger.error(`Invitation email failed: ${(err as Error).message}`);
@@ -449,15 +462,60 @@ export class StaffService {
         "We couldn't send the invitation email. Try again in a minute.",
       );
     }
-    return this.invitationView(invitation);
+    const emails = await this.deliveries.latestFor(
+      'StaffInvitation',
+      [invitation.id],
+      ['staff-invite'],
+    );
+    return {
+      ...this.invitationView(invitation),
+      lastEmail: emails.get(invitation.id) ?? null,
+    };
   }
 
+  /**
+   * Resend: a fresh invitation (new link, new expiry) to the same person
+   * with the same roles, replacing this one. The old email's link is never
+   * sent again (its body was removed if it failed).
+   */
+  async resendInvitation(
+    actor: StaffPrincipal,
+    invitationId: string,
+    client: ClientInfo,
+  ) {
+    const inv = await this.prisma.staffInvitation.findUnique({
+      where: { id: invitationId },
+    });
+    if (!inv) throw new NotFoundException('No invitation with that id.');
+    if (inv.acceptedAt) {
+      throw new ConflictException(
+        'This invitation was accepted: they are in the newsroom already.',
+      );
+    }
+    return this.createInvitation(
+      actor,
+      inv.email,
+      inv.roleKeys,
+      client,
+      inv.id,
+    );
+  }
+
+  /** Invitations, newest first, each with its email's delivery. */
   async listInvitations() {
     const rows = await this.prisma.staffInvitation.findMany({
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
-    return rows.map((r) => this.invitationView(r));
+    const emails = await this.deliveries.latestFor(
+      'StaffInvitation',
+      rows.map((r) => r.id),
+      ['staff-invite'],
+    );
+    return rows.map((r) => ({
+      ...this.invitationView(r),
+      lastEmail: emails.get(r.id) ?? null,
+    }));
   }
 
   async revokeInvitation(

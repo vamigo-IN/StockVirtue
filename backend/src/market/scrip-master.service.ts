@@ -9,6 +9,7 @@ import {
 import axios from 'axios';
 import { normalizedLotSize } from '../common/contract-specs';
 import { Exchange, isExchange } from '../common/exchange';
+import { INDEX_ALIASES } from './index-aliases';
 import { Instrument, RawScripMasterEntry } from './scrip-master.types';
 
 const SCRIP_MASTER_URL =
@@ -39,6 +40,9 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
   private indices: Instrument[] = [];
   // Share-typed index-code rows ("EX:token") → the index row they stand for.
   private indexTwins = new Map<string, Instrument>();
+  // The app's own index names ("EX:NIFTYIT", index-aliases.ts) → Angel's
+  // index row, carrying the app's name.
+  private indexAliases = new Map<string, Instrument>();
   private loadedAt: Date | null = null;
 
   async onModuleInit() {
@@ -86,6 +90,7 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
       equities: this.equityBySymbol.size,
       indices: this.indices.length,
       indexTwins: this.indexTwins.size,
+      indexAliases: this.indexAliases.size,
       optionUnderlyings: this.optionsByUnderlying.size,
       futureUnderlyings: this.futuresByUnderlying.size,
       loadedAt: this.loadedAt?.toISOString() ?? null,
@@ -95,13 +100,18 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
   /** Generic resolver — works for equities AND F&O symbols. */
   getInstrument(symbolOrTrading: string, exchange: Exchange): Instrument | null {
     const upper = symbolOrTrading.toUpperCase();
-    return (
+    const found =
       this.bySymbolExchange.get(`${exchange}:${upper}`) ??
       this.equityBySymbol.get(`${exchange}:${upper}`) ??
       this.equityBySymbol.get(`${exchange}:${upper}-EQ`) ??
       this.equityByName.get(`${exchange}:${upper}`)?.[0] ??
-      null
-    );
+      null;
+    // The app's own index names ("NIFTYIT" for Angel's "NIFTY IT"): the
+    // index row, under the name the app asked for (index-aliases.ts). Never
+    // in place of another listing that carries the name.
+    const alias = this.indexAliases.get(`${exchange}:${upper}`);
+    if (alias && (!found || found.token === alias.token)) return alias;
+    return found;
   }
 
   getByToken(exchange: Exchange, token: string): Instrument | null {
@@ -304,7 +314,8 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
         `(${this.equityBySymbol.size} equities, ` +
         `${this.optionsByUnderlying.size} option underlyings, ` +
         `${this.futuresByUnderlying.size} future underlyings, ` +
-        `${this.indexTwins.size} index code rows)`,
+        `${this.indexTwins.size} index code rows, ` +
+        `${this.indexAliases.size} of ${INDEX_ALIASES.length} app index aliases)`,
     );
   }
 
@@ -448,6 +459,25 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
       if (index) indexTwins.set(`${inst.exchange}:${inst.token}`, index);
     }
 
+    // The app's index names: Angel's index row by its name, else by its
+    // token (the exchange's index code) if Angel renamed it. A copy, so the
+    // answers carry the app's name and Angel's row stays as it is.
+    const indexAliases = new Map<string, Instrument>();
+    for (const a of INDEX_ALIASES) {
+      const byCode = a.angel.token
+        ? byToken.get(`${a.exchange}:${a.angel.token}`)
+        : undefined;
+      const row =
+        indexByName.get(`${a.exchange}:${a.angel.name.toUpperCase()}`) ??
+        (byCode && indices.includes(byCode) ? byCode : undefined);
+      if (row) {
+        indexAliases.set(`${a.exchange}:${a.symbol}`, {
+          ...row,
+          name: a.symbol,
+        });
+      }
+    }
+
     this.instruments = instruments;
     this.byToken = byToken;
     this.equityBySymbol = equityBySymbol;
@@ -457,6 +487,7 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
     this.bySymbolExchange = bySymbolExchange;
     this.indices = indices;
     this.indexTwins = indexTwins;
+    this.indexAliases = indexAliases;
   }
 }
 

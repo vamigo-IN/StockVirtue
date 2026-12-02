@@ -62,6 +62,8 @@ export interface SiteConfig {
     adsenseClient: string;
     autoAds: boolean;
     adsTxt: string;
+    /** Other ad networks used in the news pages' ad places, by name, comma-separated. */
+    otherNetworks: string;
     /** Visitors who haven't allowed advertising cookies: non-personalised ads, or none. */
     withoutConsent: 'non_personalised' | 'off';
   };
@@ -105,6 +107,7 @@ export const DEFAULT_CONFIG: SiteConfig = {
     adsenseClient: '',
     autoAds: false,
     adsTxt: '',
+    otherNetworks: '',
     withoutConsent: 'non_personalised',
   },
   privacy: {

@@ -3,6 +3,7 @@ import { AchievementsModule } from '../achievements/achievements.module';
 import { LearnModule } from '../learn/learn.module';
 import { MarketModule } from '../market/market.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { PnlModule } from '../pnl/pnl.module';
 import { PortfolioModule } from '../portfolio/portfolio.module';
 import { RedisModule } from '../redis/redis.module';
 import { SiteModule } from '../site/site.module';
@@ -26,6 +27,7 @@ import { AdminController } from './admin.controller';
     AchievementsModule,
     SiteModule,
     NotificationsModule,
+    PnlModule,
     // Newsroom Super Admins are managed here (SuperAdminsService).
     StaffModule,
   ],

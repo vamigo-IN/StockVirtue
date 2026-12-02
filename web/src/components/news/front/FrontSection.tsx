@@ -1,5 +1,5 @@
 import 'server-only';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { BreakingBar, TrendingList } from '@/components/news/blocks';
 import { HouseAd } from '@/components/news/HouseAd';
 import { StoryCard } from '@/components/news/StoryCard';
@@ -287,12 +287,15 @@ export function NewsFront({
   data,
   railFor,
   chipFor,
+  after,
 }: {
   sections: HomeSection[];
   ctx: ModuleContext;
   data: FrontData;
   railFor?: (modules: readonly FrontModule[], section: HomeSection | null) => ReactNode;
   chipFor?: (section: HomeSection) => ReactNode;
+  /** Something after the nth band (0-based), e.g. an ad place. */
+  after?: (index: number) => ReactNode;
 }) {
   const { bands } = planFront(sections, ctx);
   const rail = (modules: readonly FrontModule[], section: HomeSection | null): ReactNode => {
@@ -300,6 +303,7 @@ export function NewsFront({
     return railFor ? railFor(modules, section) : <BandRail modules={modules} data={data} />;
   };
   const out: ReactNode[] = [];
+  let index = 0;
   for (const { section, layout, modules, moduleBandAfter } of bands) {
     const chip = chipKind(section)
       ? chipFor
@@ -321,6 +325,9 @@ export function NewsFront({
         <ModuleBand key={`${section.id}:markets-now`} rail={rail(['markets-now'], null)} />,
       );
     }
+    const extra = after?.(index);
+    if (extra) out.push(<Fragment key={`${section.id}:after`}>{extra}</Fragment>);
+    index++;
   }
   return <>{out}</>;
 }

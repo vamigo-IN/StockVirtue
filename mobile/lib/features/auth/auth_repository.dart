@@ -148,13 +148,30 @@ class AuthRepository {
     return AppUser.fromJson(res.data!);
   }
 
-  /// Toggles the per-trade email opt-in. Returns the saved value.
-  Future<bool> setTradeEmails(bool enabled) async {
+  /// Toggles the daily trade summary email. Returns the saved value.
+  Future<bool> setTradeEmails(bool enabled) async =>
+      (await setTradeSummary(email: enabled)).email;
+
+  /// Turns the daily trade summary's channels on or off: [email] and/or
+  /// [inApp] (null leaves a channel as it is). Returns both as saved; `inApp`
+  /// is null from an older server, which only knows the email channel (only
+  /// send [inApp] to a server that offers it: `AppUser.tradeSummaryInApp`).
+  Future<({bool email, bool? inApp})> setTradeSummary({
+    bool? email,
+    bool? inApp,
+  }) async {
     final res = await _dio.patch<Map<String, dynamic>>(
       '/notifications/preferences',
-      data: {'tradeEmails': enabled},
+      data: {
+        'tradeEmails': ?email,
+        'tradeSummaryInApp': ?inApp,
+      },
     );
-    return res.data!['tradeEmails'] as bool? ?? enabled;
+    final data = res.data ?? const <String, dynamic>{};
+    return (
+      email: data['tradeEmails'] as bool? ?? email ?? false,
+      inApp: data['tradeSummaryInApp'] as bool?,
+    );
   }
 
   Future<AppUser> updateProfile({

@@ -182,6 +182,40 @@ export interface AppConfig {
   storage: StorageConfig;
   marketDisplay: MarketDisplayConfig;
   queue: QueueConfig;
+  mail: MailQueueConfig;
+}
+
+/// Outgoing email goes through two BullMQ lanes on the existing Redis (see
+/// mail/mail-queue.ts). The code lane carries every one-time code and is
+/// worked by the API and the worker; the bulk lane carries everything else,
+/// rate-limited, and is worked by the worker only. Each lane has its own SMTP
+/// connection pool, so bulk mail can never take the connections codes need.
+/// Every value is optional-with-default: a missing one must never stop boot.
+export interface MailQueueConfig {
+  /// Code emails sent at once, per process.
+  priorityConcurrency: number;
+  /// SMTP connections the code lane keeps open, per process.
+  priorityPool: number;
+  /// Tries per code email, 1 s, 2 s, 4 s… apart. A code older than its
+  /// lifetime is dropped instead of sent.
+  priorityAttempts: number;
+  /// Bulk emails sent at once (worker only).
+  bulkConcurrency: number;
+  /// SMTP connections the bulk lane keeps open.
+  bulkPool: number;
+  /// Rate limit: at most `bulkRateMax` bulk emails per `bulkRateWindowMs`.
+  bulkRateMax: number;
+  bulkRateWindowMs: number;
+  /// Tries per bulk email; the wait doubles from `bulkBackoffMs` each time
+  /// (8 tries from 60 s cover about two hours of SMTP trouble).
+  bulkAttempts: number;
+  bulkBackoffMs: number;
+  /// How long a request waits for Redis to take an email before it sends it
+  /// directly (Redis down), so sign-ins never break.
+  enqueueTimeoutMs: number;
+  /// The daily trade summary at 16:00 IST, by email and in the app (kill
+  /// switch for both channels).
+  tradeSummaryEnabled: boolean;
 }
 
 /// Newsroom staff portal sign-in. Every value is optional-with-default: a
@@ -233,6 +267,18 @@ export interface StorageConfig {
 export interface QueueConfig {
   /// Key prefix so queue data never collides with other Redis keys.
   prefix: string;
+}
+
+/// A whole number from the environment, clamped to [min, max]; the fallback
+/// when unset or not a number.
+function intEnv(
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const n = parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 }
 
 /// Parse `FEED_API_KEYS` — a comma-separated list of "clientId:secret" pairs.
@@ -492,5 +538,23 @@ export default (): AppConfig => ({
   },
   queue: {
     prefix: process.env.QUEUE_PREFIX || 'sv',
+  },
+  mail: {
+    priorityConcurrency: intEnv('MAIL_PRIORITY_CONCURRENCY', 4, 1, 50),
+    priorityPool: intEnv('MAIL_PRIORITY_POOL', 2, 1, 20),
+    priorityAttempts: intEnv('MAIL_PRIORITY_ATTEMPTS', 4, 1, 10),
+    bulkConcurrency: intEnv('MAIL_BULK_CONCURRENCY', 2, 1, 50),
+    bulkPool: intEnv('MAIL_BULK_POOL', 2, 1, 20),
+    // 5 a second by default: well under what hosted SMTP providers allow.
+    bulkRateMax: intEnv('MAIL_BULK_RATE_MAX', 5, 1, 10_000),
+    bulkRateWindowMs:
+      (process.env.MAIL_BULK_RATE_PER ?? 'second') === 'minute'
+        ? 60_000
+        : 1_000,
+    bulkAttempts: intEnv('MAIL_BULK_ATTEMPTS', 8, 1, 20),
+    bulkBackoffMs: intEnv('MAIL_BULK_BACKOFF_MS', 60_000, 1_000, 3_600_000),
+    enqueueTimeoutMs: intEnv('MAIL_ENQUEUE_TIMEOUT_MS', 2_000, 200, 10_000),
+    tradeSummaryEnabled:
+      (process.env.TRADE_SUMMARY_ENABLED ?? 'true') !== 'false',
   },
 });

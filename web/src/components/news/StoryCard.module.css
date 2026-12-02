@@ -244,3 +244,132 @@
   background: var(--sv-term-2, #0E131A);
   box-shadow: var(--sv-shadow-card, 0 16px 40px rgb(3 68 45 / 0.12));
 }
+
+/* ── The listing lead (2 Dec 2026: orientation="lead") ──────────────────────
+   The first story on a category, section (Markets…), tag or author page: a
+   card of its own at the top of the list sheet. The picture keeps its 16:9
+   (the newsroom's banners carry text to their edges, which 3:2 cropped),
+   beside the text once the card is 640 px wide (a container query: the
+   list column's width, whatever the window), above it when narrower. The
+   headline is set for long headlines (at most four lines), the standfirst
+   three, then the byline line and a quiet "Read story" cue. The whole card
+   is the one link; hover lifts the card and nudges the cue, with no
+   underline across every line of the headline. */
+.leadWrap {
+  container-type: inline-size;
+}
+.lead {
+  display: grid;
+  gap: 16px;
+  padding: 12px;
+  border: 1px solid var(--sv-rule);
+  border-radius: var(--sv-r-lg, 16px);
+  background: var(--sv-surface);
+}
+@container (min-width: 640px) {
+  .lead {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: 28px;
+    align-items: center;
+    padding: 14px 24px 14px 14px;
+  }
+}
+.leadMedia {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+.leadBody {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding-inline: 4px;
+}
+@container (min-width: 640px) {
+  .leadBody {
+    padding-inline: 0;
+  }
+}
+.leadHeadline {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-stretch: 100%;
+  font-size: clamp(1.375rem, 1.2rem + 0.6vw, 1.875rem);
+  line-height: 1.16;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+  transition: color 200ms var(--sv-ease-out);
+}
+.leadStandfirst {
+  font-family: var(--font-sans);
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--sv-fg-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.leadMore {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sv-green-700);
+}
+.leadMore svg {
+  transition: transform 200ms var(--sv-ease-out);
+}
+/* One link for the card, so no growing underline on the headline here. */
+.lead .link {
+  background-image: none;
+}
+.lead :global(img) {
+  transition: transform 400ms var(--sv-ease-out);
+}
+.lead {
+  transition:
+    border-color 200ms var(--sv-ease-out),
+    box-shadow 200ms var(--sv-ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .lead:hover {
+    border-color: var(--sv-green-400);
+    box-shadow: 0 12px 32px -16px rgb(4 120 87 / 0.35);
+  }
+  .lead:hover .leadHeadline {
+    color: var(--sv-green-800);
+  }
+  .lead:hover .leadMore svg {
+    transform: translateX(3px);
+  }
+  .lead:hover :global(img) {
+    transform: scale(1.03);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lead,
+  .lead :global(img),
+  .leadHeadline,
+  .leadMore svg {
+    transition: none;
+  }
+  .lead:hover :global(img),
+  .lead:hover .leadMore svg {
+    transform: none;
+  }
+}

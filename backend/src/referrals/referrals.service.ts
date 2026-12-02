@@ -211,6 +211,7 @@ export class ReferralsService {
             `You redeemed an invite from <b>${escapeHtml(referrerName)}</b>. Welcome aboard — your bonus is ready to put to work.`,
           ),
         `You redeemed an invite from ${referrerName}. Rs ${referredRupees} added to your virtual wallet.`,
+        { kind: 'referral' },
       );
     }
     if (referrer?.emailAlias) {
@@ -227,6 +228,7 @@ export class ReferralsService {
             `<b>${escapeHtml(redeemerName)}</b> just joined StockVirtue with your invite code. Keep sharing to earn more.`,
           ),
         `${redeemerName} joined with your invite code. Rs ${referrerRupees} added to your virtual wallet.`,
+        { kind: 'referral' },
       );
     }
   }

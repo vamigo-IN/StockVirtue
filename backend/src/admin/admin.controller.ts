@@ -1088,7 +1088,7 @@ export class AdminController {
       run: async (by) => {
         const outcome = await this.superAdmins.add(email, by);
         if (outcome === 'invited') {
-          return `Invitation sent to ${email}. They become a Super Admin once they accept it.`;
+          return `Invitation email queued for ${email}: its delivery shows below. They become a Super Admin once they accept it.`;
         }
         return outcome === 'granted'
           ? `${email} is now a Super Admin.`
@@ -1131,6 +1131,22 @@ export class AdminController {
       run: async (by) => {
         await chosen.run(by);
         return chosen.done;
+      },
+    });
+  }
+
+  /** A fresh invitation (new link) replacing this one, e.g. after a failed email. */
+  @Post('newsroom/invitations/:id/resend')
+  @UseGuards(AdminGuard)
+  async resendSuperAdminInvitation(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    await this.newsroomAction(req, res, 'newsroom.invite.resend', id, {
+      run: async (by) => {
+        const email = await this.superAdmins.resendInvitation(id, by);
+        return `A new invitation email is queued for ${email}. The earlier link no longer works.`;
       },
     });
   }

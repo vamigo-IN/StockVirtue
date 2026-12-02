@@ -16,7 +16,7 @@ const nextConfig = {
   },
   async rewrites() {
     return [
-      // IndexNow key verification: /{32-char-hex}.txt → /api/indexnow-key
+      // IndexNow key verification: /{32-char-hex}.txt → /api/indexnow-key/:key
       {
         source: '/:key([a-f0-9]{32}).txt',
         destination: '/api/indexnow-key/:key',
@@ -53,6 +53,14 @@ const nextConfig = {
             value: 'public, max-age=31536000, immutable',
           },
         ],
+      },
+      {
+        // Android App Links (Digital Asset Links, from Play Console): Android
+        // and Google Play read public/.well-known/assetlinks.json to confirm
+        // the app com.vamigo.stockvirtue may open stockvirtue.com links.
+        // Served straight (no redirect), as JSON, cached for an hour.
+        source: '/.well-known/assetlinks.json',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=3600' }],
       },
     ];
   },

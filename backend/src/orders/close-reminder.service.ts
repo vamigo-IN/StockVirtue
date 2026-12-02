@@ -5,31 +5,99 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { OrderProduct } from '@prisma/client';
-import { isMarketOpen } from '../common/market-hours';
+import {
+  addDays,
+  calendarOf,
+  istDate,
+  istInstant,
+  istMinutes,
+  MarketCalendar,
+} from '../common/market-calendar';
 import { HolidaysService } from '../market/holidays.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { equitySquareOffMinutes } from './auto-square.service';
 
-// 15:10 IST = 09:40 UTC — 20 minutes before the 15:30 close and ahead of the
-// 15:20 intraday auto-square, so traders still have time to act on open
-// positions before they're closed for them.
-function nextRunDelayMs(now = new Date()): number {
-  const target = new Date(now);
-  target.setUTCHours(9, 40, 0, 0);
-  if (target <= now) target.setUTCDate(target.getUTCDate() + 1);
-  return target.getTime() - now.getTime();
+/** The reminder goes out this long before NSE and BSE equity close. */
+const LEAD_MIN = 20;
+/** The timer wakes at least this often to re-plan (portal changes, a new day). */
+const RE_PLAN_MS = 60 * 60 * 1000;
+
+/** "3:30 PM" for minutes after IST midnight. */
+export function clock12(minutes: number): string {
+  const h24 = Math.floor(minutes / 60);
+  const h = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h}:${String(minutes % 60).padStart(2, '0')} ${h24 >= 12 ? 'PM' : 'AM'}`;
 }
 
 /**
- * Self-scheduled daily job that reminds users holding an open intraday (MIS)
- * or F&O position that the market is about to close. Mirrors the
- * AutoSquareService / ExpirySettlementService timer pattern (no cron dep).
+ * When the next reminder is due: LEAD_MIN before the day's NSE and BSE close
+ * on a day equity trades (15:10 on a regular day; before a special session's
+ * close, e.g. Muhurat trading on a Sunday), never on a holiday or a weekend.
+ */
+export function nextReminderAt(cal: MarketCalendar, now: number): number | null {
+  const today = istDate(now);
+  for (let i = 0; i < 14; i++) {
+    const ymd = addDays(today, i);
+    const windows = cal.plan(ymd, 'EQ').windows;
+    const last = windows[windows.length - 1];
+    if (!last) continue;
+    const at = istInstant(ymd, Math.max(last.open, last.close - LEAD_MIN));
+    if (at > now) return at;
+  }
+  return null;
+}
+
+/** The reminder's words, from the day's closing times. */
+export function reminderBody(opts: {
+  intraday: boolean;
+  fno: boolean;
+  /** Minutes after IST midnight. */
+  equityClose: number;
+  foClose: number | null;
+  squareOff: number | null;
+  sessionName: string | null;
+}): string {
+  const what =
+    opts.intraday && opts.fno
+      ? 'intraday and F&O positions'
+      : opts.intraday
+        ? 'intraday (MIS) positions'
+        : 'F&O positions';
+  const subject =
+    opts.sessionName ?? (opts.fno && !opts.intraday ? 'F&O trading' : 'The market');
+  const verb = opts.sessionName ? 'ends' : 'closes';
+  const foNote =
+    opts.fno && opts.foClose !== null && opts.foClose !== opts.equityClose
+      ? opts.intraday
+        ? ` (F&O at ${clock12(opts.foClose)})`
+        : ''
+      : '';
+  const close =
+    opts.fno && !opts.intraday && opts.foClose !== null
+      ? opts.foClose
+      : opts.equityClose;
+  const tail =
+    opts.intraday && opts.squareOff !== null
+      ? ` Your intraday positions auto-square at ${clock12(opts.squareOff)}.`
+      : '';
+  return `${subject} ${verb} at ${clock12(close)}${foNote} and you still have open ${what}.${tail}`;
+}
+
+/**
+ * Self-scheduled job that reminds users holding an open intraday (MIS) or F&O
+ * position that the market is about to close. It follows the market calendar:
+ * 20 minutes before the day's NSE and BSE close, which is 15:10 on a regular
+ * day and 20 minutes before a special session ends (Muhurat trading); no
+ * reminder on a holiday or a weekend. Runs in the API process, like the
+ * AutoSquareService / ExpirySettlementService timers (no cron dependency).
  */
 @Injectable()
 export class CloseReminderService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(CloseReminderService.name);
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private announced: number | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -45,24 +113,50 @@ export class CloseReminderService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearTimeout(this.timer);
   }
 
+  private calendar(): MarketCalendar {
+    return calendarOf(this.holidays.getCachedHolidayDates());
+  }
+
   private scheduleNext() {
-    const delay = nextRunDelayMs();
-    const fireAt = new Date(Date.now() + delay).toISOString();
-    this.timer = setTimeout(() => {
-      void this.run().finally(() => this.scheduleNext());
-    }, delay);
-    this.logger.log(`Next market-close reminder at ${fireAt}`);
+    const now = Date.now();
+    const at = nextReminderAt(this.calendar(), now);
+    if (at !== null && at !== this.announced) {
+      this.announced = at;
+      this.logger.log(`Next market-close reminder at ${new Date(at).toISOString()}`);
+    }
+    const wake = at === null ? now + RE_PLAN_MS : Math.min(at, now + RE_PLAN_MS);
+    this.timer = setTimeout(
+      () => {
+        // Re-planned in the meantime (the calendar changed): just look again.
+        if (at === null || Date.now() < at - 1000) return this.scheduleNext();
+        void this.run().finally(() => this.scheduleNext());
+      },
+      Math.max(1000, wake - now),
+    );
+    this.timer.unref?.();
   }
 
   async run(): Promise<{ notified: number }> {
     if (this.running) return { notified: 0 };
     this.running = true;
     try {
-      // Only fire on an actual trading day (skip weekends & holidays).
-      if (!isMarketOpen(new Date(), this.holidays.getCachedHolidayDates())) {
-        this.logger.log('Market-close reminder skipped (market closed today)');
+      // Only while NSE and BSE are trading: never on a holiday or a weekend.
+      const now = Date.now();
+      const cal = this.calendar();
+      const window = cal.currentWindow(now, 'EQ');
+      if (!window) {
+        this.logger.log('Market-close reminder skipped (market closed now)');
         return { notified: 0 };
       }
+      const today = istDate(now);
+      const fo = cal.plan(today, 'FO').windows;
+      const equityClose = istMinutes(window.end);
+      const opts = {
+        equityClose,
+        foClose: fo.length > 0 ? fo[fo.length - 1].close : null,
+        squareOff: equitySquareOffMinutes(cal, today),
+        sessionName: window.plan.kind === 'special' ? window.plan.name : null,
+      };
       // Users holding an open intraday (MIS) position OR any F&O position.
       const positions = await this.prisma.position.findMany({
         where: {
@@ -86,20 +180,13 @@ export class CloseReminderService implements OnModuleInit, OnModuleDestroy {
       }
       let notified = 0;
       for (const [userId, flags] of byUser) {
-        const what =
-          flags.intraday && flags.fno
-            ? 'intraday and F&O positions'
-            : flags.intraday
-              ? 'intraday (MIS) positions'
-              : 'F&O positions';
-        const tail = flags.intraday
-          ? ' Your intraday positions auto-square at 3:20 PM.'
-          : '';
         await this.notifications
           .create(userId, {
             kind: 'reminder',
-            title: 'Market closing soon',
-            body: `The market closes at 3:30 PM and you still have open ${what}.${tail}`,
+            title: opts.sessionName
+              ? `${opts.sessionName} ends soon`
+              : 'Market closing soon',
+            body: reminderBody({ ...opts, ...flags }),
           })
           .catch((err: unknown) =>
             this.logger.warn(

@@ -11,6 +11,7 @@ import {
 } from '@nestjs/websockets';
 import { Namespace, Socket } from 'socket.io';
 import { marketSession } from '../common/market-hours';
+import { HolidaysService } from '../market/holidays.service';
 import { AppConfig, FeedConfig } from '../config/configuration';
 import { FeedAuthService } from './feed.auth.service';
 import { FeedService } from './feed.service';
@@ -84,6 +85,7 @@ export class FeedGateway
     private readonly auth: FeedAuthService,
     private readonly feed: FeedService,
     private readonly store: FeedStore,
+    private readonly holidays: HolidaysService,
   ) {
     this.cfg = config.get('feed', { infer: true });
   }
@@ -224,11 +226,13 @@ export class FeedGateway
   private snapshotFrame(filter: Set<string> | null): FeedSnapshotFrame {
     const all = this.store.snapshot();
     const now = new Date();
+    // The market calendar: holidays and special sessions (Muhurat trading).
+    const calendar = this.holidays.getCachedHolidayDates();
     return {
       ts: Date.now(),
       marketOpen: {
-        equity: marketSession(now).kind === 'open',
-        commodity: marketSession(now, undefined, 'MCX').kind === 'open',
+        equity: marketSession(now, calendar).kind === 'open',
+        commodity: marketSession(now, calendar, 'MCX').kind === 'open',
       },
       live: this.feed.isLive(),
       data: filter ? all.filter((q) => filter.has(q.id)) : all,

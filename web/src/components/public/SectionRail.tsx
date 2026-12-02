@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef } from 'react';
-import { isCurrentSection, railItems, type RailCategory } from '@/lib/nav';
+import { isCurrentSection, railItems, type NavLink, type RailCategory } from '@/lib/nav';
 
 export type { RailCategory } from '@/lib/nav';
 
@@ -15,8 +15,8 @@ const EDGE = 24;
  * inside the news header, under the brand bar. It MUST stay inside
  * `<header>`: official-e2e finds its "Official updates" link there. Client.
  *
- * Items: Front page (/news), Latest, then the categories in CMS order
- * (railItems, src/lib/nav.ts). The active item (exact match for /news,
+ * Items: the menu staff published, else Home (/news), Latest, then the
+ * categories in CMS order (railItems, src/lib/nav.ts). The active item (exact match for /news,
  * whole-segment prefix match for the rest) is `--sv-fg` with a 2 px
  * `--sv-selected` underline and `aria-current="page"`.
  *
@@ -35,12 +35,15 @@ const EDGE = 24;
  */
 export function SectionRail({
   categories = [],
+  links,
 }: {
   categories?: readonly RailCategory[];
+  /** The menu staff published (Menus & footer › News menu); else automatic. */
+  links?: readonly NavLink[] | null;
 }) {
   const pathname = usePathname() ?? '';
   const listRef = useRef<HTMLUListElement>(null);
-  const items = railItems(categories);
+  const items = railItems(categories, links);
 
   // Edge fades: only on a side that hides content.
   useEffect(() => {

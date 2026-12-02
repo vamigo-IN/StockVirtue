@@ -8,6 +8,7 @@ import configuration from './config/configuration';
 import { validationSchema } from './config/validation.schema';
 import { FirebaseModule } from './firebase/firebase.module';
 import { MailModule } from './mail/mail.module';
+import { MailAdminModule } from './mail/mail-admin.controller';
 import { FeatureFlagsModule } from './feature-flags/feature-flags.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
@@ -62,7 +63,11 @@ import { NoticeGateModule } from './privacy/notice-gate.module';
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
     PrismaModule,
     FirebaseModule,
-    MailModule,
+    // Email: the API works the one-time-code lane itself, so codes go out
+    // even while the worker is down; bulk mail is the worker's.
+    MailModule.forRoot({ consume: ['priority'] }),
+    // The Email delivery page and the delivery status / alert routes.
+    MailAdminModule,
     FeatureFlagsModule,
     RedisModule,
     UsersModule,

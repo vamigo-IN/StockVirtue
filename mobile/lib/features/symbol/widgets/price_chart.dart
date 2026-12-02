@@ -145,8 +145,10 @@ class _PriceChartState extends ConsumerState<PriceChart> {
   @override
   void initState() {
     super.initState();
-    _range =
-        widget.initialRange ?? (isMarketOpen() ? ChartRange.d1 : ChartRange.m1);
+    // The day view while this symbol's own segment trades (MCX in the
+    // evening, equity during Muhurat trading), per the live market calendar.
+    _range = widget.initialRange ??
+        (isMarketOpen(null, widget.exchange) ? ChartRange.d1 : ChartRange.m1);
     _autoRefresh = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!mounted) return;
       if (!isMarketOpen(null, widget.exchange)) return;

@@ -9,6 +9,7 @@ import {
 } from '@prisma/client';
 import { AdminConfig, AppConfig } from '../config/configuration';
 import { MailService } from '../mail/mail.service';
+import type { MailDispatch } from '../mail/mail.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { AdminAuditService } from './admin-audit.service';
@@ -326,8 +327,10 @@ export class AdminShieldService {
   }
 
   /// Fire-and-forget wrapper around [sendOtpEmail] that records the delivery
-  /// outcome on the login session. Never rejects: an unhandled rejection here
-  /// would be an unhandled promise rejection on the auth path.
+  /// outcome on the login session. The code goes on the mail queue's priority
+  /// lane; this watches the job until it is sent or has failed for good, so
+  /// SENT still means the mail server took it. Never rejects: an unhandled
+  /// rejection here would be an unhandled promise rejection on the auth path.
   private dispatchOtpEmail(
     session: AdminLoginSession,
     realOtp: string,
@@ -336,7 +339,19 @@ export class AdminShieldService {
     void (async () => {
       const started = Date.now();
       try {
-        await this.sendOtpEmail(session, realOtp, ctx);
+        const dispatch = await this.sendOtpEmail(session, realOtp, ctx);
+        // Watched no longer than the code lives: a later send is dropped.
+        const outcome = await this.mail.waitForDelivery(
+          dispatch,
+          this.otpTtlSeconds * 1000,
+        );
+        if (outcome !== 'sent') {
+          throw new Error(
+            outcome === 'failed'
+              ? 'the mail queue gave up on it'
+              : 'not sent before the code expired',
+          );
+        }
         await this.markEmail(session.id, 'SENT');
         this.logger.log(
           `admin OTP email sent for ${session.id} in ${Date.now() - started}ms`,
@@ -359,12 +374,14 @@ export class AdminShieldService {
       .catch(() => undefined);
   }
 
-  /// Emails the transformed OTP. The REAL otp never leaves the server.
+  /// Emails the transformed OTP on the priority lane (BullMQ priority 1;
+  /// dropped instead of sent once the code has expired). The REAL otp never
+  /// leaves the server.
   private async sendOtpEmail(
     session: AdminLoginSession,
     realOtp: string,
     ctx: ShieldContext,
-  ): Promise<void> {
+  ): Promise<MailDispatch> {
     const emailed = transformOtp(realOtp);
     const body = [
       this.mail.para(
@@ -390,12 +407,20 @@ export class AdminShieldService {
       ),
     ].join('');
 
-    await this.mail.notify(
-      await this.alertRecipient(),
-      '⚠️ StockVirtue Admin Login Verification',
-      'Admin login verification',
-      body,
-      `Admin login attempt. Verification code: ${emailed}. IP ${ctx.ip}, ${ctx.browser} on ${ctx.os}. Session ${session.id}. If this wasn't you, do not continue.`,
+    const dispatch = await this.mail.enqueue(
+      'priority',
+      this.mail.compose({
+        to: await this.alertRecipient(),
+        subject: '⚠️ StockVirtue Admin Login Verification',
+        heading: 'Admin login verification',
+        bodyHtml: body,
+        bodyText: `Admin login attempt. Verification code: ${emailed}. IP ${ctx.ip}, ${ctx.browser} on ${ctx.os}. Session ${session.id}. If this wasn't you, do not continue.`,
+      }),
+      {
+        kind: 'admin-login-code',
+        expiresInSeconds: this.otpTtlSeconds,
+        sensitive: true,
+      },
     );
 
     // Local-development affordance: with no SMTP transport the email is
@@ -408,6 +433,7 @@ export class AdminShieldService {
         `[DEV-OTP] session ${session.id} — emailed code ${emailed}`,
       );
     }
+    return dispatch;
   }
 
   /// Re-issues the OTP for an in-flight session and re-sends the email.
@@ -767,6 +793,7 @@ export class AdminShieldService {
         heading,
         html,
         text,
+        { kind: 'admin-alert' },
       );
     } catch (err) {
       this.logger.warn(`admin security mail failed: ${(err as Error).message}`);

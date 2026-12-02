@@ -33,6 +33,7 @@ export const PERMISSION_GROUPS: Record<string, string> = {
   notifications: 'Notifications',
   analytics: 'Analytics',
   audit: 'Audit log',
+  mail: 'Email delivery',
   security: 'Security',
 };
 

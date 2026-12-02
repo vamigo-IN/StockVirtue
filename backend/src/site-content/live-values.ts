@@ -1,4 +1,4 @@
-import { readConfig, SiteConfig } from '../site/site-config';
+import { adNetworks, readConfig, SiteConfig } from '../site/site-config';
 
 /**
  * The one resolver of the live values legal documents show (W7 addendum
@@ -102,6 +102,8 @@ export function optionalServices(config: SiteConfig): ServicesInUse {
     advertising: [
       autoAds && ADSENSE.test(adsenseClient) && 'Google AdSense',
       PIXEL.test(metaPixelId) && 'Meta Pixel',
+      // The ad networks whose code runs in the news pages' ad places.
+      ...adNetworks(config.ads.otherNetworks ?? ''),
     ].filter((s): s is string => !!s),
   };
 }

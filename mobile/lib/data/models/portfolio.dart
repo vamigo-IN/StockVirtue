@@ -1,3 +1,5 @@
+import '../../core/pnl.dart';
+
 class WalletInfo {
   final double balance;
   final double reserved;
@@ -36,7 +38,14 @@ class PortfolioPosition {
   final double currentValue;
   final double unrealizedPnL;
   final double unrealizedPnLPct;
+
+  /// Realised P&L of this position. From a current server: before charges
+  /// (see [pnl]); from an older one: net of the closing fills' charges.
   final double realizedPnL;
+
+  /// Realised (before charges), charges, net realised and unrealised for
+  /// this position (all its fills), from the centralised calculation.
+  final PnlBreakdown pnl;
 
   /// Futures held on margin: [invested] is the blocked [margin] and the
   /// position adds only its P&L (not its contract value) to equity.
@@ -50,7 +59,7 @@ class PortfolioPosition {
   /// Commodities: what one unit is ("10 g", "1 bbl").
   final String? quoteUnit;
 
-  const PortfolioPosition({
+  PortfolioPosition({
     required this.symbol,
     required this.tradingsymbol,
     required this.symboltoken,
@@ -67,12 +76,17 @@ class PortfolioPosition {
     required this.unrealizedPnL,
     required this.unrealizedPnLPct,
     required this.realizedPnL,
+    PnlBreakdown? pnl,
     this.leveraged = false,
     this.margin = 0,
     this.contractValue = 0,
     this.companyName,
     this.quoteUnit,
-  });
+  }) : pnl = pnl ??
+            PnlBreakdown.legacy(
+              realized: realizedPnL,
+              unrealized: unrealizedPnL,
+            );
 
   String get key => '$exchange:$symboltoken:$product';
   bool get isIntraday => product == 'INTRADAY';
@@ -80,6 +94,8 @@ class PortfolioPosition {
   factory PortfolioPosition.fromJson(Map<String, dynamic> json) {
     final quantity = (json['quantity'] as num).toInt();
     final reservedQty = (json['reservedQty'] as num?)?.toInt() ?? 0;
+    final unrealized = (json['unrealizedPnL'] as num).toDouble();
+    final realized = (json['realizedPnL'] as num).toDouble();
     return PortfolioPosition(
       symbol: json['symbol'] as String,
       tradingsymbol: json['tradingsymbol'] as String,
@@ -95,9 +111,12 @@ class PortfolioPosition {
       invested: (json['invested'] as num).toDouble(),
       ltp: (json['ltp'] as num?)?.toDouble(),
       currentValue: (json['currentValue'] as num).toDouble(),
-      unrealizedPnL: (json['unrealizedPnL'] as num).toDouble(),
+      unrealizedPnL: unrealized,
       unrealizedPnLPct: (json['unrealizedPnLPct'] as num).toDouble(),
-      realizedPnL: (json['realizedPnL'] as num).toDouble(),
+      realizedPnL: realized,
+      // Older servers send no `pnl`: fall back to the old fields.
+      pnl: PnlBreakdown.tryParse(json['pnl']) ??
+          PnlBreakdown.legacy(realized: realized, unrealized: unrealized),
       leveraged: json['leveraged'] as bool? ?? false,
       margin: (json['margin'] as num?)?.toDouble() ?? 0,
       contractValue: (json['contractValue'] as num?)?.toDouble() ??
@@ -120,7 +139,17 @@ class PortfolioSummary {
   /// Referral bonuses & promos received — money in, not trading profit.
   final double totalCredits;
 
-  const PortfolioSummary({
+  /// The whole book, all time: realised (before charges), charges, net
+  /// realised, unrealised and net incl. open. Rebuilt from the old fields
+  /// (not [PnlBreakdown.exact]) when the server is older.
+  final PnlBreakdown pnl;
+
+  /// Positions that realised something, and how many of them are net
+  /// positive after their charges (null from an older server).
+  final int? realizedPositions;
+  final int? winningPositions;
+
+  PortfolioSummary({
     required this.invested,
     required this.currentValue,
     required this.unrealizedPnL,
@@ -129,19 +158,36 @@ class PortfolioSummary {
     required this.totalEquity,
     required this.positionsCount,
     this.totalCredits = 0,
-  });
+    PnlBreakdown? pnl,
+    this.realizedPositions,
+    this.winningPositions,
+  }) : pnl = pnl ??
+            PnlBreakdown.legacy(
+              realized: totalRealizedPnL,
+              charges: totalFeesPaid,
+              unrealized: unrealizedPnL,
+            );
 
-  factory PortfolioSummary.fromJson(Map<String, dynamic> json) =>
-      PortfolioSummary(
-        invested: (json['invested'] as num).toDouble(),
-        currentValue: (json['currentValue'] as num).toDouble(),
-        unrealizedPnL: (json['unrealizedPnL'] as num).toDouble(),
-        totalRealizedPnL: (json['totalRealizedPnL'] as num).toDouble(),
-        totalFeesPaid: (json['totalFeesPaid'] as num?)?.toDouble() ?? 0,
-        totalEquity: (json['totalEquity'] as num).toDouble(),
-        positionsCount: (json['positionsCount'] as num).toInt(),
-        totalCredits: (json['totalCredits'] as num?)?.toDouble() ?? 0,
-      );
+  factory PortfolioSummary.fromJson(Map<String, dynamic> json) {
+    final pnl = json['pnl'];
+    return PortfolioSummary(
+      invested: (json['invested'] as num).toDouble(),
+      currentValue: (json['currentValue'] as num).toDouble(),
+      unrealizedPnL: (json['unrealizedPnL'] as num).toDouble(),
+      totalRealizedPnL: (json['totalRealizedPnL'] as num).toDouble(),
+      totalFeesPaid: (json['totalFeesPaid'] as num?)?.toDouble() ?? 0,
+      totalEquity: (json['totalEquity'] as num).toDouble(),
+      positionsCount: (json['positionsCount'] as num).toInt(),
+      totalCredits: (json['totalCredits'] as num?)?.toDouble() ?? 0,
+      // Older servers send no `pnl`: the constructor rebuilds it from the
+      // old fields.
+      pnl: PnlBreakdown.tryParse(pnl),
+      realizedPositions:
+          pnl is Map ? (pnl['realizedPositions'] as num?)?.toInt() : null,
+      winningPositions:
+          pnl is Map ? (pnl['winningPositions'] as num?)?.toInt() : null,
+    );
+  }
 }
 
 class PortfolioSnapshot {

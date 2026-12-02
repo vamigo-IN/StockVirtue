@@ -23,6 +23,17 @@ export interface OptionalServices {
   adsWithoutConsent: 'non_personalised' | 'off';
 }
 
+/** "Media.net,  Adsterra, media.net" → ["Media.net", "Adsterra"] (as the API stores them). */
+export function adNetworks(text: string | null | undefined): string[] {
+  const out: string[] = [];
+  for (const raw of (text ?? '').split(',')) {
+    const name = raw.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (name && !out.some((n) => n.toLowerCase() === name.toLowerCase())) out.push(name);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
 export function optionalServices(config: SiteConfig): OptionalServices {
   const { ga4Id, gtmId, metaPixelId, clarityId } = config.analytics;
   const { adsenseClient, autoAds, withoutConsent } = config.ads;
@@ -43,6 +54,9 @@ export function optionalServices(config: SiteConfig): OptionalServices {
     advertising: [
       ids.adsenseClient && 'Google AdSense',
       ids.metaPixelId && 'Meta Pixel',
+      // The ad networks whose code runs in the news pages' ad places
+      // (portal › Ads; their ads load only with advertising consent).
+      ...adNetworks(config.ads.otherNetworks),
     ].filter((s): s is string => !!s),
     ids,
     adsWithoutConsent: withoutConsent,

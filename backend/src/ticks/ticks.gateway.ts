@@ -13,6 +13,7 @@ import {
 import { Server, Socket } from 'socket.io';
 import { Exchange, isExchange } from '../common/exchange';
 import { AppConfig } from '../config/configuration';
+import { unavailableIndex } from '../market/index-aliases';
 import { ScripMasterService } from '../market/scrip-master.service';
 import { NoticeGateService } from '../privacy/notice-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -226,7 +227,10 @@ export class TicksGateway
       }
       const inst = this.scripMaster.getInstrument(item.symbol, exchange);
       if (!inst) {
-        rejected.push({ symbol: item.symbol, reason: 'not found' });
+        // An index the app lists that Angel has no row for says so.
+        const reason =
+          unavailableIndex(item.symbol, exchange)?.reason ?? 'not found';
+        rejected.push({ symbol: item.symbol, reason });
         continue;
       }
       const key = `${inst.exchange}:${inst.token}`;

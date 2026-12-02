@@ -177,11 +177,12 @@ export class LimitWatcherService implements OnModuleInit {
     // LIMIT/SL sitting at that price would fire instantly off-hours. Queued
     // after-market MARKET orders are unaffected: they only fill on the first
     // in-session tick, which this guard lets through once the regular session
-    // opens. The check is HOLIDAY-AWARE: it consults the cached NSE/curated
-    // calendar, so trades are also blocked on a weekday trading holiday (a
-    // bare isMarketOpen() with no calendar would treat a holiday as open).
-    // Gate by the TICK's exchange so commodity (MCX, 09:00–23:30) orders fill
-    // in the evening session while equity orders stay bound to 09:15–15:30.
+    // opens. The check follows the MARKET CALENDAR (HolidaysService): trades
+    // are blocked on a segment's trading holiday (a bare isMarketOpen() with
+    // no calendar would treat a holiday as open), and fire during a special
+    // session such as Muhurat trading, even on a Sunday. Gate by the TICK's
+    // exchange so commodity (MCX, 09:00–23:30) orders fill in the evening
+    // session, F&O to 15:40 and equity orders stay bound to 09:15–15:30.
     if (
       !isMarketOpen(
         new Date(),

@@ -1,4 +1,10 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { User } from '@prisma/client';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -32,6 +38,48 @@ export class PortfolioController {
     return this.portfolio.getHistory(user.id, days);
   }
 
+  /// The broker-style P&L split from the centralised calculation:
+  /// realised (before charges), charges, net realised, plus unrealised and
+  /// net incl. open for all time. `?period=today` (IST day) or
+  /// `?from=YYYY-MM-DD&to=YYYY-MM-DD` (IST, inclusive) for a period, or
+  /// `?start=<ISO>&end=<ISO>` for the fills in exactly [start, end) (the
+  /// daily trade summary's window: its numbers are this answer's).
+  @Get('pnl')
+  pnl(
+    @CurrentUser() user: User,
+    @Query('period') period?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('start') start?: string,
+    @Query('end') end?: string,
+  ) {
+    if (start !== undefined || end !== undefined) {
+      if (period !== undefined || from !== undefined || to !== undefined) {
+        throw new BadRequestException(
+          'Use start and end on their own, without period, from or to',
+        );
+      }
+      const window = parseWindow(start, end);
+      return this.portfolio.getPnl(user.id, window);
+    }
+    if (period !== undefined && period !== 'today' && period !== 'all') {
+      throw new BadRequestException('period must be "today" or "all"');
+    }
+    for (const d of [from, to]) {
+      if (d !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+        throw new BadRequestException('Dates must be YYYY-MM-DD');
+      }
+    }
+    if (from && to && from > to) {
+      throw new BadRequestException('from must not be after to');
+    }
+    return this.portfolio.getPnl(user.id, {
+      today: period === 'today',
+      from,
+      to,
+    });
+  }
+
   /// Per-symbol P&L breakdown — drives the "By symbol" tab on the
   /// mobile analytics screen.
   @Get('analytics/by-symbol')
@@ -59,6 +107,34 @@ export class PortfolioController {
     const to = parseIsoDate(toRaw);
     return this.analytics.capitalGains(user.id, { from, to });
   }
+}
+
+/// A full ISO 8601 instant with its zone ("2026-12-01T10:30:00.000Z",
+/// "…+05:30"), so a bare date or a local time can't shift the window.
+const INSTANT =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/// `start`/`end` of GET /portfolio/pnl: both, valid instants, start first.
+export function parseWindow(
+  start: string | undefined,
+  end: string | undefined,
+): { start: Date; end: Date } {
+  const parse = (raw: string | undefined) => {
+    if (raw === undefined || !INSTANT.test(raw)) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+  const s = parse(start);
+  const e = parse(end);
+  if (!s || !e) {
+    throw new BadRequestException(
+      'start and end must both be ISO 8601 instants with a zone, e.g. 2026-12-01T10:30:00.000Z',
+    );
+  }
+  if (s.getTime() >= e.getTime()) {
+    throw new BadRequestException('start must be before end');
+  }
+  return { start: s, end: e };
 }
 
 function parseIsoDate(raw: string | undefined): Date | undefined {

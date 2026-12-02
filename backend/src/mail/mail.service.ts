@@ -1,16 +1,55 @@
 import {
   Injectable,
   Logger,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as nodemailer from 'nodemailer';
 import { AppConfig } from '../config/configuration';
+import { MailDeliveries } from './mail-deliveries';
+import { isConnectionError, MailQueue } from './mail-queue';
+import { MailTransport } from './mail-transport';
+import {
+  cleanError,
+  EnqueueOptions,
+  MailContext,
+  MailDispatch,
+  MailLane,
+  MailMessage,
+  MailOutcome,
+  MailReceipt,
+  MailSender,
+  maskAddress,
+  receiptOf,
+  receiptStatus,
+  toJobData,
+} from './mail.types';
+
+/** What notify() takes besides the email itself. */
+export interface NotifyOptions {
+  /** For the delivery log, e.g. "privacy-answer"; "notice" by default. */
+  kind?: string;
+  sender?: MailSender;
+  context?: MailContext;
+}
 
 /**
- * Transactional email via SMTP (nodemailer) with a shared, branded template
- * layer. Used for: email-OTP (sign-up), password reset, and high-signal
- * notifications (referral redeemed, trade fills, digests).
+ * Transactional email with a shared, branded template layer. Used for:
+ * one-time codes (sign-up, sign-in, password reset, staff and admin codes,
+ * privacy requests), invitations, notices and the daily trade summary.
+ *
+ * Every email is rendered here and queued (mail-queue.ts): one-time codes on
+ * the priority lane (BullMQ priority 1, worked by the API and the worker),
+ * everything else on the rate-limited bulk lane (worker only). Callers keep
+ * awaiting the same methods; they now return once the email is queued. If
+ * Redis can't take it, the email is sent directly, as before the queue, so a
+ * sign-in never breaks.
+ *
+ * Each email also gets a row in the delivery log (mail-deliveries.ts) when
+ * it is asked for, which the mail workers keep up to date: the portal's
+ * Email delivery page, the "Email queued" -> "Delivered" / "Couldn't
+ * deliver" confirmations and the failure alerts read it. notify() and
+ * sendStaffInvitation() return a receipt (delivery id + "queued").
  *
  * The layout is one open white column, not a card inside a card: the logo,
  * the message, a hairline, then a quiet footer with the app icon and links.
@@ -24,7 +63,7 @@ import { AppConfig } from '../config/configuration';
  * If SMTP_HOST/USER/PASS aren't configured the service runs in a dev fallback:
  * it logs a line (incl. the OTP, in dev only) to the console instead of
  * sending, so flows are testable without a mailbox. In production an unset
- * SMTP config makes send() throw rather than silently log secrets.
+ * SMTP config makes every sender throw (503) rather than silently log secrets.
  */
 
 /** Brand palette: the app's greens with slate text. */
@@ -61,56 +100,62 @@ const HERO_TONES: Record<HeroTone, { bar: string; value: string }> = {
   neutral: { bar: '#CBD5E1', value: BRAND.heading },
 };
 
+/** Text colours for signed values in tables (+ green, − red). */
+const VALUE_TONES: Record<HeroTone, string> = {
+  green: BRAND.greenDark,
+  red: '#B91C1C',
+  neutral: BRAND.heading,
+};
+
+/** One row of listTable(): plain text, escaped when rendered. */
+export interface ListRow {
+  /** Bold main text, e.g. a symbol. */
+  primary: string;
+  /** Quiet line under it, e.g. "10:42 · NSE · Intraday · Market". */
+  secondary?: string;
+  /** Right-aligned value, e.g. "+₹1,240.00" or "Buy 10". */
+  value: string;
+  valueTone?: HeroTone;
+  /** Quiet line under the value, e.g. a price. */
+  valueNote?: string;
+}
+
+/** Longest pause between two looks at a queued email (waitForDelivery). */
+const POLL_MAX_INTERVAL_MS = 2_000;
+
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
-  private readonly transporter: nodemailer.Transporter | null;
-  private readonly from: string;
   private readonly isProd: boolean;
   private readonly siteUrl: string;
   private readonly logoUrl: string;
   private readonly iconUrl: string;
   readonly configured: boolean;
 
-  constructor(config: ConfigService<AppConfig, true>) {
+  constructor(
+    config: ConfigService<AppConfig, true>,
+    private readonly transport: MailTransport,
+    private readonly queue: MailQueue,
+    /** The delivery log; without it (unit tests) nothing is tracked. */
+    @Optional() private readonly deliveries?: MailDeliveries,
+  ) {
     const smtp = config.get('smtp', { infer: true });
     this.isProd = config.get('nodeEnv', { infer: true }) === 'production';
-    this.from = smtp.from;
     this.siteUrl = smtp.siteUrl;
     this.logoUrl = `${smtp.assetsUrl}/logo.png`;
     this.iconUrl = `${smtp.assetsUrl}/icon.png`;
-    if (!smtp.host || !smtp.user || !smtp.pass) {
-      this.configured = false;
-      this.transporter = null;
+    this.configured = transport.configured;
+    if (!this.configured) {
       this.logger.warn(
         'SMTP not configured (set SMTP_HOST/SMTP_USER/SMTP_PASS). Emails will be logged to the console instead of sent.',
       );
-      return;
+    } else {
+      this.logger.log(`SMTP configured (${smtp.host}:${smtp.port})`);
     }
-    this.transporter = nodemailer.createTransport({
-      host: smtp.host,
-      port: smtp.port,
-      secure: smtp.secure,
-      auth: { user: smtp.user, pass: smtp.pass },
-      // Pooled connections. Without this every message pays a fresh
-      // TCP + TLS + AUTH handshake, which against a hosted SMTP provider is
-      // most of the send latency; reusing a warm connection turns a
-      // multi-second send into a fast one.
-      pool: true,
-      maxConnections: 3,
-      maxMessages: 100,
-      // Bound every stage so a hung or blackholed SMTP server can't pin a
-      // connection (and, with the background dispatch, can't leave a login
-      // sitting on "Sending…" forever).
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 20_000,
-    });
-    this.configured = true;
-    this.logger.log(`SMTP configured (${smtp.host}:${smtp.port})`);
   }
 
   // ── Public senders ───────────────────────────────────────────────
+  // One-time codes go on the priority lane; everything else on bulk.
 
   /** Sign-up verification OTP. */
   async sendOtpEmail(
@@ -119,19 +164,25 @@ export class MailService {
     ttlSeconds: number,
   ): Promise<void> {
     const minutes = this.minutes(ttlSeconds);
-    await this.send(
-      to,
-      'Your StockVirtue verification code',
-      this.codeEmail({
-        heading: 'Verify your email',
-        intro:
-          'Welcome to StockVirtue! Enter this code in the app to finish setting up your account and start practising the markets.',
-        code,
-        minutes,
-        preheader: `${code} is your StockVirtue verification code (expires in ${minutes} min).`,
-      }),
-      `Your StockVirtue verification code is ${code}. It expires in ${minutes} minute(s).`,
-      `code ${code}`,
+    await this.sendCode(
+      {
+        to,
+        subject: 'Your StockVirtue verification code',
+        html: this.codeEmail({
+          heading: 'Verify your email',
+          intro:
+            'Welcome to StockVirtue! Enter this code in the app to finish setting up your account and start practising the markets.',
+          code,
+          minutes,
+          preheader: `${code} is your StockVirtue verification code (expires in ${minutes} min).`,
+        }),
+        text: `Your StockVirtue verification code is ${code}. It expires in ${minutes} minute(s).`,
+      },
+      {
+        kind: 'verify-code',
+        expiresInSeconds: ttlSeconds,
+        devNote: `code ${code}`,
+      },
     );
   }
 
@@ -142,19 +193,25 @@ export class MailService {
     ttlSeconds: number,
   ): Promise<void> {
     const minutes = this.minutes(ttlSeconds);
-    await this.send(
-      to,
-      'Reset your StockVirtue password',
-      this.codeEmail({
-        heading: 'Reset your password',
-        intro:
-          "Use this code in the app to set a new password. If you didn't request this, you can safely ignore this email — your password won't change.",
-        code,
-        minutes,
-        preheader: `${code} is your StockVirtue password reset code (expires in ${minutes} min).`,
-      }),
-      `Your StockVirtue password reset code is ${code}. It expires in ${minutes} minute(s).`,
-      `reset code ${code}`,
+    await this.sendCode(
+      {
+        to,
+        subject: 'Reset your StockVirtue password',
+        html: this.codeEmail({
+          heading: 'Reset your password',
+          intro:
+            "Use this code in the app to set a new password. If you didn't request this, you can safely ignore this email — your password won't change.",
+          code,
+          minutes,
+          preheader: `${code} is your StockVirtue password reset code (expires in ${minutes} min).`,
+        }),
+        text: `Your StockVirtue password reset code is ${code}. It expires in ${minutes} minute(s).`,
+      },
+      {
+        kind: 'reset-code',
+        expiresInSeconds: ttlSeconds,
+        devNote: `reset code ${code}`,
+      },
     );
   }
 
@@ -165,19 +222,25 @@ export class MailService {
     ttlSeconds: number,
   ): Promise<void> {
     const minutes = this.minutes(ttlSeconds);
-    await this.send(
-      to,
-      'Your StockVirtue privacy request code',
-      this.codeEmail({
-        heading: 'Confirm your email',
-        intro:
-          "Enter this code on stockvirtue.com to send your privacy request. If you didn't ask for it, ignore this email: nothing happens without the code.",
-        code,
-        minutes,
-        preheader: `${code} is your StockVirtue privacy request code (expires in ${minutes} min).`,
-      }),
-      `Your StockVirtue privacy request code is ${code}. It expires in ${minutes} minute(s). If you didn't ask for it, ignore this email.`,
-      `privacy code ${code}`,
+    await this.sendCode(
+      {
+        to,
+        subject: 'Your StockVirtue privacy request code',
+        html: this.codeEmail({
+          heading: 'Confirm your email',
+          intro:
+            "Enter this code on stockvirtue.com to send your privacy request. If you didn't ask for it, ignore this email: nothing happens without the code.",
+          code,
+          minutes,
+          preheader: `${code} is your StockVirtue privacy request code (expires in ${minutes} min).`,
+        }),
+        text: `Your StockVirtue privacy request code is ${code}. It expires in ${minutes} minute(s). If you didn't ask for it, ignore this email.`,
+      },
+      {
+        kind: 'privacy-code',
+        expiresInSeconds: ttlSeconds,
+        devNote: `privacy code ${code}`,
+      },
     );
   }
 
@@ -188,19 +251,25 @@ export class MailService {
     ttlSeconds: number,
   ): Promise<void> {
     const minutes = this.minutes(ttlSeconds);
-    await this.send(
-      to,
-      'Your StockVirtue newsroom sign-in code',
-      this.codeEmail({
-        heading: 'Newsroom sign-in',
-        intro:
-          "Enter this code to finish signing in to the StockVirtue newsroom. If you didn't just sign in, change your password now — someone else knows it.",
-        code,
-        minutes,
-        preheader: `${code} is your StockVirtue newsroom sign-in code (expires in ${minutes} min).`,
-      }),
-      `Your StockVirtue newsroom sign-in code is ${code}. It expires in ${minutes} minute(s). If you didn't just sign in, change your password now.`,
-      `newsroom code ${code}`,
+    await this.sendCode(
+      {
+        to,
+        subject: 'Your StockVirtue newsroom sign-in code',
+        html: this.codeEmail({
+          heading: 'Newsroom sign-in',
+          intro:
+            "Enter this code to finish signing in to the StockVirtue newsroom. If you didn't just sign in, change your password now — someone else knows it.",
+          code,
+          minutes,
+          preheader: `${code} is your StockVirtue newsroom sign-in code (expires in ${minutes} min).`,
+        }),
+        text: `Your StockVirtue newsroom sign-in code is ${code}. It expires in ${minutes} minute(s). If you didn't just sign in, change your password now.`,
+      },
+      {
+        kind: 'staff-login-code',
+        expiresInSeconds: ttlSeconds,
+        devNote: `newsroom code ${code}`,
+      },
     );
   }
 
@@ -211,23 +280,32 @@ export class MailService {
     ttlSeconds: number,
   ): Promise<void> {
     const minutes = this.minutes(ttlSeconds);
-    await this.send(
-      to,
-      'Reset your StockVirtue newsroom password',
-      this.codeEmail({
-        heading: 'Reset your password',
-        intro:
-          "Enter this code on the newsroom's password reset page to choose a new password. It's also your StockVirtue app password. If you didn't ask for this, ignore this email: your password stays as it is.",
-        code,
-        minutes,
-        preheader: `${code} is your StockVirtue newsroom password reset code (expires in ${minutes} min).`,
-      }),
-      `Your StockVirtue newsroom password reset code is ${code}. It expires in ${minutes} minute(s). If you didn't ask for this, ignore this email.`,
-      `newsroom reset code ${code}`,
+    await this.sendCode(
+      {
+        to,
+        subject: 'Reset your StockVirtue newsroom password',
+        html: this.codeEmail({
+          heading: 'Reset your password',
+          intro:
+            "Enter this code on the newsroom's password reset page to choose a new password. It's also your StockVirtue app password. If you didn't ask for this, ignore this email: your password stays as it is.",
+          code,
+          minutes,
+          preheader: `${code} is your StockVirtue newsroom password reset code (expires in ${minutes} min).`,
+        }),
+        text: `Your StockVirtue newsroom password reset code is ${code}. It expires in ${minutes} minute(s). If you didn't ask for this, ignore this email.`,
+      },
+      {
+        kind: 'staff-reset-code',
+        expiresInSeconds: ttlSeconds,
+        devNote: `newsroom reset code ${code}`,
+      },
     );
   }
 
-  /** Invitation to join the newsroom with the given roles. */
+  /**
+   * Invitation to join the newsroom with the given roles. Returns at once
+   * with the email's receipt ("queued"); the delivery log follows it.
+   */
   async sendStaffInvitation(
     to: string,
     opts: {
@@ -235,8 +313,12 @@ export class MailService {
       roleNames: string[];
       acceptUrl: string;
       expiresAt: Date;
+      /** Who invited them (a failure alert goes back to a staff member). */
+      sender?: MailSender;
+      /** The invitation, where Resend lives. */
+      invitationId?: string;
     },
-  ): Promise<void> {
+  ): Promise<MailReceipt> {
     const roles = opts.roleNames.join(', ');
     const expires = opts.expiresAt.toLocaleString('en-IN', {
       dateStyle: 'medium',
@@ -259,24 +341,37 @@ export class MailService {
     ].join('');
     const bodyText = `${opts.inviterName} invited you to the StockVirtue newsroom as ${roles}. Accept here: ${opts.acceptUrl} (expires ${expires} IST). If you weren't expecting this, ignore this email.`;
     // Same layout as notify(), but the link goes in the dev-console note so a
-    // local setup without SMTP can still follow it.
-    await this.send(
-      to,
-      `${opts.inviterName} invited you to the StockVirtue newsroom`,
-      this.layout(
-        this.body(heading, bodyHtml),
-        bodyText.slice(0, 140),
+    // local setup without SMTP can still follow it. The link is a credential:
+    // a failed job loses its body instead of keeping it in Redis, so only a
+    // fresh invitation (Resend) can replace it.
+    const dispatch = await this.enqueue(
+      'bulk',
+      this.compose({
+        to,
+        subject: `${opts.inviterName} invited you to the StockVirtue newsroom`,
         heading,
-      ),
-      bodyText,
-      `invite ${opts.acceptUrl}`,
+        bodyHtml,
+        bodyText,
+      }),
+      {
+        kind: 'staff-invite',
+        sensitive: true,
+        devNote: `invite ${opts.acceptUrl}`,
+        sender: opts.sender,
+        context: opts.invitationId
+          ? { type: 'StaffInvitation', id: opts.invitationId }
+          : undefined,
+      },
     );
+    return receiptOf(dispatch);
   }
 
   /**
-   * Generic high-signal notification (no code). Used by referral/trade/digest
-   * emails. `bodyHtml` is trusted HTML the caller built from escaped values;
-   * pass plain text in `bodyText` for non-HTML clients.
+   * Generic notification (no code), sent on the bulk lane. Used by referral,
+   * achievement, privacy, newsroom and admin emails. `bodyHtml` is trusted
+   * HTML the caller built from escaped values; pass plain text in `bodyText`
+   * for non-HTML clients. `opts` names it in the delivery log (kind, who
+   * asked, what about); the receipt says it is queued.
    */
   async notify(
     to: string,
@@ -284,17 +379,195 @@ export class MailService {
     heading: string,
     bodyHtml: string,
     bodyText: string,
-  ): Promise<void> {
-    await this.send(
-      to,
-      subject,
-      this.layout(
-        this.body(heading, bodyHtml),
-        bodyText.slice(0, 140),
-        heading,
-      ),
-      bodyText,
+    opts: NotifyOptions = {},
+  ): Promise<MailReceipt> {
+    const dispatch = await this.enqueue(
+      'bulk',
+      this.compose({ to, subject, heading, bodyHtml, bodyText }),
+      {
+        kind: opts.kind ?? 'notice',
+        sender: opts.sender,
+        context: opts.context,
+      },
     );
+    return receiptOf(dispatch);
+  }
+
+  /**
+   * A finished email in the branded layout: what notify() sends. For callers
+   * that pick the lane themselves (enqueue()), e.g. the admin sign-in code
+   * and the daily trade summary.
+   */
+  compose(opts: {
+    to: string;
+    subject: string;
+    heading: string;
+    bodyHtml: string;
+    bodyText: string;
+    /** Inbox preview; the start of bodyText by default. */
+    preheader?: string;
+  }): MailMessage {
+    return {
+      to: opts.to,
+      subject: opts.subject,
+      html: this.layout(
+        this.body(opts.heading, opts.bodyHtml),
+        opts.preheader ?? opts.bodyText.slice(0, 140),
+        opts.heading,
+      ),
+      text: this.withFooter(opts.bodyText),
+    };
+  }
+
+  /**
+   * Queues a finished email on a lane: the one way every email leaves. Codes
+   * go on `priority` (BullMQ priority 1), everything else on `bulk`.
+   *
+   * - SMTP not configured: production throws 503 (as before the queue), so a
+   *   sign-in answers "Email service is not configured"; development logs one
+   *   console line instead.
+   * - Redis can't take the job (down, or slower than MAIL_ENQUEUE_TIMEOUT_MS):
+   *   the email is sent directly, as before the queue, unless the caller asks
+   *   to get the error instead (`directFallback: false`).
+   *
+   * The email gets its delivery-log row first. With an idempotency key (a
+   * fixed job id or dedupe id) a second request finds the first one's row
+   * and sends nothing, unless that email is still waiting in the queue (then
+   * it is queued again under the same job id, which BullMQ ignores while the
+   * first job is there).
+   */
+  async enqueue(
+    lane: MailLane,
+    message: MailMessage,
+    opts: EnqueueOptions,
+  ): Promise<MailDispatch> {
+    if (!this.configured) {
+      if (this.isProd) {
+        throw new ServiceUnavailableException(
+          'Email service is not configured',
+        );
+      }
+      this.logger.warn(
+        `[DEV-EMAIL] to ${message.to} — ${message.subject}${opts.devNote ? ` (${opts.devNote})` : ''}`,
+      );
+      return { via: 'console', lane };
+    }
+    const track = this.deliveries
+      ? await this.deliveries.begin(lane, message, opts)
+      : null;
+    const deliveryId = track?.id;
+    const tracked = deliveryId ? { deliveryId } : {};
+    if (track && !track.fresh && track.status !== 'QUEUED') {
+      // The same logical email already went, or failed for good: never twice.
+      this.logger.log(
+        `mail outcome=duplicate kind=${opts.kind} lane=${lane} deliveryId=${track.id} status=${track.status} to=${maskAddress(message.to)}`,
+      );
+      const status = receiptStatus(track.status);
+      return track.status === 'DIRECT_SENT'
+        ? { via: 'direct', lane, ...tracked, duplicate: true, status }
+        : {
+            via: 'queue',
+            lane,
+            jobId: track.jobId,
+            ...tracked,
+            duplicate: true,
+            status,
+          };
+    }
+    if (opts.direct) {
+      // The caller records the send (e.g. the DPDP inactivity notice), so it
+      // must not count until the SMTP server has taken it: no queue, and
+      // errors reach the caller.
+      await this.sendDirect(lane, message, opts, deliveryId);
+      return { via: 'direct', lane, ...tracked };
+    }
+    const fallback = opts.directFallback !== false;
+    try {
+      const data = toJobData(lane, message, opts);
+      if (deliveryId) data.deliveryId = deliveryId;
+      const jobId = await this.queue.add(
+        lane,
+        data,
+        this.queue.jobOptions(
+          lane,
+          track ? { ...opts, jobId: track.jobId } : opts,
+        ),
+        fallback,
+      );
+      this.logger.debug(
+        `mail outcome=queued kind=${opts.kind} lane=${lane} deliveryId=${deliveryId ?? '-'} jobId=${jobId} to=${maskAddress(message.to)}`,
+      );
+      return { via: 'queue', lane, jobId, ...tracked };
+    } catch (err) {
+      if (!fallback) {
+        // The caller retries on its own: the email was never accepted.
+        if (track?.fresh) await this.deliveries?.discard(track.id);
+        throw err;
+      }
+      const reason = cleanError(err);
+      if (isConnectionError(err)) {
+        this.logger.warn(
+          `Mail queue unavailable (${reason}); sending a ${opts.kind} email directly`,
+        );
+      } else {
+        this.logger.error(
+          `Couldn't queue a ${opts.kind} email (${reason}); sending it directly`,
+        );
+      }
+      await this.sendDirect(lane, message, opts, deliveryId);
+      return { via: 'direct', lane, ...tracked };
+    }
+  }
+
+  /**
+   * Sends without the queue and records it. A failure is thrown to the
+   * caller, which reports it (so no portal alert is raised for it as well).
+   */
+  private async sendDirect(
+    lane: MailLane,
+    message: MailMessage,
+    opts: EnqueueOptions,
+    deliveryId: string | undefined,
+  ): Promise<void> {
+    const what = `kind=${opts.kind} lane=${lane} deliveryId=${deliveryId ?? '-'} to=${maskAddress(message.to)}`;
+    try {
+      await this.transport.deliver(lane, message);
+    } catch (err) {
+      this.logger.error(
+        `mail outcome=failed ${what} attempts=1 direct=true error="${cleanError(err)}"`,
+      );
+      if (deliveryId) {
+        await this.deliveries?.failed(deliveryId, 1, err, { reported: true });
+      }
+      throw err;
+    }
+    this.logger.log(`mail outcome=sent ${what} attempts=1 direct=true`);
+    if (deliveryId) await this.deliveries?.directSent(deliveryId);
+  }
+
+  /**
+   * Watches a queued email until it is sent or has failed for good, up to
+   * `timeoutMs`. A job that is gone was sent: sent mail is removed from Redis
+   * at once, while failures are kept an hour. Emails sent directly or logged
+   * (dev) count as sent.
+   */
+  async waitForDelivery(
+    dispatch: MailDispatch,
+    timeoutMs: number,
+  ): Promise<MailOutcome> {
+    if (dispatch.via !== 'queue') return 'sent';
+    const deadline = Date.now() + timeoutMs;
+    let pause = 250;
+    for (;;) {
+      const state = await this.queue
+        .state(dispatch.lane, dispatch.jobId)
+        .catch(() => 'error');
+      if (state === 'failed') return 'failed';
+      if (state === 'completed' || state === 'unknown') return 'sent';
+      if (Date.now() + pause > deadline) return 'pending';
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      pause = Math.min(pause * 2, POLL_MAX_INTERVAL_MS);
+    }
   }
 
   // ── Reusable body components (compose into notify() bodyHtml) ─────
@@ -371,38 +644,55 @@ export class MailService {
     return `<p style="margin:8px 0 16px;font-family:${FONT};font-size:14px;line-height:22px;color:${BRAND.muted};">${html}</p>`;
   }
 
+  /** A small uppercase label over a section (e.g. "All trades"). */
+  sectionTitle(text: string): string {
+    return `<div style="margin:8px 0 8px;font-family:${FONT};font-size:12px;line-height:16px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:${BRAND.muted};">${escapeHtml(text)}</div>`;
+  }
+
+  /**
+   * Rows divided by hairlines: the main text over a quiet line, and a
+   * right-aligned value (toned green or red for gains and losses) over a
+   * quiet note. Every value is escaped. Kept lean: a long day's summary has
+   * ~85 rows, and Gmail clips an email past ~100 KB.
+   */
+  listTable(rows: ListRow[]): string {
+    const quiet = `<div style="font-size:12px;line-height:18px;font-weight:400;color:${BRAND.muted};">`;
+    const cell = `border-bottom:1px solid ${BRAND.line};font-family:${FONT};font-size:14px;line-height:20px;`;
+    const cells = rows
+      .map((r) => {
+        const secondary = r.secondary
+          ? `${quiet}${escapeHtml(r.secondary)}</div>`
+          : '';
+        const valueNote = r.valueNote
+          ? `${quiet}${escapeHtml(r.valueNote)}</div>`
+          : '';
+        return `<tr><td valign="top" style="padding:10px 12px 10px 0;${cell}font-weight:600;color:${BRAND.heading};word-break:break-word;">${escapeHtml(r.primary)}${secondary}</td><td align="right" valign="top" style="padding:10px 0;${cell}font-weight:700;color:${VALUE_TONES[r.valueTone ?? 'neutral']};white-space:nowrap;">${escapeHtml(r.value)}${valueNote}</td></tr>`;
+      })
+      .join('');
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;border-top:1px solid ${BRAND.line};">${cells}</table>`;
+  }
+
   // ── Internals ────────────────────────────────────────────────────
 
   private minutes(ttlSeconds: number): number {
     return Math.max(1, Math.round(ttlSeconds / 60));
   }
 
-  /** Low-level send with the dev console fallback. */
-  private async send(
-    to: string,
-    subject: string,
-    html: string,
-    text: string,
-    devNote?: string,
+  /** The plain-text sign-off every email ends with. */
+  private withFooter(text: string): string {
+    return `${text}\n\n-- \nStockVirtue · ${TAGLINE}\n${this.siteUrl}\nThis is an automated email, so replies aren't read. To reach us: ${this.siteUrl}/contact`;
+  }
+
+  /** A one-time code email on the priority lane. */
+  private async sendCode(
+    message: MailMessage,
+    opts: EnqueueOptions & { expiresInSeconds: number },
   ): Promise<void> {
-    if (!this.transporter) {
-      if (this.isProd) {
-        throw new ServiceUnavailableException(
-          'Email service is not configured',
-        );
-      }
-      this.logger.warn(
-        `[DEV-EMAIL] to ${to} — ${subject}${devNote ? ` (${devNote})` : ''}`,
-      );
-      return;
-    }
-    await this.transporter.sendMail({
-      from: this.from,
-      to,
-      subject,
-      text: `${text}\n\n-- \nStockVirtue · ${TAGLINE}\n${this.siteUrl}\nThis is an automated email, so replies aren't read. To reach us: ${this.siteUrl}/contact`,
-      html,
-    });
+    await this.enqueue(
+      'priority',
+      { ...message, text: this.withFooter(message.text) },
+      { ...opts, sensitive: true },
+    );
   }
 
   private headingHtml(heading: string): string {

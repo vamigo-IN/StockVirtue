@@ -5,15 +5,17 @@ import 'package:skeletonizer/skeletonizer.dart';
 
 import '../../../core/design/tokens.dart';
 import '../../../core/money_format.dart';
+import '../../../core/pnl.dart';
 import '../../../data/models/portfolio.dart';
 import '../../home/screens/shell_screen.dart';
 import '../../portfolio/portfolio_live.dart';
 import '../../portfolio/portfolio_providers.dart';
 import '../../ticks/ticks_providers.dart';
 
-/// Portfolio hero at the top of home: live total equity in large type and
-/// the unrealised P&L on open positions. Rides the brand gradient; ticks
-/// live with holdings. Tap → Portfolio tab (which has the full breakdown).
+/// Portfolio hero at the top of home: live total equity in large type, the
+/// unrealised P&L on open positions, and the all-time split: realised
+/// before charges, charges, and net P&L incl. open. Rides the brand
+/// gradient; ticks live with holdings. Tap → Portfolio tab (full breakdown).
 class PortfolioHeroCard extends ConsumerWidget {
   const PortfolioHeroCard({super.key});
 
@@ -132,11 +134,54 @@ class _Hero extends ConsumerWidget {
                     ),
                   ],
                 ),
+                // An older server can't split realised from charges: show
+                // nothing rather than a figure with charges counted twice.
+                if (live.pnl.exact) ...[
+                  const SizedBox(height: 12),
+                  _PnlStrip(pnl: live.pnl, muted: muted),
+                ],
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Realised (before charges) · Charges · Net P&L incl. open, all time.
+class _PnlStrip extends StatelessWidget {
+  const _PnlStrip({required this.pnl, required this.muted});
+  final PnlBreakdown pnl;
+  final Color muted;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    Widget cell(String label, String value) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: t.labelSmall?.copyWith(color: muted)),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.labelLarge?.copyWith(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        );
+    return Row(
+      children: [
+        cell('Realized', formatInrCompact(pnl.realizedGross, sign: true)),
+        cell('Charges', formatInrCompact(-(pnl.charges ?? 0))),
+        cell('Net P&L incl. open', formatInrCompact(pnl.net ?? 0, sign: true)),
+      ],
     );
   }
 }
@@ -153,8 +198,9 @@ class _SkeletonHero extends StatelessWidget {
         highlightColor: scheme.surfaceContainerHighest,
       ),
       child: const Bone(
-        // Same height as the loaded card, so nothing jumps when it arrives.
-        height: 120,
+        // Same height as the loaded card (with its P&L strip), so nothing
+        // jumps when it arrives.
+        height: 166,
         borderRadius: BorderRadius.all(Radius.circular(AppRadius.lg)),
       ),
     );

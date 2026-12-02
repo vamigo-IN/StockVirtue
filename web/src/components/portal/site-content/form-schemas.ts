@@ -157,6 +157,7 @@ export const CHROME_LABEL_FORM: FormSchema = {
       title: 'Phone menu',
       nodes: [linkList('drawerMore', 'Phone menu › More'), linkList('drawerLegal', 'Phone menu › legal row')],
     },
+    { id: 'news-menu', title: 'News menu', nodes: [linkList('newsRail', 'News menu')] },
     {
       id: 'footer',
       title: 'Footer',

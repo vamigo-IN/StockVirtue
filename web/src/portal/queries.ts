@@ -18,6 +18,9 @@ import type {
   ArticleDetail,
   ArticlePage,
   AuditPage,
+  EmailAlert,
+  EmailLogPage,
+  EmailSummary,
   Byline,
   Category,
   Dashboard,
@@ -25,7 +28,10 @@ import type {
   FetchLogRow,
   FetchStatus,
   HomepageView,
+  NewsHubsView,
+  AdPlacementsView,
   Invitation,
+  MarketCalendarOverview,
   MarketInstrument,
   MarketSource,
   SavedWidget,
@@ -67,6 +73,9 @@ export const qk = {
   roles: ['staff', 'roles'] as const,
   permissions: ['staff', 'permissions'] as const,
   invitations: ['staff', 'invitations'] as const,
+  emailAlerts: ['mail', 'alerts'] as const,
+  emailSummary: ['mail', 'summary'] as const,
+  emailLog: (f: EmailLogFilters) => ['mail', 'log', f] as const,
   audit: (action: string) => ['audit', action] as const,
   users: (q: string, status: string) => ['users', q, status] as const,
   user: (id: string) => ['user', id] as const,
@@ -76,9 +85,12 @@ export const qk = {
   siteConfig: ['site-config'] as const,
   mediaStorage: ['media-storage'] as const,
   homepage: ['site-homepage'] as const,
+  newsHubs: ['site-hubs'] as const,
+  adPlacements: ['site-ad-placements'] as const,
   marketInstruments: ['market', 'instruments'] as const,
   marketSource: ['market', 'source'] as const,
   ticker: ['market', 'ticker'] as const,
+  marketCalendar: ['market', 'calendar'] as const,
   savedWidgets: ['saved-widgets'] as const,
   stocks: (q: string) => ['stocks', q] as const,
   articles: (f: ArticleFilters) => ['articles', 'list', f] as const,
@@ -116,6 +128,17 @@ export const qk = {
   privacyNotice: ['site-content', 'privacy-notice'] as const,
   noticeGate: ['site-content', 'notice-gate'] as const,
 };
+
+/** Filters of the Email delivery page (status, kind, lane, IST days, address). */
+export interface EmailLogFilters {
+  status?: string;
+  kind?: string;
+  lane?: string;
+  from?: string;
+  to?: string;
+  q?: string;
+  page?: number;
+}
 
 export interface FetchLogFilters {
   sourceId?: string;
@@ -186,6 +209,39 @@ export const useInvitations = () =>
   useQuery({
     queryKey: qk.invitations,
     queryFn: () => api<Invitation[]>('staff/invitations'),
+    // Follows a queued invitation email to delivered or failed.
+    refetchInterval: (q) =>
+      q.state.data?.some((i) => i.lastEmail?.status === 'queued')
+        ? 15_000
+        : false,
+  });
+
+/** Your emails that couldn't be delivered (checked every minute). */
+export const useEmailAlerts = () =>
+  useQuery({
+    queryKey: qk.emailAlerts,
+    queryFn: () => api<{ items: EmailAlert[] }>('staff/mail/alerts'),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+
+/** Email delivery page: counts for the last 24 hours and 7 days. */
+export const useEmailSummary = () =>
+  useQuery({
+    queryKey: qk.emailSummary,
+    queryFn: () => api<EmailSummary>('staff/mail/summary'),
+    refetchInterval: 60_000,
+  });
+
+/** Email delivery page: the log, newest first (refreshes while some wait). */
+export const useEmailLog = (f: EmailLogFilters) =>
+  useQuery({
+    queryKey: qk.emailLog(f),
+    queryFn: () =>
+      api<EmailLogPage>('staff/mail/deliveries', { query: { ...f } }),
+    placeholderData: (prev) => prev,
+    refetchInterval: (q) =>
+      q.state.data?.items.some((i) => i.status === 'QUEUED') ? 15_000 : false,
   });
 
 export const useAudit = (action: string) =>
@@ -248,6 +304,18 @@ export const useMediaStorage = () =>
     queryFn: () => api<MediaStorageView>('staff/media-storage'),
   });
 
+export const useNewsHubs = () =>
+  useQuery({
+    queryKey: qk.newsHubs,
+    queryFn: () => api<NewsHubsView>('staff/site/hubs'),
+  });
+
+export const useAdPlacements = () =>
+  useQuery({
+    queryKey: qk.adPlacements,
+    queryFn: () => api<AdPlacementsView>('staff/site/config/ad-placements'),
+  });
+
 export const useHomepage = () =>
   useQuery({
     queryKey: qk.homepage,
@@ -271,6 +339,13 @@ export const useTickerSettings = () =>
   useQuery({
     queryKey: qk.ticker,
     queryFn: () => api<TickerSettings>('staff/market/ticker'),
+  });
+
+/** Regular hours, the exchanges' holidays and the owner's entries. */
+export const useMarketCalendar = () =>
+  useQuery({
+    queryKey: qk.marketCalendar,
+    queryFn: () => api<MarketCalendarOverview>('staff/market/calendar'),
   });
 
 export const useSavedWidgets = (enabled = true) =>

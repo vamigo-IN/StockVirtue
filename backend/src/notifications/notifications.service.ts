@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DeviceToken, Notification, Order, Prisma } from '@prisma/client';
 import { FirebaseAdminService } from '../firebase/firebase-admin.service';
-import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeBusService } from '../ticks/realtime-bus.service';
 
@@ -13,10 +12,15 @@ export interface NotificationPayload {
 
 /** Everything needed to create an inbox notification. */
 export interface CreateNotificationInput {
-  kind?: string; // info | order | price | achievement | reminder | admin
+  kind?: string; // info | order | price | achievement | reminder | admin | trade-summary
   title: string;
   body: string;
   data?: Record<string, unknown>;
+  /**
+   * False: the inbox and an open app only, no push to the phone (news that
+   * is late, e.g. a summary for an earlier day). Default true.
+   */
+  push?: boolean;
 }
 
 export interface SerializedNotification {
@@ -36,7 +40,6 @@ export class NotificationsService {
   constructor(
     private readonly firebase: FirebaseAdminService,
     private readonly prisma: PrismaService,
-    private readonly mail: MailService,
     private readonly realtime: RealtimeBusService,
   ) {}
 
@@ -79,16 +82,54 @@ export class NotificationsService {
     userId: string,
     input: CreateNotificationInput,
   ): Promise<SerializedNotification> {
-    const kind = input.kind ?? 'info';
     const row = await this.prisma.notification.create({
-      data: {
-        userId,
-        kind,
-        title: input.title,
-        body: input.body,
-        data: (input.data ?? undefined) as Prisma.InputJsonValue | undefined,
-      },
+      data: this.rowData(userId, input),
     });
+    return this.deliver(userId, row, input);
+  }
+
+  /**
+   * Like create(), at most once per `key` (e.g. the daily trade summary's
+   * "trade-summary:<userId>:<date>"): when a notification with this key
+   * already exists, nothing is stored or sent and the result is null. The
+   * database's unique key decides, so two runs can never both create it.
+   */
+  async createOnce(
+    userId: string,
+    key: string,
+    input: CreateNotificationInput,
+  ): Promise<SerializedNotification | null> {
+    let row: Notification;
+    try {
+      row = await this.prisma.notification.create({
+        data: { ...this.rowData(userId, input), dedupeKey: key },
+      });
+    } catch (err) {
+      if ((err as { code?: unknown } | null)?.code === 'P2002') return null;
+      throw err;
+    }
+    return this.deliver(userId, row, input);
+  }
+
+  private rowData(
+    userId: string,
+    input: CreateNotificationInput,
+  ): Prisma.NotificationUncheckedCreateInput {
+    return {
+      userId,
+      kind: input.kind ?? 'info',
+      title: input.title,
+      body: input.body,
+      data: (input.data ?? undefined) as Prisma.InputJsonValue | undefined,
+    };
+  }
+
+  /** A stored notification goes to the open app and (unless `push` is false) the phone. */
+  private async deliver(
+    userId: string,
+    row: Notification,
+    input: CreateNotificationInput,
+  ): Promise<SerializedNotification> {
     const serialized = this.serialize(row);
     // Real-time (open app) — best-effort; never block on the bus.
     this.realtime
@@ -97,11 +138,13 @@ export class NotificationsService {
         this.logger.warn(`realtime emit failed: ${(err as Error).message}`),
       );
     // Background push (closed app).
-    await this.sendToUser(userId, {
-      title: input.title,
-      body: input.body,
-      data: this.toFcmData(kind, row.id, input.data),
-    });
+    if (input.push !== false) {
+      await this.sendToUser(userId, {
+        title: input.title,
+        body: input.body,
+        data: this.toFcmData(input.kind ?? 'info', row.id, input.data),
+      });
+    }
     return serialized;
   }
 
@@ -231,7 +274,13 @@ export class NotificationsService {
     }
   }
 
-  /** Hook called from OrdersService after a successful fill. */
+  /**
+   * Hook called from OrdersService after a successful fill: the in-app
+   * notification (inbox, open sockets, push). There is no email per fill any
+   * more: people who turned the daily trade summary on (by email and/or in
+   * the app) get one summary after the market closes instead
+   * (trade-summary/, 16:00 IST on trading days).
+   */
   async notifyOrderFilled(order: Order): Promise<void> {
     const price = order.fillPriceP
       ? `₹${(Number(order.fillPriceP) / 100).toFixed(2)}`
@@ -246,48 +295,5 @@ export class NotificationsService {
         side: order.side,
       },
     });
-    await this.maybeEmailOrderFilled(order, price);
-  }
-
-  /** Per-trade email — only for users who opted in (default off). */
-  private async maybeEmailOrderFilled(
-    order: Order,
-    price: string,
-  ): Promise<void> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: order.userId },
-      select: { emailAlias: true, tradeEmailsOptIn: true },
-    });
-    if (!user?.emailAlias || !user.tradeEmailsOptIn) return;
-    const verb = order.side === 'BUY' ? 'Bought' : 'Sold';
-    const product =
-      order.product === 'INTRADAY' ? 'Intraday (MIS)' : 'Delivery (CNC)';
-    const bodyHtml =
-      this.mail.heroCard({
-        eyebrow: `${order.side} · Filled`,
-        value: `${order.quantity} × ${order.symbol}`,
-        caption: `Filled @ ₹${price}`,
-        tone: order.side === 'BUY' ? 'green' : 'red',
-      }) +
-      this.mail.detailTable([
-        { label: 'Order type', value: order.type },
-        { label: 'Product', value: product },
-      ]) +
-      this.mail.para(
-        'Open the StockVirtue app to review your portfolio and P&amp;L.',
-      );
-    await this.mail
-      .notify(
-        user.emailAlias,
-        `${verb} ${order.quantity} ${order.symbol} @ ${price}`,
-        'Order filled',
-        bodyHtml,
-        `Your ${order.side} order filled: ${order.quantity} ${order.symbol} @ ${price} (${order.type}).`,
-      )
-      // Email must never break the fill path.
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`trade-fill email failed: ${msg}`);
-      });
   }
 }

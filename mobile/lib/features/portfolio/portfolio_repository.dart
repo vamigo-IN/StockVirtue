@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/pnl.dart';
 import '../../core/response_cache.dart';
 import '../../data/api_client.dart';
 import '../../data/models/portfolio.dart';
@@ -47,6 +48,22 @@ class PortfolioRepository {
           PortfolioHistory.fromJson((json as Map).cast<String, dynamic>()),
     );
   }
+
+  /// Today's (IST) realised P&L before charges, charges and net realised,
+  /// from `GET /portfolio/pnl?period=today`. Null when the server is older
+  /// and doesn't have it (or can't be reached): the screen just leaves the
+  /// line out.
+  Future<PeriodPnl?> today() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/portfolio/pnl',
+        queryParameters: {'period': 'today'},
+      );
+      return PeriodPnl.tryParse(res.data);
+    } on DioException {
+      return null;
+    }
+  }
 }
 
 final portfolioRepositoryProvider = Provider<PortfolioRepository>((ref) {
@@ -85,6 +102,9 @@ Map<String, dynamic> _portfolioToJson(PortfolioSnapshot s) => {
             'unrealizedPnL': p.unrealizedPnL,
             'unrealizedPnLPct': p.unrealizedPnLPct,
             'realizedPnL': p.realizedPnL,
+            // Only an exact split is cached: a legacy one is rebuilt from
+            // the old fields on the way back, as from an older server.
+            if (p.pnl.exact) 'pnl': p.pnl.toJson(),
             'lotSize': p.lotSize,
             'leveraged': p.leveraged,
             'margin': p.margin,
@@ -102,6 +122,12 @@ Map<String, dynamic> _portfolioToJson(PortfolioSnapshot s) => {
         'totalEquity': s.summary.totalEquity,
         'positionsCount': s.summary.positionsCount,
         'totalCredits': s.summary.totalCredits,
+        if (s.summary.pnl.exact)
+          'pnl': {
+            ...?s.summary.pnl.toJson(),
+            'realizedPositions': s.summary.realizedPositions,
+            'winningPositions': s.summary.winningPositions,
+          },
       },
     };
 
@@ -116,6 +142,8 @@ Map<String, dynamic> _historyToJson(PortfolioHistory h) => {
             'unrealizedPnL': p.unrealizedPnL,
             'balance': p.balance,
             'marginReserved': p.marginReserved,
+            'credits': ?p.credits,
+            'tradingPnL': ?p.tradingPnL,
           },
       ],
       'fetchedAt': h.fetchedAt?.toIso8601String() ?? '',

@@ -223,8 +223,10 @@ export type StoryCardProps = {
    * the time column shows "9:12 am" (64 px) instead of "3 Nov, 9:12 am". */
   dayHeading?: boolean;
   /** splash only: 'horizontal' puts the image left and the text right
-   * from 768 px (spec §4.8; see StoryCard.module.css for the columns). */
-  orientation?: 'stacked' | 'horizontal';
+   * from 768 px (spec §4.8; see StoryCard.module.css for the columns).
+   * 'lead' is the listing pages' lead card (2 Dec 2026): a 16:9 picture
+   * beside the text once the card is 640 px wide, above it below that. */
+  orientation?: 'stacked' | 'horizontal' | 'lead';
   /** row only: 'lg' is the large row, a 160 px 3:2 thumbnail on the left
    * from 768 px with a head-2 headline and a 2-line standfirst. */
   size?: 'md' | 'lg';
@@ -282,6 +284,29 @@ export function StoryCard({
     case 'splash': {
       const mode = standfirst ?? 'always';
       const img = card.image;
+      if (orientation === 'lead' && img) {
+        return (
+          <div className={cn(s.leadWrap, className)}>
+            <article className={cn('relative', s.lead)} data-variant="splash" data-orientation="lead">
+              <Media image={img} sizes={SIZES.splash} priority={priority} className={s.leadMedia} />
+              <div className={s.leadBody}>
+                <Kicker card={card} />
+                <Headline card={card} level={H} highlight={highlight} className={cn(s.leadHeadline, 'text-fg')} />
+                {summary && mode !== 'never' ? (
+                  <p className={cn(s.leadStandfirst, shown(mode))}>{highlighted(summary, highlight)}</p>
+                ) : null}
+                <Meta card={card} clock={clock} />
+                <span className={s.leadMore} aria-hidden="true">
+                  Read story
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
+                </span>
+              </div>
+            </article>
+          </div>
+        );
+      }
       const horizontal = orientation === 'horizontal' && Boolean(img);
       const media = img ? (
         <Media

@@ -22,6 +22,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { enforceRateLimit } from '../common/rate-limit';
 import { AppConfig } from '../config/configuration';
+import { MailDeliveries, staffSender } from '../mail/mail-deliveries';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -44,6 +45,8 @@ const OPEN_STATES = [
   PrivacyRequestStatus.OPEN,
   PrivacyRequestStatus.IN_PROGRESS,
 ];
+/// The emails staff send about a request (shown, and resent, on it).
+const ANSWER_KINDS = ['privacy-answer', 'account-deleted'];
 
 const REQUEST_SELECT = {
   id: true,
@@ -95,6 +98,7 @@ export class PrivacyRequestsService {
     private readonly erasure: AccountErasureService,
     private readonly mail: MailService,
     config: ConfigService<AppConfig, true>,
+    private readonly deliveries: MailDeliveries,
   ) {
     this.mailer = new PrivacyMail(mail, () => this.privacy.contact());
     this.codeKey = createHmac(
@@ -271,6 +275,7 @@ export class PrivacyRequestsService {
     if (r.email) {
       await this.mailer
         .requestReceived(r.email, {
+          id: created.id,
           reference: created.reference,
           type: r.type,
           dueAt,
@@ -282,6 +287,7 @@ export class PrivacyRequestsService {
     }
     await this.mailer
       .newRequestForOfficer({
+        id: created.id,
         reference: created.reference,
         type: r.type,
         channel: r.channel,
@@ -315,7 +321,7 @@ export class PrivacyRequestsService {
         ? { status: { in: OPEN_STATES }, dueAt: { lt: new Date() } }
         : {}),
     };
-    const [total, items, open, overdue] = await Promise.all([
+    const [total, rows, open, overdue] = await Promise.all([
       this.prisma.privacyRequest.count({ where }),
       this.prisma.privacyRequest.findMany({
         where,
@@ -331,6 +337,15 @@ export class PrivacyRequestsService {
         where: { status: { in: OPEN_STATES }, dueAt: { lt: new Date() } },
       }),
     ]);
+    const emails = await this.deliveries.latestFor(
+      'PrivacyRequest',
+      rows.map((r) => r.id),
+      ANSWER_KINDS,
+    );
+    const items = rows.map((r) => ({
+      ...r,
+      lastEmail: emails.get(r.id) ?? null,
+    }));
     return {
       items,
       page,
@@ -341,13 +356,22 @@ export class PrivacyRequestsService {
     };
   }
 
+  /**
+   * One request, with the email the newsroom sent about it last (the answer
+   * or the deletion notice): `lastEmail` is its delivery, null before any.
+   */
   async get(id: string) {
     const r = await this.prisma.privacyRequest.findUnique({
       where: { id },
       select: REQUEST_SELECT,
     });
     if (!r) throw new NotFoundException('That request no longer exists.');
-    return r;
+    const emails = await this.deliveries.latestFor(
+      'PrivacyRequest',
+      [id],
+      ANSWER_KINDS,
+    );
+    return { ...r, lastEmail: emails.get(id) ?? null };
   }
 
   async update(
@@ -390,19 +414,91 @@ export class PrivacyRequestsService {
         tx,
       );
     });
+    // The answer is queued: `lastEmail` in the reply is its delivery ("queued"
+    // at once). A failure after its retries reaches the staff member in the
+    // portal; one that happens now is flagged here (`emailFailed`).
+    let emailFailed = false;
     if (closing && before.email && response) {
-      await this.mailer
-        .requestAnswered(before.email, {
+      try {
+        await this.mailer.requestAnswered(before.email, {
+          id,
           reference: before.reference,
           type: before.type,
           resolved: dto.status === PrivacyRequestStatus.RESOLVED,
           response,
           name: before.name,
-        })
-        .catch((err: Error) =>
-          this.logger.warn(`Request answer email failed: ${err.message}`),
+          sender: staffSender(actor),
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Request answer email failed: ${(err as Error).message}`,
         );
+        emailFailed = true;
+      }
     }
+    const view = await this.get(id);
+    return emailFailed ? { ...view, emailFailed } : view;
+  }
+
+  /**
+   * Sends the request's last email again: the answer, or the account
+   * deletion notice. Built afresh from the request (and the account's
+   * retained copy), never replayed from a stored body.
+   */
+  async resendEmail(actor: StaffPrincipal, id: string, client: ClientInfo) {
+    const r = await this.get(id);
+    const kind = r.lastEmail?.kind ?? 'privacy-answer';
+    const sender = staffSender(actor);
+    if (kind === 'account-deleted') {
+      const user = r.user
+        ? await this.prisma.user.findUnique({
+            where: { id: r.user.id },
+            select: { retainedIdentity: true, eraseAfter: true },
+          })
+        : null;
+      const identity = (user?.retainedIdentity ?? null) as {
+        email?: string | null;
+        displayName?: string | null;
+      } | null;
+      const to = identity?.email ?? r.email;
+      if (!to || !user?.eraseAfter) {
+        throw new BadRequestException(
+          'There is no deleted account with an email address to write to.',
+        );
+      }
+      await this.mailer.accountDeleted(to, {
+        name: identity?.displayName ?? r.name,
+        eraseAfter: user.eraseAfter,
+        requestId: id,
+        sender,
+      });
+    } else {
+      const closed =
+        r.status === PrivacyRequestStatus.RESOLVED ||
+        r.status === PrivacyRequestStatus.REJECTED;
+      if (!closed || !r.email || !r.response) {
+        throw new BadRequestException(
+          'Only an answered request with an email address can be sent again.',
+        );
+      }
+      await this.mailer.requestAnswered(r.email, {
+        id,
+        reference: r.reference,
+        type: r.type,
+        resolved: r.status === PrivacyRequestStatus.RESOLVED,
+        response: r.response,
+        name: r.name,
+        sender,
+      });
+    }
+    await this.audit.recordSafely({
+      actor: { userId: actor.userId, email: actor.email },
+      action: 'privacy.request.resend_email',
+      entityType: 'PrivacyRequest',
+      entityId: id,
+      after: { kind },
+      ...client,
+    });
     return this.get(id);
   }
 
@@ -417,6 +513,7 @@ export class PrivacyRequestsService {
     await this.erasure.deleteAccount(r.user.id, {
       source: 'staff',
       actor: { userId: actor.userId, email: actor.email },
+      staffId: actor.staffId,
       requestId: r.id,
       ip: client.ip,
       userAgent: client.userAgent,

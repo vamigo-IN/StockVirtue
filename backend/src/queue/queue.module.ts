@@ -3,7 +3,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppConfig } from '../config/configuration';
 
-/** Queue names. One per kind of newsroom work, so each can scale and fail alone. */
+/** Queue names. One per kind of background work, so each can scale and fail alone. */
 export const QUEUES = {
   maintenance: 'newsroom-maintenance',
   /** Scheduled article publishing (delayed jobs plus a one-minute sweep). */
@@ -14,6 +14,16 @@ export const QUEUES = {
   ai: 'newsroom-ai',
   /** Breaking-news and followed-stock pushes (a 30-second sweep). */
   push: 'newsroom-push',
+  /**
+   * Emails with a one-time code (sign-up, sign-in, password reset, staff and
+   * admin codes, privacy request codes). Worked by the API and the worker, so
+   * codes still go out while the worker is down. See mail/mail-queue.ts.
+   */
+  mailPriority: 'mail-priority',
+  /** Every other email, rate-limited, worked by the worker only. */
+  mailBulk: 'mail-bulk',
+  /** The daily trade summary run (16:00 IST on trading days). */
+  tradeSummary: 'trade-summary',
 } as const;
 
 /**

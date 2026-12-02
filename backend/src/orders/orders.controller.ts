@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Logger,
   Param,
   Patch,
   Post,
@@ -17,6 +18,8 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Exchange, isExchange } from '../common/exchange';
 import { paiseToRupees } from '../common/money';
+import { FillPnl } from '../pnl/pnl.math';
+import { PnlService } from '../pnl/pnl.service';
 import { AutoSquareService } from './auto-square.service';
 import { BasketOrderDto } from './dto/basket-order.dto';
 import { ModifyOrderDto } from './dto/modify-order.dto';
@@ -30,11 +33,39 @@ const ORDER_STATUSES = Object.values(OrderStatus);
 @Controller('orders')
 @UseGuards(JwtAuthGuard)
 export class OrdersController {
+  private readonly logger = new Logger(OrdersController.name);
+
   constructor(
     private readonly orders: OrdersService,
     private readonly limitWatcher: LimitWatcherService,
     private readonly autoSquare: AutoSquareService,
+    private readonly pnl: PnlService,
   ) {}
+
+  /// Each filled order's own P&L (centralised): what it closed, before
+  /// charges, and its charges. Best effort: trade history and order
+  /// confirmations still answer, without `pnl`, if this fails.
+  private async fillPnl(
+    userId: string,
+    orders: Order[],
+  ): Promise<Map<string, FillPnl>> {
+    if (!orders.some((o) => o.status === OrderStatus.FILLED)) {
+      return new Map();
+    }
+    try {
+      return await this.pnl.forOrders(userId, orders);
+    } catch (err) {
+      this.logger.warn(
+        `Order P&L for ${userId} unavailable: ${(err as Error).message}`,
+      );
+      return new Map();
+    }
+  }
+
+  private async serialize(userId: string, orders: Order[]) {
+    const pnl = await this.fillPnl(userId, orders);
+    return orders.map((o) => serializeOrder(o, pnl.get(o.id)));
+  }
 
   @Post('auto-square')
   squareIntraday(@CurrentUser() user: User) {
@@ -61,7 +92,8 @@ export class OrdersController {
     if (order.status === OrderStatus.PENDING) {
       this.limitWatcher.track(order);
     }
-    return serializeOrder(order);
+    const [out] = await this.serialize(user.id, [order]);
+    return out;
   }
 
   /// Places every leg sequentially. We deliberately don't wrap the whole
@@ -95,7 +127,8 @@ export class OrdersController {
         if (order.status === OrderStatus.PENDING) {
           this.limitWatcher.track(order);
         }
-        results.push({ ok: true, order: serializeOrder(order) });
+        const [out] = await this.serialize(user.id, [order]);
+        results.push({ ok: true, order: out });
       } catch (err) {
         results.push({
           ok: false,
@@ -145,7 +178,7 @@ export class OrdersController {
     const limit = Math.min(Math.max(parseInt(limitRaw, 10) || 50, 1), 200);
     const status = this.parseStatus(statusRaw);
     const orders = await this.orders.list(user.id, { status, limit });
-    return orders.map(serializeOrder);
+    return this.serialize(user.id, orders);
   }
 
   @Get('export')
@@ -160,21 +193,31 @@ export class OrdersController {
     const fromDate = parseDate(from);
     const toDate = parseDate(to);
     const orders = await this.orders.listForExport(user.id, fromDate, toDate);
+    const pnl = await this.fillPnl(user.id, orders);
     const today = new Date().toISOString().slice(0, 10);
     const filename = `stockvirtue-trades-${today}.${format}`;
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     if (format === 'json') {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.send(JSON.stringify(orders.map(serializeOrder), null, 2));
+      res.send(
+        JSON.stringify(
+          orders.map((o) => serializeOrder(o, pnl.get(o.id))),
+          null,
+          2,
+        ),
+      );
       return;
     }
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.send(buildCsv(orders));
+    res.send(buildCsv(orders, pnl));
   }
 
   @Get(':id')
   async get(@CurrentUser() user: User, @Param('id') id: string) {
-    return serializeOrder(await this.orders.get(user.id, id));
+    const [out] = await this.serialize(user.id, [
+      await this.orders.get(user.id, id),
+    ]);
+    return out;
   }
 
   private parseExchange(value: string): Exchange {
@@ -217,15 +260,32 @@ const CSV_HEADERS = [
   'cashFlow',
   'status',
   'orderId',
+  // Appended (positional readers keep working): this fill's realised P&L
+  // before charges, and after its own charges (`fees`).
+  'realizedGross',
+  'realizedNet',
 ];
 
-function buildCsv(orders: Order[]): string {
+/// Cash this fill moved in the wallet balance. A futures BUY on margin only
+/// paid its charges (the margin is blocked, not spent) and its closing SELL
+/// settled just the P&L; everything else moved its full value.
+function cashFlowOf(o: Order, pnl: FillPnl | undefined): number {
+  const fillPrice = o.fillPriceP !== null ? paiseToRupees(o.fillPriceP) : 0;
+  const notional = fillPrice * o.quantity;
+  const fees = paiseToRupees(o.feesP);
+  if (o.leveraged && o.side === 'BUY') return -fees;
+  if (o.leveraged && pnl) return paiseToRupees(pnl.realizedNetP);
+  return o.side === 'BUY' ? -(notional + fees) : notional - fees;
+}
+
+function buildCsv(orders: Order[], pnl: Map<string, FillPnl>): string {
   const lines: string[] = [CSV_HEADERS.join(',')];
   for (const o of orders) {
     const fillPrice = o.fillPriceP !== null ? paiseToRupees(o.fillPriceP) : 0;
     const notional = fillPrice * o.quantity;
     const fees = paiseToRupees(o.feesP);
-    const cashFlow = o.side === 'BUY' ? -(notional + fees) : notional - fees;
+    const fill = pnl.get(o.id);
+    const cashFlow = cashFlowOf(o, fill);
     const filled = o.filledAt ?? o.createdAt;
     const row = [
       filled.toISOString().slice(0, 10),
@@ -243,6 +303,8 @@ function buildCsv(orders: Order[]): string {
       cashFlow.toFixed(2),
       o.status,
       o.id,
+      fill ? paiseToRupees(fill.realizedGrossP).toFixed(2) : '',
+      fill ? paiseToRupees(fill.realizedNetP).toFixed(2) : '',
     ];
     lines.push(row.map(csvField).join(','));
   }

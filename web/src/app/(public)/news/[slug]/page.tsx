@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import type { CSSProperties } from 'react';
 import { notFound } from 'next/navigation';
+import { AdSlot } from '@/components/ads/AdSlot';
 import { ArticleBody } from '@/components/news/ArticleBody';
 import { NewsImg } from '@/components/news/NewsImg';
 import { ShareBar } from '@/components/news/ShareBar';
@@ -126,9 +127,16 @@ export default async function ArticlePage({ params }: Props) {
             snapshot={snapshot}
           />
           {a.image ? <StoryHero article={a} className={s.hero} /> : null}
-          <ArticleBody className={s.body} blocks={a.blocks} html={a.contentHtml} />
+          <ArticleBody
+            className={s.body}
+            blocks={a.blocks}
+            html={a.contentHtml}
+            top={<AdSlot id="story-top" />}
+            inline={<AdSlot id="story-inline" variant="story" />}
+          />
           <ShareBar url={url} title={a.title} />
           <div className={s.end}>
+            <AdSlot id="story-end" />
             <Sources sources={a.sources} />
             <Tags tags={a.tags} className={a.sources.length ? 'mt-5' : undefined} />
             {a.author && (a.author.bio || a.author.avatarUrl) ? (
@@ -141,6 +149,7 @@ export default async function ArticlePage({ params }: Props) {
             snapshot={snapshot}
             ipos={ipos}
             mostRead={mostRead}
+            ad={<AdSlot id="story-sidebar" variant="rail" />}
           />
           {a.retractedAt ? null : (
             <TryItPanel playUrl={playStoreUrl(settings)} className={s.panel} />

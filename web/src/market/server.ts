@@ -7,6 +7,7 @@ import type {
   IpoBoard,
   Labelled,
   ListRow,
+  MarketStatusData,
   OptionChainData,
   QuotesData,
   Snapshot,
@@ -46,6 +47,7 @@ const REVALIDATE = {
   movers: 15,
   optionChain: 60,
   contractNote: 15,
+  status: 60,
 } as const;
 
 /** Seconds a chart is reused, per range (the API's own chart TTLs). */
@@ -152,6 +154,16 @@ export function getQuotes(refs: string[]): Promise<QuotesData | null> {
   return path
     ? fetchMarket<QuotesData>(path, REVALIDATE.quotes)
     : Promise.resolve(null);
+}
+
+/**
+ * The market calendar's "now" (60 s): today's holiday or special session
+ * (Muhurat trading) and the next few. It changes by the day, and a change in
+ * the portal's Market calendar clears the "market" tag at once. Null on any
+ * failure, including an older API without the endpoint.
+ */
+export function getMarketStatus(): Promise<MarketStatusData | null> {
+  return fetchMarket<MarketStatusData>(marketPath.status(), REVALIDATE.status);
 }
 
 /** The IPO board (300 s). Null when NSE's pages couldn't be read. */

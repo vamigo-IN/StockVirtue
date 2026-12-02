@@ -171,6 +171,18 @@ export class StaffController {
     );
   }
 
+  /** A fresh invitation (new link) replacing this one; same email and roles. */
+  @StaffOnly('staff.invite')
+  @Post('invitations/:id/resend')
+  @HttpCode(200)
+  resendInvitation(
+    @CurrentStaff() actor: StaffPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.staff.resendInvitation(actor, id, this.client(req));
+  }
+
   @StaffOnly('staff.invite')
   @Delete('invitations/:id')
   async revokeInvitation(

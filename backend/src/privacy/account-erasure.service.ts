@@ -16,6 +16,7 @@ import {
 import { AuditActor, AuditService } from '../audit/audit.service';
 import { AppConfig } from '../config/configuration';
 import { FirebaseAdminService } from '../firebase/firebase-admin.service';
+import { staffSender } from '../mail/mail-deliveries';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -75,6 +76,8 @@ export class AccountErasureService {
       reason?: string;
       /** The privacy request this fulfils, if any. */
       requestId?: string;
+      /** The staff member deleting it (hears if the notice can't go). */
+      staffId?: string;
       ip?: string | null;
       userAgent?: string | null;
     },
@@ -108,6 +111,7 @@ export class AccountErasureService {
           ? 'Deleted by the privacy team on request.'
           : 'Deleted by the account holder in the app.';
 
+    let requestId = opts.requestId;
     await this.prisma.$transaction(async (tx) => {
       // Hidden and unusable at once; the identifiers move aside so the same
       // email or number can sign up again.
@@ -126,6 +130,7 @@ export class AccountErasureService {
           displayName: 'Deleted account',
           referralCode: null,
           tradeEmailsOptIn: false,
+          tradeSummaryInApp: false,
           analyticsConsent: false,
           inactivityNoticeAt: null,
         },
@@ -169,7 +174,8 @@ export class AccountErasureService {
           },
         });
       } else {
-        await tx.privacyRequest.create({
+        ({ id: requestId } = await tx.privacyRequest.create({
+          select: { id: true },
           data: {
             reference: await newRequestReference(tx),
             userId,
@@ -184,7 +190,7 @@ export class AccountErasureService {
             response: note,
             respondedAt: now,
           },
-        });
+        }));
       }
       await this.audit.record(
         {
@@ -229,6 +235,11 @@ export class AccountErasureService {
         .accountDeleted(identity.email, {
           name: identity.displayName,
           eraseAfter,
+          // Shown (and resent) on the privacy request in the portal.
+          requestId,
+          sender: opts.staffId
+            ? staffSender({ staffId: opts.staffId })
+            : undefined,
         })
         .catch((err: Error) =>
           this.logger.warn(`Deletion email failed: ${err.message}`),

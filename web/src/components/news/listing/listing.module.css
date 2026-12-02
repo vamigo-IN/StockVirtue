@@ -149,6 +149,45 @@
   }
 }
 
+/* The market calendar's line (Markets): a special session today or the next
+   holiday ("Markets closed Tue 10 Nov: Diwali-Balipratipada"), as quiet meta
+   text. With it the block shows on every width, on its own row below the
+   sub-sections, while the MarketStatus line inside stays hidden below 1024
+   px; from 1024 the two stack on the right, the status line first. */
+.headStatus[data-calendar] {
+  display: block;
+  flex-basis: 100%;
+  padding-block: 12px 0;
+}
+.headStatus[data-calendar] > [data-market-status] {
+  display: none;
+}
+.headCalendar {
+  margin: 0;
+  color: var(--sv-fg-3);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 450;
+  letter-spacing: 0.005em;
+}
+@media (min-width: 1024px) {
+  .headStatus[data-calendar] {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    row-gap: 4px;
+    flex-basis: auto;
+    padding-block: 12px;
+  }
+  .headStatus[data-calendar] > [data-market-status] {
+    display: inline-flex;
+  }
+  .headCalendar {
+    text-align: right;
+  }
+}
+
 /* Markets now on listings (spec §5.11): six index rows, four on phones. */
 @media (max-width: 767.98px) {
   .marketsNow tbody tr:nth-child(n + 5) {
@@ -310,5 +349,18 @@
 @media (min-width: 768px) {
   .termPad {
     padding: 24px;
+  }
+}
+
+/* The sidebar ad place (2 Dec 2026): the side column is always there for
+   it (ListingView, HubStories). With nothing visible in it (no rail, no ad
+   showing on this device: only hidden places), it closes; on tablets the
+   stories then take the width again (from 1024 they keep cols 1–9). */
+.side:not(:has(> :not([hidden]))) {
+  display: none;
+}
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .grid[data-aside]:not(:has(> .side > :not([hidden]))) > .main {
+    grid-column: 1 / -1;
   }
 }

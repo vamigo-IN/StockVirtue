@@ -4,7 +4,7 @@ import { Container } from '@/components/public/Container';
 import { RuleHead } from '@/components/public/Heads';
 import { cn } from '@/lib/utils';
 import { getIpos, getSnapshot } from '@/market/server';
-import { getListing } from '@/news/api';
+import { getHubListing } from '@/news/api';
 import { HubHead, hubTitle } from './HubHead';
 import { HubStories } from './HubStories';
 import h from './hubs.module.css';
@@ -26,17 +26,16 @@ const IPO_STORIES = 'IPO stories';
  */
 export async function IpoHub() {
   const [listing, trending, ipos, snapshot] = await Promise.all([
-    getListing({ category: 'ipo', page: 1 }),
-    getListing({ category: 'ipo', sort: 'trending', limit: 5 }),
+    getHubListing('ipo', { page: 1 }),
+    getHubListing('ipo', { sort: 'trending', limit: 5 }),
     getIpos(),
     getSnapshot(),
   ]);
-  const category = listing?.category;
-  const title = hubTitle('ipo', category);
+  const title = hubTitle('ipo', listing);
 
   return (
     <>
-      <HubHead slug="ipo" category={category} />
+      <HubHead slug="ipo" listing={listing} />
       <section aria-labelledby="section-ipo-calendar">
         <Container className={h.data}>
           <RuleHead id="ipo-calendar" title={IPO_CALENDAR} className="mb-[var(--sv-head-gap)]" />

@@ -137,7 +137,7 @@ export class UsersService {
     });
   }
 
-  /** Per-trade email opt-in toggle. */
+  /** Daily trade summary email opt-in toggle. */
   setTradeEmailsOptIn(id: string, enabled: boolean): Promise<User> {
     return this.prisma.user.update({
       where: { id },

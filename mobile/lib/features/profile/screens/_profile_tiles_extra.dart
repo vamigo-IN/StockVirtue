@@ -3,11 +3,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/design/tokens.dart';
 import '../../../core/error_mapper.dart';
+import '../../../core/market_hours.dart';
 import '../../../core/money_format.dart';
 import '../../../data/models/user.dart';
 import '../../academy/lesson_progress.dart';
 import '../../academy/screens/academy_screen.dart';
+import '../../market/market_calendar_loader.dart';
+import '../../market/market_calendar_text.dart';
+import '../../market/screens/market_calendar_screen.dart';
 import '../../referral/referral_code.dart';
 import '../../referral/referrals_repository.dart';
 
@@ -87,6 +92,86 @@ class AcademyTile extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 6),
+            Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: scheme.onSurface.withValues(alpha: 0.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Quick link to the market calendar: trading hours per segment, holidays
+/// and special sessions. The subtitle names the next one.
+class MarketCalendarTile extends ConsumerWidget {
+  const MarketCalendarTile({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = context.market.info;
+    final calendar = ref.watch(marketCalendarProvider);
+    final today = marketMomentOf(ref).date;
+    final upcoming = calendar.eventsBetween(
+      today,
+      addMonths(today, kMarketCalendarMonths),
+    );
+    final next = upcoming.isEmpty ? null : upcoming.first;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => openMarketCalendar(context),
+      child: Ink(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.3),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                Icons.calendar_month_outlined,
+                color: accent,
+                size: 18,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Market calendar',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    next == null
+                        ? 'Trading hours, holidays & special sessions'
+                        : 'Next: ${next.name}, ${next.date == today ? 'today' : shortDay(next.date)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
             Icon(
               Icons.chevron_right,
               size: 18,

@@ -66,8 +66,8 @@ export function AdsTab({
           </div>
           <SwitchRow
             id="autoAds"
-            label="Show ads (Auto ads)"
-            hint="Loads AdSense only on the news pages (stockvirtue.com/news and the pages under it) and lets it place ads where it fits there. Never on the home page, the policies, About or Contact. Turn on after AdSense approves the site."
+            label="Show AdSense ads"
+            hint="Loads AdSense on the news pages only (stockvirtue.com/news and the pages under it), never on the home page, the policies, About or Contact. Needed both for Auto ads and for the AdSense units you place under Ads. Turn on after AdSense approves the site."
             checked={g.form.autoAds}
             onChange={(v) => g.set('autoAds', v)}
             disabled={off}
@@ -142,6 +142,33 @@ export function AdsTab({
               refused.
             </AlertDescription>
           </Alert>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Other ad networks</CardTitle>
+          <CardDescription>
+            For ad code or ad pages from other companies in the news pages&apos;
+            ad places (Ads).
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <Label htmlFor="otherNetworks">Their names</Label>
+          <Input
+            id="otherNetworks"
+            value={g.form.otherNetworks ?? ''}
+            onChange={(e) => g.set('otherNetworks', e.target.value)}
+            maxLength={300}
+            placeholder="Media.net, Adsterra"
+            disabled={off}
+          />
+          <p className="text-xs text-muted-foreground">
+            Separate names with commas. Visitors see them in the cookie banner
+            and the privacy notice, and those ads load only for visitors who
+            allow advertising cookies. Adding a name makes every visitor choose
+            their cookies again.
+          </p>
         </CardContent>
       </Card>
 

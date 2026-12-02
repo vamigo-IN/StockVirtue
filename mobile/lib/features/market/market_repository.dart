@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/market_calendar.dart';
 import '../../data/api_client.dart';
 import '../../data/models/candle.dart';
 import '../../data/models/option_chain.dart';
@@ -677,10 +678,29 @@ class MarketRepository {
 
   /// Trading-holiday calendar. Backend tries NSE first, falls back to a
   /// curated list. Mobile callers should cache the response (it changes
-  /// at most once per day).
+  /// at most once per day). Equity holidays only: the market calendar below
+  /// replaces it, and the app reads it only from a server without one.
   Future<MarketHolidaysPayload> getHolidays() async {
     final res = await _dio.get<Map<String, dynamic>>('/market/holidays');
     return MarketHolidaysPayload.fromJson(res.data!);
+  }
+
+  /// The market calendar for [months] ahead: regular hours per segment and
+  /// every holiday, MCX half day and special session (Muhurat trading).
+  /// Null when the answer isn't a calendar; a 404 means an older server.
+  Future<MarketCalendarPayload?> getMarketCalendar({int months = 3}) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/v1/market/calendar',
+      queryParameters: {'months': months},
+    );
+    return MarketCalendarPayload.tryParse(res.data);
+  }
+
+  /// Today's holiday or special session and the next few after it. Null
+  /// when the answer isn't one; a 404 means an older server.
+  Future<MarketStatusPayload?> getMarketStatus() async {
+    final res = await _dio.get<Map<String, dynamic>>('/v1/market/status');
+    return MarketStatusPayload.tryParse(res.data);
   }
 
   Future<List<Candle>> getCandles(

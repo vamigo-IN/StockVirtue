@@ -26,6 +26,8 @@ export type NavDrawerProps = {
   showStatus: boolean;
   /** News pages: the section rail's categories, listed under "Sections". */
   categories?: readonly RailCategory[];
+  /** News pages: the news menu staff published (else the automatic one). */
+  sectionLinks?: readonly NavLink[] | null;
   /** Called when a link, the button or the search form is used; the header closes the drawer. */
   onNavigate?: () => void;
   /** The primary rows (W7 addendum §6.4: SiteHeader passes its `nav`), else NAV. */
@@ -114,6 +116,7 @@ export function NavDrawer({
   playUrl,
   showStatus,
   categories,
+  sectionLinks,
   onNavigate,
   nav,
   more,
@@ -181,7 +184,7 @@ export function NavDrawer({
             Sections
           </h3>
           <ul className="sv-drawer-list">
-            {railItems(categories).map((l) => (
+            {railItems(categories, sectionLinks).map((l) => (
               <li key={l.href}>
                 <Link
                   href={l.href}

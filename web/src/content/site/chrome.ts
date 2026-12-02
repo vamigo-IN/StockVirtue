@@ -47,6 +47,8 @@ export const CHROME_DEFAULT: ChromeContent = {
   primary: NAV.map((l) => menuLink(l, true)),
   drawerMore: DRAWER_MORE.map((l) => menuLink(l)),
   drawerLegal: DRAWER_LEGAL.map((l) => menuLink(l)),
+  // The automatic news menu (Home, Latest, the categories): see railItems.
+  newsRail: [],
   footer: {
     columns: FOOTER_LINKS.map((column, i) => ({
       key: COLUMN_KEYS[i],

@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PrivacyRequestStatus } from '@prisma/client';
+import { EmailDeliveryStatus, PrivacyRequestStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccountErasureService } from './account-erasure.service';
 import { RETENTION } from './privacy.constants';
@@ -16,6 +16,7 @@ export interface RetentionResult {
   visitorConsents: number;
   closedRequests: number;
   adminSecurity: number;
+  emailDeliveries: number;
 }
 
 /**
@@ -107,6 +108,26 @@ export class PrivacyRetentionService {
       ])
     ).reduce((n, r) => n + r.count, 0);
 
+    // The email delivery log: delivered (and dropped) emails after 30 days,
+    // failed ones (and anything else) after 90.
+    const emailDeliveries = await this.prisma.emailDelivery.deleteMany({
+      where: {
+        OR: [
+          {
+            status: {
+              in: [
+                EmailDeliveryStatus.SENT,
+                EmailDeliveryStatus.DIRECT_SENT,
+                EmailDeliveryStatus.DROPPED,
+              ],
+            },
+            createdAt: { lt: before(RETENTION.emailDeliveries) },
+          },
+          { createdAt: { lt: before(RETENTION.failedEmailDeliveries) } },
+        ],
+      },
+    });
+
     const result: RetentionResult = {
       accountsErased,
       inactiveNoticed: inactive.noticed,
@@ -119,6 +140,7 @@ export class PrivacyRetentionService {
       visitorConsents: visitorConsents.count,
       closedRequests: closedRequests.count,
       adminSecurity,
+      emailDeliveries: emailDeliveries.count,
     };
     const total = (Object.values(result) as number[]).reduce(
       (a, b) => a + b,

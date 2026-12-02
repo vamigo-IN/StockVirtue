@@ -9,6 +9,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { HUB_SLUGS, type HubSlug } from '../homepage/hubs';
 import { SLUG_RE } from '../slug';
 
 export class PageQueryDto {
@@ -49,6 +50,11 @@ export class PublicListQueryDto extends PageQueryDto {
   @IsOptional()
   @IsIn(['latest', 'trending'])
   sort?: 'latest' | 'trending';
+
+  /** A news section page (/news/markets…): the categories staff picked for it. */
+  @IsOptional()
+  @IsIn(HUB_SLUGS)
+  hub?: HubSlug;
 }
 
 export class LimitQueryDto {

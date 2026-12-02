@@ -1,10 +1,31 @@
+import { Fragment, type ReactNode } from 'react';
 import { WidgetDataProvider } from '@/components/widgets/data';
 import { Widget, WidgetBoundary } from '@/components/widgets/Widget';
 import { cn } from '@/lib/utils';
+import { splitAfterParagraph } from '@/news/split-html';
 import type { ReaderBlock } from '@/news/types';
 
 /** One HTML run's wrapper: the story prose (article-prose.css). */
 const PROSE = 'sv-prose prose prose-neutral';
+
+/** The in-story ad place sits after this many paragraphs. */
+const INLINE_AFTER = 3;
+
+/** One prose run, split round the in-story slot when it has the paragraphs for it. */
+function ProseRun({ html, inline }: { html: string; inline?: ReactNode }) {
+  const parts = inline ? splitAfterParagraph(html, INLINE_AFTER) : null;
+  if (!parts) {
+    // Built and sanitised by the API from the stored story.
+    return <div className={cn(PROSE, 'mt-8')} dangerouslySetInnerHTML={{ __html: html }} />;
+  }
+  return (
+    <>
+      <div className={cn(PROSE, 'mt-8')} dangerouslySetInnerHTML={{ __html: parts[0] }} />
+      {inline}
+      <div className={PROSE} dangerouslySetInnerHTML={{ __html: parts[1] }} />
+    </>
+  );
+}
 
 /**
  * A story as blocks (spec §5.12): the server-rendered, sanitised HTML runs
@@ -18,6 +39,9 @@ const PROSE = 'sv-prose prose prose-neutral';
  *   1280 px, past the prose's 34em).
  * - Content widgets still render on the server, so their text is in the
  *   page for readers without JavaScript and for search engines.
+ * - The ad places (portal › Ads): `top` before the text, `inline` after
+ *   the third paragraph of the first run that has a paragraph after it
+ *   (never at a story's end; none in a short story).
  *
  * `html` is the API's sanitised story HTML (an older story without blocks):
  * one prose run.
@@ -25,31 +49,39 @@ const PROSE = 'sv-prose prose prose-neutral';
 export function ArticleBody({
   blocks,
   html,
+  top,
+  inline,
   className,
 }: {
   blocks?: ReaderBlock[];
   html?: string;
+  /** Before the text (the "under the picture" ad place). */
+  top?: ReactNode;
+  /** In the text, after the third paragraph (the in-story ad place). */
+  inline?: ReactNode;
   className?: string;
 }) {
   if (!blocks?.length) {
     return (
       <div className={className}>
-        {/* Built and sanitised by the API from the stored story. */}
-        <div className={cn(PROSE, 'mt-8')} dangerouslySetInnerHTML={{ __html: html ?? '' }} />
+        {top}
+        <ProseRun html={html ?? ''} inline={inline} />
       </div>
     );
   }
+  // The first run that can take the in-story slot.
+  const inlineAt = inline
+    ? blocks.findIndex((b) => b.type === 'html' && splitAfterParagraph(b.html, INLINE_AFTER) !== null)
+    : -1;
   return (
     <div className={className}>
+      {top}
       <WidgetDataProvider mode="public">
         {blocks.map((b, i) =>
           b.type === 'html' ? (
-            <div
-              key={i}
-              className={cn(PROSE, 'mt-8')}
-              // Built and sanitised by the API from the stored story.
-              dangerouslySetInnerHTML={{ __html: b.html }}
-            />
+            <Fragment key={i}>
+              <ProseRun html={b.html} inline={i === inlineAt ? inline : undefined} />
+            </Fragment>
           ) : (
             <div key={i} data-widget={b.widget}>
               <WidgetBoundary>

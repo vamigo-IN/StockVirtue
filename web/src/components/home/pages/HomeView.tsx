@@ -13,7 +13,7 @@ import type {
   TickerData,
 } from '@/market/types';
 import type { NewsCard } from '@/news/types';
-import { realDesk } from '../et/desk-model';
+import { buildDesk, deskSeries } from '../et/desk-model';
 import { FactCards } from '../et/FactCards';
 import { DownloadBand, Faq } from '../et/FaqDownload';
 import { HeroBand } from '../et/HeroBand';
@@ -97,7 +97,11 @@ export function HomeView({ content, wontDo, settings, data }: HomeViewProps) {
   const playUrl = playStoreUrl(settings);
   const gateOn = pricesOnSite(data.ticker);
   const snapshot = gateOn && data.snapshot && data.snapshot.right !== 'OFF' ? data.snapshot : null;
-  const desk = realDesk(snapshot, snapshot ? data.ridge : null, snapshot ? (data.movers ?? null) : null);
+  // The hero desk, and what its browser side needs to follow the market live.
+  const series = snapshot ? deskSeries(data.ridge) : null;
+  const movers = snapshot ? (data.movers ?? null) : null;
+  const built = buildDesk(snapshot, series, movers);
+  const desk = built && series ? { desk: built, series, movers } : null;
   const live = snapshot?.right === 'LIVE';
   // How to read a price: the snapshot's licence, else the ticker's (§7.2).
   const source = data.snapshot ?? data.ticker;

@@ -68,6 +68,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           const SizedBox(height: 14),
           const _PrivacyTile(),
           const SizedBox(height: 14),
+          const MarketCalendarTile(),
+          const SizedBox(height: 14),
           const _GlossaryTile(),
           const SizedBox(height: 14),
           _PreferencesCard(),

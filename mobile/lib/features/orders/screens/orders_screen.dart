@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/company_names.dart';
 import '../../../core/error_mapper.dart';
 import '../../../core/money_format.dart';
+import '../../../core/pnl.dart';
 import '../../../data/models/order.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../../../widgets/empty_state.dart';
@@ -107,6 +108,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
       body: RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(ordersListProvider);
+          ref.invalidate(todayPnlProvider);
           await ref.read(ordersListProvider.future);
         },
         child: orders.when(
@@ -139,14 +141,122 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
                 ],
               );
             }
+            // Today's realised / charges / net heads the list.
             return ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              itemCount: list.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (context, i) => _OrderTile(order: list[i]),
+              itemCount: list.length + 1,
+              separatorBuilder: (_, i) =>
+                  SizedBox(height: i == 0 ? 0 : 10),
+              itemBuilder: (context, i) =>
+                  i == 0 ? const _TodayPnl() : _OrderTile(order: list[i - 1]),
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// "Today: realized +X · charges −Y · net +Z" over the list (IST day).
+/// Hidden when nothing filled today, and against an older server.
+class _TodayPnl extends ConsumerWidget {
+  const _TodayPnl();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final today = ref.watch(todayPnlProvider).value;
+    if (today == null || today.fills == 0) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final muted = scheme.onSurface.withValues(alpha: 0.6);
+    Widget cell(String label, String value, {Color? color}) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: TextStyle(fontSize: 11, color: muted)),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        );
+    Color tone(double v) => v >= 0 ? _upColor : _downColor;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Today',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface.withValues(alpha: 0.75),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              cell('Realized (before charges)', pnlText(today.realizedGross),
+                  color: tone(today.realizedGross)),
+              cell('Charges', chargesText(today.charges)),
+              cell('Net realized', pnlText(today.realizedNet),
+                  color: tone(today.realizedNet)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// What a closing fill realised: before charges, its charges, then net.
+class _FillPnlLine extends StatelessWidget {
+  const _FillPnlLine({required this.pnl});
+  final FillPnl pnl;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted =
+        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    Color tone(double v) => v >= 0 ? _upColor : _downColor;
+    return Text.rich(
+      TextSpan(
+        style: TextStyle(fontSize: 11.5, color: muted),
+        children: [
+          TextSpan(
+            text: 'Realized ${pnl.closedQuantity}'
+                '${pnl.entryPrice != null ? ' vs avg ${formatInr(pnl.entryPrice!)}' : ''}: ',
+          ),
+          TextSpan(
+            text: pnlText(pnl.realizedGross),
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: tone(pnl.realizedGross),
+            ),
+          ),
+          TextSpan(text: ' · charges ${chargesText(pnl.charges)} · net '),
+          TextSpan(
+            text: pnlText(pnl.realizedNet),
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: tone(pnl.realizedNet),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -393,6 +503,10 @@ class _OrderTileState extends ConsumerState<_OrderTile> {
               ),
             ],
           ),
+          if (order.pnl != null && order.pnl!.closed) ...[
+            const SizedBox(height: 8),
+            _FillPnlLine(pnl: order.pnl!),
+          ],
           if (order.notional != null || order.fees > 0 || showCancel) ...[
             const SizedBox(height: 10),
             Container(
@@ -422,7 +536,7 @@ class _OrderTileState extends ConsumerState<_OrderTile> {
                 if (order.fees > 0) ...[
                   const SizedBox(width: 12),
                   Text(
-                    'Fees',
+                    'Charges',
                     style: TextStyle(
                       fontSize: 11,
                       color: scheme.onSurface.withValues(alpha: 0.6),

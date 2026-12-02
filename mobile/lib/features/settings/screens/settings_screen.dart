@@ -4,14 +4,49 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/preferences.dart';
 import '../../../data/models/order.dart';
 import '../../auth/auth_controller.dart';
+import '../../market/screens/market_calendar_screen.dart';
 import '../../news/news_repository.dart';
 import '../../notifications/notifications_provider.dart';
 
-class SettingsScreen extends ConsumerWidget {
-  const SettingsScreen({super.key});
+/// A part of Settings another screen can open straight to.
+enum SettingsSection {
+  /// The daily trade summary's Email and In app switches.
+  dailyTradeSummary,
+}
+
+class SettingsScreen extends ConsumerStatefulWidget {
+  const SettingsScreen({super.key, this.focus});
+
+  /// Scrolls to this section when the screen opens (e.g. from a daily
+  /// summary's "Summary settings").
+  final SettingsSection? focus;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  final _summaryKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.focus == SettingsSection.dailyTradeSummary) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _summaryKey.currentContext;
+        if (target != null && target.mounted) {
+          Scrollable.ensureVisible(
+            target,
+            duration: const Duration(milliseconds: 250),
+            alignment: 0.1,
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final prefs = ref.watch(prefsProvider);
     final notifier = ref.read(preferencesProvider.notifier);
     return Scaffold(
@@ -21,87 +56,103 @@ class SettingsScreen extends ConsumerWidget {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
       ),
-      body: ListView(
+      // Built in one piece (a short page), so a section another screen opens
+      // to (see [SettingsScreen.focus]) always exists to scroll to.
+      body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-        children: [
-          _SectionTitle('Trading'),
-          _SettingsCard(
-            children: [
-              _ChoiceRow<OrderType>(
-                icon: Icons.bolt_outlined,
-                label: 'Default order type',
-                hint: 'Used when opening the trade sheet',
-                value: prefs.defaultOrderType,
-                options: const [
-                  (OrderType.market, 'Market'),
-                  (OrderType.limit, 'Limit'),
-                  (OrderType.stopLoss, 'Stop loss (SL-M)'),
-                  (OrderType.stopLossLimit, 'Stop loss limit (SL-L)'),
-                  (OrderType.trailingStop, 'Trailing stop'),
-                ],
-                onChanged: notifier.setDefaultOrderType,
-              ),
-              const _Divider(),
-              _ChoiceRow<OrderProduct>(
-                icon: Icons.inventory_2_outlined,
-                label: 'Default product',
-                hint: 'Delivery (CNC) holds across days; Intraday (MIS) squares at 15:20 IST',
-                value: prefs.defaultProduct,
-                options: const [
-                  (OrderProduct.delivery, 'Delivery (CNC)'),
-                  (OrderProduct.intraday, 'Intraday (MIS)'),
-                ],
-                onChanged: notifier.setDefaultProduct,
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          _SectionTitle('Notifications'),
-          _SettingsCard(
-            children: [
-              for (final entry in _notifKindEntries)
-                _NotifToggleRow(
-                  kind: entry.$1,
-                  label: entry.$2,
-                  hint: entry.$3,
-                  muted: prefs.isMuted(entry.$1),
-                  onChanged: (muted) =>
-                      notifier.setMuted(entry.$1, muted),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SectionTitle('Trading'),
+            _SettingsCard(
+              children: [
+                _ChoiceRow<OrderType>(
+                  icon: Icons.bolt_outlined,
+                  label: 'Default order type',
+                  hint: 'Used when opening the trade sheet',
+                  value: prefs.defaultOrderType,
+                  options: const [
+                    (OrderType.market, 'Market'),
+                    (OrderType.limit, 'Limit'),
+                    (OrderType.stopLoss, 'Stop loss (SL-M)'),
+                    (OrderType.stopLossLimit, 'Stop loss limit (SL-L)'),
+                    (OrderType.trailingStop, 'Trailing stop'),
+                  ],
+                  onChanged: notifier.setDefaultOrderType,
                 ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          _SectionTitle('News alerts'),
-          _SettingsCard(children: const [_NewsAlertToggles()]),
-          const SizedBox(height: 18),
-          _SectionTitle('Email'),
-          _SettingsCard(
-            children: const [_TradeEmailToggle()],
-          ),
-          const SizedBox(height: 18),
-          _SectionTitle('Push & offline'),
-          _SettingsCard(
-            children: const [
-              _DeferredRow(
-                icon: Icons.notifications_active_outlined,
-                label: 'Push notifications',
-                hint:
-                    'On. This device is registered for push, so order fills, '
-                    'price alerts, news alerts, market-close reminders and '
-                    'updates arrive even when the app is closed. Mute '
-                    'categories above.',
-              ),
-              _Divider(),
-              _DeferredRow(
-                icon: Icons.cloud_off_outlined,
-                label: 'Offline mode',
-                hint:
-                    'Portfolio, watchlists, and orders use stale-on-error '
-                    'caching automatically. No toggle needed.',
-              ),
-            ],
-          ),
-        ],
+                const _Divider(),
+                _ChoiceRow<OrderProduct>(
+                  icon: Icons.inventory_2_outlined,
+                  label: 'Default product',
+                  hint: 'Delivery (CNC) holds across days; Intraday (MIS) squares at 15:20 IST',
+                  value: prefs.defaultProduct,
+                  options: const [
+                    (OrderProduct.delivery, 'Delivery (CNC)'),
+                    (OrderProduct.intraday, 'Intraday (MIS)'),
+                  ],
+                  onChanged: notifier.setDefaultProduct,
+                ),
+                const _Divider(),
+                _LinkRow(
+                  icon: Icons.calendar_month_outlined,
+                  label: 'Market calendar',
+                  hint: 'Trading hours, holidays and special sessions such as '
+                      'Muhurat trading',
+                  onTap: () => openMarketCalendar(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            _SectionTitle('Notifications'),
+            _SettingsCard(
+              children: [
+                for (final entry in _notifKindEntries)
+                  _NotifToggleRow(
+                    kind: entry.$1,
+                    label: entry.$2,
+                    hint: entry.$3,
+                    muted: prefs.isMuted(entry.$1),
+                    onChanged: (muted) =>
+                        notifier.setMuted(entry.$1, muted),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            // The one place the daily trade summary is turned on and off (it
+            // used to be a single email toggle under "Email").
+            _SectionTitle('Daily trade summary'),
+            _SettingsCard(
+              key: _summaryKey,
+              children: const [_TradeSummaryToggles()],
+            ),
+            const SizedBox(height: 18),
+            _SectionTitle('News alerts'),
+            _SettingsCard(children: const [_NewsAlertToggles()]),
+            const SizedBox(height: 18),
+            _SectionTitle('Push & offline'),
+            _SettingsCard(
+              children: const [
+                _DeferredRow(
+                  icon: Icons.notifications_active_outlined,
+                  label: 'Push notifications',
+                  hint:
+                      'On. This device is registered for push, so order fills, '
+                      'price alerts, news alerts, market-close reminders, your '
+                      'daily trade summary (if on) and updates arrive even when '
+                      'the app is closed. Mute categories above.',
+                ),
+                _Divider(),
+                _DeferredRow(
+                  icon: Icons.cloud_off_outlined,
+                  label: 'Offline mode',
+                  hint:
+                      'Portfolio, watchlists, and orders use stale-on-error '
+                      'caching automatically. No toggle needed.',
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -134,7 +185,7 @@ class _SectionTitle extends StatelessWidget {
 }
 
 class _SettingsCard extends StatelessWidget {
-  const _SettingsCard({required this.children});
+  const _SettingsCard({super.key, required this.children});
   final List<Widget> children;
 
   @override
@@ -299,47 +350,86 @@ class _ChoiceRow<T> extends StatelessWidget {
   }
 }
 
-/// Server-backed toggle for the per-trade email opt-in (off by default).
-class _TradeEmailToggle extends ConsumerWidget {
-  const _TradeEmailToggle();
+/// The daily trade summary's two channels, both off unless the person turns
+/// them on, saved on the account (the server sends the summary): Email, and
+/// In app (an inbox notification with a push). The In app switch only shows
+/// when the server offers it (older servers know the email one only).
+class _TradeSummaryToggles extends ConsumerWidget {
+  const _TradeSummaryToggles();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final hint = TextStyle(
+      fontSize: 11.5,
+      color: scheme.onSurface.withValues(alpha: 0.6),
+    );
+    const title = TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5);
     final user = ref.watch(authControllerProvider).value;
-    final enabled = user?.tradeEmailsOptIn ?? false;
-    return SwitchListTile.adaptive(
-      value: enabled,
-      onChanged: user == null
-          ? null
-          : (v) async {
-              try {
-                await ref
-                    .read(authControllerProvider.notifier)
-                    .setTradeEmails(v);
-              } catch (_) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Could not update email preference'),
-                    ),
-                  );
-                }
-              }
-            },
-      title: const Text(
-        'Email me on every trade',
-        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-      ),
-      subtitle: Text(
-        'Off by default. Referral and security emails are always sent.',
-        style: TextStyle(
-          fontSize: 11.5,
-          color: scheme.onSurface.withValues(alpha: 0.6),
+    final email = user?.tradeEmailsOptIn ?? false;
+    final inApp = user?.tradeSummaryInApp;
+    final address = user?.email;
+
+    Future<void> save({bool? email, bool? inApp}) async {
+      try {
+        await ref
+            .read(authControllerProvider.notifier)
+            .setTradeSummary(email: email, inApp: inApp);
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not update the daily trade summary'),
+            ),
+          );
+        }
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+          child: Text(
+            'One summary after the market closes on days you trade: every '
+            'trade, realized P&L, charges and net.',
+            style: hint,
+          ),
         ),
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-      dense: true,
+        SwitchListTile.adaptive(
+          key: const Key('summary-email'),
+          value: email,
+          // Without an address it can only be turned off.
+          onChanged: user == null || (address == null && !email)
+              ? null
+              : (v) => save(email: v),
+          title: const Text('Email', style: title),
+          subtitle: Text(
+            address == null
+                ? 'Add an email address to your profile to get it by email.'
+                : 'To $address. Referral and security emails are always sent.',
+            style: hint,
+          ),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+          dense: true,
+        ),
+        if (inApp != null) ...[
+          const _Divider(),
+          SwitchListTile.adaptive(
+            key: const Key('summary-in-app'),
+            value: inApp,
+            onChanged: (v) => save(inApp: v),
+            title: const Text('In app', style: title),
+            subtitle: Text(
+              'In your notifications, with a push to your phone.',
+              style: hint,
+            ),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+            dense: true,
+          ),
+        ],
+      ],
     );
   }
 }
@@ -468,6 +558,76 @@ class _NotifToggleRow extends StatelessWidget {
   }
 }
 
+/// A row that opens another screen.
+class _LinkRow extends StatelessWidget {
+  const _LinkRow({
+    required this.icon,
+    required this.label,
+    required this.hint,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String hint;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+        child: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, color: scheme.primary, size: 16),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    hint,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: scheme.onSurface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              Icons.chevron_right,
+              color: scheme.onSurface.withValues(alpha: 0.5),
+              size: 18,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _DeferredRow extends StatelessWidget {
   const _DeferredRow({
     required this.icon,
@@ -508,11 +668,17 @@ class _DeferredRow extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13.5,
+                    // Flexible: a large text size must not push the badge
+                    // off the row.
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 6),

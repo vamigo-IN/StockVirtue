@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -58,6 +59,21 @@ export class PrivacyStaffController {
     @Req() req: Request,
   ) {
     return this.requests.eraseAccount(actor, id, this.client(req));
+  }
+
+  /**
+   * Sends the request's last email again (the answer or the deletion
+   * notice), built afresh from the request; `lastEmail` follows it.
+   */
+  @StaffOnly('privacy.manage')
+  @Post('requests/:id/resend-email')
+  @HttpCode(200)
+  resendEmail(
+    @CurrentStaff() actor: StaffPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.requests.resendEmail(actor, id, this.client(req));
   }
 
   /** The linked account's data, to answer an access request. */

@@ -2,15 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/money_format.dart';
+import '../../../core/pnl.dart';
 import '../../../data/models/analytics.dart';
 import '../../../widgets/error_retry_view.dart';
+import '../../../widgets/fno_badge.dart';
 import '../analytics_repository.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
 
 /// Three-tab analytics page:
-///   * By symbol — per-stock realized + trade count + fees
+///   * By symbol — per position: realized before charges, charges, net
 ///   * Risk    — Sharpe / Sortino / Max DD / CAGR from snapshot curve
 ///   * Capital gains — FIFO-allocated disposals, ST vs LT totals
 /// All three views drive off the snapshot table + filled-order
@@ -88,8 +90,11 @@ class _BySymbolTab extends ConsumerWidget {
               hint: 'Per-symbol P&L appears once you start placing orders.',
             );
           }
+          // Best first: by net realised when the server splits it, else by
+          // the realised figure it sent.
+          double key(SymbolPnL r) => r.pnl.realizedNet ?? r.realizedPnL;
           final sorted = List<SymbolPnL>.from(rows)
-            ..sort((a, b) => b.realizedPnL.compareTo(a.realizedPnL));
+            ..sort((a, b) => key(b).compareTo(key(a)));
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
@@ -112,8 +117,19 @@ class _SymbolPnLTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final pnl = row.pnl;
     final isUp = row.realizedPnL >= 0;
     final color = isUp ? _upColor : _downColor;
+    // A derivative row names its contract; CNC and MIS rows of one stock
+    // are told apart by product.
+    final ts = row.tradingsymbol;
+    final title =
+        ts != null && isFnoExchange(row.exchange) ? prettyContract(ts) : row.symbol;
+    final product = switch (row.product) {
+      'INTRADAY' => ' · MIS',
+      'DELIVERY' => ' · CNC',
+      _ => '',
+    };
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
@@ -133,7 +149,7 @@ class _SymbolPnLTile extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        row.symbol,
+                        title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -144,7 +160,7 @@ class _SymbolPnLTile extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      row.exchange,
+                      '${row.exchange}$product',
                       style: TextStyle(
                         fontSize: 10,
                         color: scheme.onSurface.withValues(alpha: 0.55),
@@ -155,8 +171,15 @@ class _SymbolPnLTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${row.trades} trade${row.trades == 1 ? '' : 's'} · '
-                  '${formatInr(row.fees)} fees',
+                  // Charges once, beside the realised figure they aren't in;
+                  // then the net. (An older server's figure already had the
+                  // closing charges taken off: no net is derived from it.)
+                  pnl.exact
+                      ? '${row.trades} trade${row.trades == 1 ? '' : 's'} · '
+                          'charges ${chargesText(pnl.charges ?? 0)} · '
+                          'net ${pnlText(pnl.realizedNet ?? 0)}'
+                      : '${row.trades} trade${row.trades == 1 ? '' : 's'} · '
+                          '${formatInr(row.fees)} fees',
                   style: TextStyle(
                     fontSize: 11,
                     color: scheme.onSurface.withValues(alpha: 0.55),

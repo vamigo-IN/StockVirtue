@@ -98,21 +98,45 @@ export class NotificationsController {
     return { ok: true };
   }
 
-  // ── Email preferences ────────────────────────────────────────────
+  // ── Daily trade summary preferences ──────────────────────────────
 
-  // Open while the notice gate is on, withdraw-only: switching the per-trade
-  // emails off is withdrawing consent (DPDP s.6(4)); switching them on is
-  // gated (W7 addendum §5.11.3).
+  // The daily trade summary's channels: `tradeEmails` (email; the account's
+  // `tradeEmailsOptIn`) and `tradeSummaryInApp` (inbox + push). Either or
+  // both per call; the answer has both. Open while the notice gate is on,
+  // withdraw-only: switching a channel off is withdrawing consent (DPDP
+  // s.6(4)); switching one on is gated (W7 addendum §5.11.3).
   @Patch('preferences')
   @NoticeGateExempt()
   async setPreferences(@CurrentUser() user: User, @Body() dto: UpdatePrefsDto) {
-    if (dto.tradeEmails) this.gate.assertOpen(user);
+    if (
+      dto.tradeEmails !== undefined &&
+      dto.tradeEmailsOptIn !== undefined &&
+      dto.tradeEmails !== dto.tradeEmailsOptIn
+    ) {
+      throw new BadRequestException(
+        'tradeEmails and tradeEmailsOptIn disagree: send one of them',
+      );
+    }
+    const email = dto.tradeEmails ?? dto.tradeEmailsOptIn;
+    const inApp = dto.tradeSummaryInApp;
+    if (email === undefined && inApp === undefined) {
+      throw new BadRequestException(
+        'Send tradeEmails or tradeSummaryInApp (true or false)',
+      );
+    }
+    if (email === true || inApp === true) this.gate.assertOpen(user);
     const updated = await this.prisma.user.update({
       where: { id: user.id },
-      data: { tradeEmailsOptIn: dto.tradeEmails },
-      select: { tradeEmailsOptIn: true },
+      data: {
+        ...(email !== undefined ? { tradeEmailsOptIn: email } : {}),
+        ...(inApp !== undefined ? { tradeSummaryInApp: inApp } : {}),
+      },
+      select: { tradeEmailsOptIn: true, tradeSummaryInApp: true },
     });
-    return { tradeEmails: updated.tradeEmailsOptIn };
+    return {
+      tradeEmails: updated.tradeEmailsOptIn,
+      tradeSummaryInApp: updated.tradeSummaryInApp,
+    };
   }
 
   // ── Price alerts ─────────────────────────────────────────────────

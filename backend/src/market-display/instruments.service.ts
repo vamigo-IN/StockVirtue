@@ -324,9 +324,15 @@ export class InstrumentsService implements OnModuleInit {
         : kind === 'INDEX'
           ? this.scripMaster.getInstrument(symbol, exchange)
           : this.scripMaster.getNearestFuture(symbol, exchange);
+    // NIFTY, BANKNIFTY, FINNIFTY, ... (and BSE BANKEX) find Angel's
+    // share-typed index code row; the index row behind it is the index.
+    const row =
+      inst && kind === 'INDEX'
+        ? (this.scripMaster.indexTwin(inst) ?? inst)
+        : inst;
     const isIndex =
-      inst &&
-      (inst.instrumentType === 'AMXIDX' || inst.instrumentType === 'INDEX');
+      row &&
+      (row.instrumentType === 'AMXIDX' || row.instrumentType === 'INDEX');
     if (!inst || (kind === 'INDEX' && !isIndex)) {
       throw new BadRequestException(
         `${exchange}:${symbol} isn’t a listed ${this.kindLabel(kind, true)}.`,

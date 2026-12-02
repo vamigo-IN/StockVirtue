@@ -1,6 +1,7 @@
 import { EmptyState, Pagination } from '@/components/news/blocks';
 import s from '@/components/news/listing/listing.module.css';
-import { StoryList } from '@/components/news/ListingView';
+import { AdSlot } from '@/components/ads/AdSlot';
+import { listingAds, StoryList } from '@/components/news/ListingView';
 import { MostRead } from '@/components/news/MostRead';
 import { Container } from '@/components/public/Container';
 import { RuleHead } from '@/components/public/Heads';
@@ -48,11 +49,16 @@ export function HubStories({
         <RuleHead id={HEAD_ID} title={storiesTitle ?? `${title} stories`} className="mb-[var(--sv-head-gap)]" />
         <div
           className={cn('sv-grid', s.grid)}
-          data-aside={aside ? (mostReadBelowOnTablet ? 'below-tablet' : '') : undefined}
+          data-aside={mostReadBelowOnTablet ? 'below-tablet' : ''}
         >
           <div className={s.main}>
             {items.length ? (
-              <StoryList items={items} splash={listing?.page === 1} headingLevel="h3" />
+              <StoryList
+                items={items}
+                splash={listing?.page === 1}
+                headingLevel="h3"
+                inserts={listingAds(items.length)}
+              />
             ) : (
               // Existing copy (the old LandingPage's empty state).
               <EmptyState title={`No ${title} stories yet`} headingLevel="h3">
@@ -63,17 +69,20 @@ export function HubStories({
               <Pagination
                 page={listing.page}
                 totalPages={listing.totalPages}
-                hrefFor={(p) => newsPath.category(slug, p)}
+                hrefFor={(p) => newsPath.hub(slug, p)}
               />
             ) : null}
           </div>
-          {aside ? (
-            <div className={s.side}>
+          {/* Always there for the sidebar ad place; it closes when nothing
+              in it shows (listing.module.css). */}
+          <div className={s.side}>
+            <AdSlot id="listing-sidebar" variant="rail" />
+            {aside ? (
               <aside aria-labelledby={MOST_READ_ID}>
                 <MostRead title={`Most read in ${title}`} items={mostRead} headingId={MOST_READ_ID} />
               </aside>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       </Container>
     </section>

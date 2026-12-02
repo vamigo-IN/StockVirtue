@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { MailService } from '../mail/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PnlService } from '../pnl/pnl.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { TOTAL_LESSONS } from '../learn/lesson-catalog';
 import { distinctSectorCount } from './company-sectors';
@@ -24,6 +25,7 @@ export class AchievementsService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly mail: MailService,
+    private readonly pnl: PnlService,
   ) {}
 
   /// Computes the authoritative metrics behind every badge predicate. Cheap
@@ -31,7 +33,7 @@ export class AchievementsService {
   async computeStats(userId: string): Promise<UserStats> {
     const [
       filledCount,
-      pnlAgg,
+      pnl,
       referralCount,
       intraday,
       short,
@@ -44,10 +46,8 @@ export class AchievementsService {
       this.prisma.order.count({
         where: { userId, status: 'FILLED' },
       }),
-      this.prisma.position.aggregate({
-        where: { userId },
-        _sum: { realizedPnLP: true },
-      }),
+      // Lifetime net realised P&L (after every charge), centralised.
+      this.pnl.allTime(userId),
       this.prisma.user.count({ where: { referredById: userId } }),
       this.prisma.order.findFirst({
         where: { userId, status: 'FILLED', product: 'INTRADAY' },
@@ -85,7 +85,7 @@ export class AchievementsService {
 
     return {
       filledCount,
-      realizedPnLP: pnlAgg._sum.realizedPnLP ?? 0n,
+      realizedNetP: pnl.realizedNetP,
       referralCount,
       hasIntraday: intraday !== null,
       hasShort: short !== null,
@@ -207,6 +207,7 @@ export class AchievementsService {
             'Open the StockVirtue app to see all your badges and keep the streak going.',
           ),
         `Achievement unlocked: ${badge.name} — ${badge.hint}`,
+        { kind: 'achievement' },
       )
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);

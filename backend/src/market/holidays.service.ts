@@ -1,237 +1,335 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import type { MarketCalendarEntry } from '@prisma/client';
 import axios from 'axios';
+import {
+  addDays,
+  CalendarEntry,
+  istDate,
+  isMarketSegment,
+  MarketCalendar,
+} from '../common/market-calendar';
+import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import {
+  curatedHolidays,
+  ExchangeHolidaySet,
+  mergeHolidaySets,
+  NSE_HOLIDAY_MASTER_URL,
+  parseNseHolidayMaster,
+} from './exchange-calendar';
 
 export interface MarketHoliday {
   date: string; // "YYYY-MM-DD"
   name: string;
 }
 
+/** The answer of GET /market/holidays, which installed apps read. */
 export interface HolidaysPayload {
   source: 'nse' | 'curated';
   fetchedAt: string;
   holidays: MarketHoliday[];
 }
 
-const CACHE_KEY = 'market:holidays:v1';
-const CACHE_TTL_SECONDS = 24 * 60 * 60;
+/** The exchanges' holidays as last synced, kept in Redis between restarts. */
+export interface ExchangeSnapshot extends ExchangeHolidaySet {
+  source: 'nse' | 'curated';
+  /** When NSE last answered; null while the bundled list is in use. */
+  fetchedAt: string | null;
+  /** When a sync was last tried. */
+  checkedAt: string | null;
+}
 
+export interface SyncResult {
+  ok: boolean;
+  source: 'nse' | 'curated';
+  fetchedAt: string | null;
+  checkedAt: string | null;
+  holidays: number;
+  message: string;
+}
+
+const SNAPSHOT_KEY = 'market:calendar:exchange:v2';
+/** A good sync is kept this long, so a long NSE outage never empties it. */
+const SNAPSHOT_TTL_SECONDS = 45 * 24 * 60 * 60;
+const SYNC_EVERY_MS = 24 * 60 * 60 * 1000;
+/** On boot, a snapshot older than this is refreshed in the background. */
+const STALE_AFTER_MS = 20 * 60 * 60 * 1000;
+/** Other API processes pick up portal changes within this. */
+const ENTRIES_RELOAD_MS = 5 * 60 * 1000;
+/** Portal entries this far back stay loaded (look-backs, this year's list). */
+const ENTRIES_FROM_DAYS = 400;
+const NSE_PAGE = 'https://www.nseindia.com/resources/exchange-communication-holidays';
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+
+/**
+ * The market calendar (common/market-calendar.ts) for this process: the
+ * exchanges' holidays per segment (NSE's holiday master, synced daily and
+ * kept in Redis, else the bundled list), the special sessions their data
+ * announces, and the entries the owner keeps in the portal.
+ *
+ * Hot paths stay synchronous: `getCachedHolidayDates()` hands out the
+ * in-memory calendar, which the order engine and the tick watcher consult on
+ * every order and tick. It is never empty of holidays: the bundled list is
+ * there from the first instant, before Redis, NSE or the database answer.
+ */
 @Injectable()
-export class HolidaysService implements OnModuleInit {
+export class HolidaysService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(HolidaysService.name);
+  private exchange: ExchangeSnapshot = {
+    ...curatedHolidays(),
+    source: 'curated',
+    fetchedAt: null,
+    checkedAt: null,
+  };
+  private entries: CalendarEntry[] = [];
+  private current: MarketCalendar = this.build();
+  private readonly timers: NodeJS.Timeout[] = [];
+  private syncing: Promise<SyncResult> | null = null;
 
-  /// In-memory holiday calendar (YYYY-MM-DD, IST) for SYNCHRONOUS lookups on
-  /// hot paths — the order tick-watcher consults it on every tick, so it must
-  /// not await Redis. Seeded synchronously from the curated list so it is
-  /// never empty (a weekday holiday is blocked even before the first
-  /// Redis/NSE refresh lands), then replaced by the authoritative list.
-  private holidayDates: Set<string> = new Set(
-    curatedHolidaysForYears(new Date().getFullYear()).map((h) => h.date),
-  );
-
-  constructor(private readonly redis: RedisService) {}
+  constructor(
+    private readonly redis: RedisService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.refreshCache();
-    // Re-warm daily so a long-running process picks up a freshly cached NSE
-    // list (or an admin refresh) without needing a restart.
-    const timer = setInterval(
-      () => void this.refreshCache(),
-      24 * 60 * 60 * 1000,
+    await Promise.all([this.loadExchange(), this.reloadEntries()]);
+    this.timers.push(
+      setInterval(() => void this.syncExchange(), SYNC_EVERY_MS),
+      setInterval(() => void this.reloadEntries(), ENTRIES_RELOAD_MS),
     );
-    timer.unref?.();
+    for (const t of this.timers) t.unref?.();
   }
 
-  /// Synchronous snapshot of the trading-holiday calendar (IST YYYY-MM-DD),
-  /// suitable for `marketSession(at, set)` / `isMarketOpen(at, set)` on hot
-  /// paths. Always non-empty (curated baseline) once the service is built.
-  getCachedHolidayDates(): Set<string> {
-    return this.holidayDates;
+  onModuleDestroy(): void {
+    for (const t of this.timers) clearInterval(t);
   }
 
-  private async refreshCache(): Promise<void> {
+  /// The calendar, synchronously. It is also a Set of the dates NSE and BSE
+  /// equity is shut for a holiday, so `marketSession(at, set, exchange)`,
+  /// `isMarketOpen(...)` and older `.has(date)` callers all keep working, now
+  /// with holidays per segment and special sessions.
+  getCachedHolidayDates(): MarketCalendar {
+    return this.current;
+  }
+
+  calendar(): MarketCalendar {
+    return this.current;
+  }
+
+  /** What the calendar is built from, for the portal. */
+  inputs(): { exchange: ExchangeSnapshot; entries: readonly CalendarEntry[] } {
+    return { exchange: this.exchange, entries: this.entries };
+  }
+
+  /// NSE and BSE equity holidays for this year and next, the shape installed
+  /// apps read from GET /market/holidays: the exchanges' list as they publish
+  /// it (weekend dates included), plus holidays the owner added and minus
+  /// the ones the owner called off. Special sessions are not listed: older
+  /// apps would read them as holidays.
+  async getHolidays(): Promise<HolidaysPayload> {
+    const year = Number(istDate(Date.now()).slice(0, 4));
+    const inRange = (date: string) => {
+      const y = Number(date.slice(0, 4));
+      return y === year || y === year + 1;
+    };
+    const byDate = new Map<string, string>();
+    for (const h of this.exchange.holidays) {
+      if (h.segment === 'EQ' && inRange(h.date)) byDate.set(h.date, h.name);
+    }
+    for (const e of this.entries) {
+      if (!e.segments.includes('EQ') || !inRange(e.date)) continue;
+      if (e.kind === 'HOLIDAY') byDate.set(e.date, e.name);
+      if (e.kind === 'TRADING_DAY') byDate.delete(e.date);
+    }
+    return {
+      source: this.exchange.source,
+      fetchedAt:
+        this.exchange.fetchedAt ??
+        this.exchange.checkedAt ??
+        new Date().toISOString(),
+      holidays: [...byDate.entries()]
+        .map(([date, name]) => ({ date, name }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    };
+  }
+
+  /// Re-pulls NSE's list now, then answers like GET /market/holidays.
+  async refresh(): Promise<HolidaysPayload> {
+    await this.syncExchange();
+    return this.getHolidays();
+  }
+
+  /// Fetches NSE's holiday master and, when it reads as one, replaces the
+  /// synced holidays (memory and Redis). On any failure the current list
+  /// stays. One sync at a time.
+  syncExchange(): Promise<SyncResult> {
+    if (!this.syncing) {
+      this.syncing = this.runSync().finally(() => {
+        this.syncing = null;
+      });
+    }
+    return this.syncing;
+  }
+
+  private async runSync(): Promise<SyncResult> {
+    const checkedAt = new Date().toISOString();
     try {
-      const payload = await this.getHolidays();
-      this.holidayDates = new Set(payload.holidays.map((h) => h.date));
+      const parsed = parseNseHolidayMaster(await fetchNseHolidayMaster());
+      if (!parsed) throw new Error('the answer had no equity holidays');
+      this.exchange = {
+        ...mergeHolidaySets(parsed, curatedHolidays()),
+        source: 'nse',
+        fetchedAt: checkedAt,
+        checkedAt,
+      };
+      this.rebuild();
+      await this.redis.client
+        .set(SNAPSHOT_KEY, JSON.stringify(this.exchange), 'EX', SNAPSHOT_TTL_SECONDS)
+        .catch((err: Error) =>
+          this.logger.warn(`Couldn't keep the holiday list in Redis: ${err.message}`),
+        );
+      return this.result(true, `Synced ${parsed.holidays.length} holidays from NSE.`);
+    } catch (err) {
+      const message = (err as Error).message;
+      this.logger.warn(
+        `NSE holiday sync failed, keeping the ${this.exchange.source === 'nse' ? 'last synced' : 'bundled'} list: ${message}`,
+      );
+      this.exchange = { ...this.exchange, checkedAt };
+      return this.result(false, `NSE couldn't be reached (${message}). The current list stays.`);
+    }
+  }
+
+  private result(ok: boolean, message: string): SyncResult {
+    return {
+      ok,
+      source: this.exchange.source,
+      fetchedAt: this.exchange.fetchedAt,
+      checkedAt: this.exchange.checkedAt,
+      holidays: this.exchange.holidays.length,
+      message,
+    };
+  }
+
+  /// Re-reads the portal's entries: after a change in this process, and
+  /// every few minutes so other processes follow.
+  async reloadEntries(): Promise<void> {
+    try {
+      const from = addDays(istDate(Date.now()), -ENTRIES_FROM_DAYS);
+      const rows = await this.prisma.marketCalendarEntry.findMany({
+        where: { date: { gte: new Date(`${from}T00:00:00Z`) } },
+        orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+      });
+      this.entries = rows.map(toCalendarEntry);
+      this.rebuild();
     } catch (err) {
       this.logger.warn(
-        `Holiday cache refresh failed, keeping previous list: ${(err as Error).message}`,
+        `Couldn't load the market calendar entries, keeping the previous ones: ${(err as Error).message}`,
       );
     }
   }
 
-  /// Returns the canonical Indian-equity holiday calendar for the
-  /// current year. Strategy:
-  ///   1. If Redis has a non-stale entry, serve it.
-  ///   2. Otherwise try to fetch from NSE's public holiday-master JSON.
-  ///      Cache + return on success.
-  ///   3. On any failure fall back to the hand-curated list. The
-  ///      `source` field on the response tells the caller which path
-  ///      we took so the client can show a "verified" badge later.
-  async getHolidays(force = false): Promise<HolidaysPayload> {
-    if (!force) {
-      const cached = await this.redis.client.get(CACHE_KEY);
-      if (cached) {
-        try {
-          return JSON.parse(cached) as HolidaysPayload;
-        } catch {
-          // Corrupt — drop it and re-fetch.
-          await this.redis.client.del(CACHE_KEY);
-        }
-      }
+  private async loadExchange(): Promise<void> {
+    let cached: ExchangeSnapshot | null = null;
+    try {
+      const raw = await this.redis.client.get(SNAPSHOT_KEY);
+      cached = raw ? readSnapshot(JSON.parse(raw)) : null;
+    } catch {
+      cached = null;
     }
-    const fresh = await this.fetchFresh();
-    await this.redis.client.set(
-      CACHE_KEY,
-      JSON.stringify(fresh),
-      'EX',
-      CACHE_TTL_SECONDS,
-    );
-    return fresh;
+    if (cached) {
+      this.exchange = cached;
+      this.rebuild();
+    }
+    const fresh =
+      cached?.fetchedAt != null &&
+      Date.now() - Date.parse(cached.fetchedAt) < STALE_AFTER_MS;
+    if (fresh) return;
+    // With a usable list in hand, don't hold up start-up for NSE.
+    if (cached) void this.syncExchange();
+    else await this.syncExchange();
   }
 
-  /// Force-refresh — bypasses the Redis cache. Wired to an admin
-  /// endpoint so operators can re-pull after NSE publishes a new list.
-  async refresh(): Promise<HolidaysPayload> {
-    const payload = await this.getHolidays(true);
-    this.holidayDates = new Set(payload.holidays.map((h) => h.date));
-    return payload;
-  }
-
-  private async fetchFresh(): Promise<HolidaysPayload> {
-    const fromNse = await this.fetchFromNse().catch((err: Error) => {
-      this.logger.warn(`NSE holiday fetch failed: ${err.message}`);
-      return null;
+  private build(): MarketCalendar {
+    return new MarketCalendar({
+      holidays: this.exchange.holidays,
+      entries: [...this.exchange.specials, ...this.entries],
+      holidaySource: this.exchange.source,
+      fetchedAt: this.exchange.fetchedAt,
     });
-    const fetchedAt = new Date().toISOString();
-    if (fromNse && fromNse.length > 0) {
-      return { source: 'nse', fetchedAt, holidays: fromNse };
-    }
-    return {
-      source: 'curated',
-      fetchedAt,
-      holidays: curatedHolidaysForYears(new Date().getFullYear()),
-    };
   }
 
-  /// Calls NSE's public holiday-master endpoint. They gate bot traffic
-  /// behind a cookie check; a "real browser" UA + a no-op homepage hit
-  /// to grab the cookie is usually enough. We give it ~6s and bail.
-  private async fetchFromNse(): Promise<MarketHoliday[] | null> {
-    const headers = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-        '(KHTML, like Gecko) Chrome/126.0 Safari/537.36',
-      Accept: 'application/json, text/plain, */*',
-      'Accept-Language': 'en-IN,en;q=0.9',
-      Referer: 'https://www.nseindia.com/',
-    };
-    const jar = axios.create({
-      timeout: 6000,
-      headers,
-      withCredentials: true,
-      validateStatus: () => true,
-    });
-    // Warm-up to get the bot-bypass cookie. NSE rejects API calls that
-    // arrive without a session cookie.
-    await jar
-      .get('https://www.nseindia.com/get-quotes/equity?symbol=RELIANCE')
-      .catch(() => undefined);
-    const setCookie = (jar.defaults.headers['set-cookie'] as
-      | string[]
-      | undefined) ?? [];
-    if (setCookie.length > 0) {
-      jar.defaults.headers.common.Cookie = setCookie
-        .map((c) => c.split(';')[0])
-        .join('; ');
-    }
-    const res = await jar.get(
-      'https://www.nseindia.com/api/holiday-master?type=trading',
-    );
-    if (res.status !== 200 || typeof res.data !== 'object' || res.data == null) {
-      return null;
-    }
-    // The payload's shape:
-    //   { CM: [ {tradingDate:"04-Mar-2026", description:"Holi", ...}, ... ], FO: [...], ... }
-    // We pick CM (cash market) — that's NSE+BSE equity trading days.
-    const segment = (res.data as Record<string, unknown>).CM;
-    if (!Array.isArray(segment)) return null;
-    const out: MarketHoliday[] = [];
-    for (const row of segment) {
-      if (!row || typeof row !== 'object') continue;
-      const r = row as Record<string, unknown>;
-      const raw = (r.tradingDate ?? r.holidayDate) as string | undefined;
-      const name = (r.description ?? r.holiday) as string | undefined;
-      if (!raw || !name) continue;
-      const iso = nseDateToIso(raw);
-      if (!iso) continue;
-      out.push({ date: iso, name: String(name) });
-    }
-    out.sort((a, b) => a.date.localeCompare(b.date));
-    return out;
+  private rebuild(): void {
+    this.current = this.build();
   }
 }
 
-/// "04-Mar-2026" → "2026-03-04".
-function nseDateToIso(raw: string): string | null {
-  const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(raw.trim());
-  if (!m) return null;
-  const months: Record<string, string> = {
-    jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
-    jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+export function toCalendarEntry(row: MarketCalendarEntry): CalendarEntry {
+  return {
+    id: row.id,
+    date: row.date.toISOString().slice(0, 10),
+    kind: row.kind,
+    segments: row.segments.filter(isMarketSegment),
+    name: row.name,
+    note: row.note,
+    opensAt: row.opensAt,
+    closesAt: row.closesAt,
+    origin: 'owner',
+    source: row.source,
+    sourceUrl: row.sourceUrl,
   };
-  const month = months[m[2].toLowerCase()];
-  if (!month) return null;
-  return `${m[3]}-${month}-${m[1].padStart(2, '0')}`;
 }
 
-/// Hand-curated fallback. Same list the mobile app shipped with — kept
-/// in sync with the BSE annual trading calendar. Update once a year
-/// (BSE publishes around mid-December) so the fallback is current when
-/// NSE's API is unreachable.
-function curatedHolidaysForYears(currentYear: number): MarketHoliday[] {
-  const both = [...CURATED_2025, ...CURATED_2026];
-  // Bias toward the current year + next so we don't ship 2024 dates
-  // forever once that year is over.
-  return both
-    .filter((h) => {
-      const y = parseInt(h.date.slice(0, 4), 10);
-      return y >= currentYear - 1 && y <= currentYear + 1;
-    })
-    .sort((a, b) => a.date.localeCompare(b.date));
+/** A snapshot read back from Redis, or null if it isn't one. */
+function readSnapshot(value: unknown): ExchangeSnapshot | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Partial<ExchangeSnapshot>;
+  if (!Array.isArray(v.holidays) || !Array.isArray(v.specials)) return null;
+  if (v.source !== 'nse' && v.source !== 'curated') return null;
+  if (!v.holidays.some((h) => h?.segment === 'EQ')) return null;
+  return {
+    holidays: v.holidays,
+    specials: v.specials,
+    source: v.source,
+    fetchedAt: typeof v.fetchedAt === 'string' ? v.fetchedAt : null,
+    checkedAt: typeof v.checkedAt === 'string' ? v.checkedAt : null,
+  };
 }
 
-const CURATED_2026: MarketHoliday[] = [
-  { date: '2026-01-26', name: 'Republic Day' },
-  { date: '2026-02-17', name: 'Maha Shivaratri' },
-  { date: '2026-03-03', name: 'Holi' },
-  { date: '2026-03-19', name: 'Eid-ul-Fitr (Ramadan Eid)' },
-  { date: '2026-03-27', name: 'Good Friday' },
-  { date: '2026-04-14', name: 'Dr. Ambedkar Jayanti' },
-  { date: '2026-05-01', name: 'Maharashtra Day' },
-  { date: '2026-05-27', name: 'Eid-ul-Adha (Bakri Eid)' },
-  { date: '2026-06-26', name: 'Muharram' },
-  { date: '2026-08-15', name: 'Independence Day' },
-  { date: '2026-08-27', name: 'Ganesh Chaturthi' },
-  { date: '2026-10-02', name: 'Mahatma Gandhi Jayanti' },
-  { date: '2026-11-09', name: 'Diwali (Laxmi Pujan)' },
-  { date: '2026-11-25', name: 'Guru Nanak Jayanti' },
-  { date: '2026-12-25', name: 'Christmas' },
-];
-
-const CURATED_2025: MarketHoliday[] = [
-  { date: '2025-02-26', name: 'Maha Shivaratri' },
-  { date: '2025-03-14', name: 'Holi' },
-  { date: '2025-03-31', name: 'Eid-ul-Fitr' },
-  { date: '2025-04-10', name: 'Mahavir Jayanti' },
-  { date: '2025-04-14', name: 'Ambedkar Jayanti' },
-  { date: '2025-04-18', name: 'Good Friday' },
-  { date: '2025-05-01', name: 'Maharashtra Day' },
-  { date: '2025-08-15', name: 'Independence Day' },
-  { date: '2025-08-27', name: 'Ganesh Chaturthi' },
-  { date: '2025-10-02', name: 'Mahatma Gandhi Jayanti' },
-  { date: '2025-10-21', name: 'Diwali (Laxmi Pujan)' },
-  { date: '2025-10-22', name: 'Balipratipada' },
-  { date: '2025-11-05', name: 'Guru Nanak Jayanti' },
-  { date: '2025-12-25', name: 'Christmas' },
-];
+/// NSE's public holiday master. NSE gates its JSON behind a session cookie,
+/// so this first asks the holidays page (one plain GET) and sends back the
+/// cookies it sets. Two requests a day per API process.
+async function fetchNseHolidayMaster(): Promise<unknown> {
+  const http = axios.create({
+    timeout: 8000,
+    maxRedirects: 3,
+    validateStatus: () => true,
+    headers: {
+      'User-Agent': UA,
+      'Accept-Language': 'en-IN,en;q=0.9',
+    },
+  });
+  const page = await http
+    .get(NSE_PAGE, { headers: { Accept: 'text/html,application/xhtml+xml' } })
+    .catch(() => null);
+  const setCookie = page?.headers['set-cookie'];
+  const cookie = (Array.isArray(setCookie) ? setCookie : [])
+    .map((c) => c.split(';')[0])
+    .filter(Boolean)
+    .join('; ');
+  const res = await http.get(NSE_HOLIDAY_MASTER_URL, {
+    headers: {
+      Accept: 'application/json, text/plain, */*',
+      Referer: NSE_PAGE,
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+  });
+  if (res.status !== 200) throw new Error(`NSE answered HTTP ${res.status}`);
+  return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+}

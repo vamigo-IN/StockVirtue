@@ -209,6 +209,30 @@ class OrdersRepository {
         .toList();
   }
 
+  /// The fills in [start, end), oldest first, from the trade export
+  /// (`GET /orders/export?format=json`), which every server version has. Its
+  /// `to` is inclusive, so it asks up to a millisecond before [end] (fill
+  /// times are kept to the millisecond).
+  Future<List<OrderRecord>> filledBetween(DateTime start, DateTime end) async {
+    final res = await _dio.get<List<dynamic>>(
+      '/orders/export',
+      queryParameters: {
+        'format': 'json',
+        'from': start.toUtc().toIso8601String(),
+        'to': end
+            .toUtc()
+            .subtract(const Duration(milliseconds: 1))
+            .toIso8601String(),
+      },
+    );
+    final fills = [
+      for (final row in res.data ?? const <dynamic>[])
+        if (row is Map) OrderRecord.fromJson(Map<String, dynamic>.from(row)),
+    ].where((o) => o.filledAt != null).toList()
+      ..sort((a, b) => a.filledAt!.compareTo(b.filledAt!));
+    return fills;
+  }
+
   Future<TradeExport> export({
     String format = 'csv',
     DateTime? from,

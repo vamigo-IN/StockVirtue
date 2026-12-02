@@ -148,9 +148,12 @@ export function isCurrentSection(pathname: string, href: string): boolean {
   return p === href || p.startsWith(`${href}/`);
 }
 
-/** The news section rail's fixed first two items (spec §2.3, §9.6). */
+/**
+ * The automatic news section menu's first two items (spec §2.3, §9.6).
+ * "Home" is the news home, /news (owner, 2 Dec 2026: was "Front page").
+ */
 export const RAIL_START: readonly NavLink[] = [
-  { href: '/news', label: 'Front page' },
+  { href: '/news', label: 'Home' },
   { href: '/news/latest', label: 'Latest' },
 ];
 
@@ -158,12 +161,19 @@ export const RAIL_START: readonly NavLink[] = [
 export type RailCategory = { slug: string; name: string };
 
 /**
- * The news section rail's items (spec §2.3, §4.2): Front page, Latest, then
- * every active top-level category in CMS order. Categories with a landing
- * page resolve to /news/<slug> (newsPath.category). The drawer's "Sections"
- * list uses the same items.
+ * The news section menu's items (spec §2.3, §4.2). Staff can set the menu
+ * in the portal (Menus & footer › News menu, published with the menus):
+ * those links, in their order. Until they do (or when none of them can
+ * render), the automatic menu: Home, Latest, then every active top-level
+ * category in CMS order; categories with a landing page resolve to
+ * /news/<slug> (newsPath.category). The drawer's "Sections" list uses the
+ * same items.
  */
-export function railItems(categories: readonly RailCategory[] = []): NavLink[] {
+export function railItems(
+  categories: readonly RailCategory[] = [],
+  links?: readonly NavLink[] | null,
+): NavLink[] {
+  if (links?.length) return [...links];
   return [
     ...RAIL_START,
     ...categories.map((c) => ({ href: newsPath.category(c.slug), label: c.name })),

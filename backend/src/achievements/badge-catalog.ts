@@ -10,8 +10,11 @@ export type BadgeCategory = 'TRADING' | 'MILESTONE' | 'SOCIAL' | 'LEARNING';
 export interface UserStats {
   /** Lifetime count of FILLED orders. */
   filledCount: number;
-  /** Lifetime realized P&L in paise (sum of Position.realizedPnLP). */
-  realizedPnLP: bigint;
+  /**
+   * Lifetime NET realised P&L in paise: realised before charges minus every
+   * charge paid (pnl/ centralised calculation).
+   */
+  realizedNetP: bigint;
   /** Number of users who signed up with this user's referral code. */
   referralCount: number;
   hasIntraday: boolean;
@@ -36,7 +39,7 @@ export interface BadgeDef {
   test: (s: UserStats) => boolean;
 }
 
-// Profit thresholds in paise (₹10k and ₹1L). Realized P&L is stored in paise.
+// Profit thresholds in paise (₹10k and ₹1L), on net realized P&L.
 const PROFIT_10K_P = 1_000_000n;
 const PROFIT_100K_P = 10_000_000n;
 
@@ -74,23 +77,23 @@ export const BADGES: BadgeDef[] = [
   {
     id: 'first_profit',
     name: 'First profit',
-    hint: 'Close any position with realized profit.',
+    hint: 'Make a net realized profit (after charges) on your trades.',
     category: 'MILESTONE',
-    test: (s) => s.realizedPnLP > 0n,
+    test: (s) => s.realizedNetP > 0n,
   },
   {
     id: 'profit_10k',
     name: 'Five-figure run',
-    hint: 'Realize ₹10,000 in lifetime profit.',
+    hint: 'Realize ₹10,000 in lifetime profit, after charges.',
     category: 'MILESTONE',
-    test: (s) => s.realizedPnLP >= PROFIT_10K_P,
+    test: (s) => s.realizedNetP >= PROFIT_10K_P,
   },
   {
     id: 'profit_100k',
     name: 'Six-figure trader',
-    hint: 'Realize ₹1,00,000 in lifetime profit.',
+    hint: 'Realize ₹1,00,000 in lifetime profit, after charges.',
     category: 'MILESTONE',
-    test: (s) => s.realizedPnLP >= PROFIT_100K_P,
+    test: (s) => s.realizedNetP >= PROFIT_100K_P,
   },
   // ── Instrument variety ───────────────────────────────────────────
   {

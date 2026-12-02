@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { paiseToRupees } from '../common/money';
+import { positionKey } from '../pnl/pnl.math';
+import { PnlService } from '../pnl/pnl.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 
@@ -9,6 +11,7 @@ export class AdminStatsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly pnl: PnlService,
   ) {}
 
   /// One call → everything the dashboard's hero cards show. We bundle
@@ -191,6 +194,11 @@ export class AdminStatsService {
         this.prisma.roomMember.count({ where: { userId } }),
       ]);
     if (!user) return null;
+    // Realised P&L before charges and the charges, per position, from the
+    // centralised calculation (the stored column is net of closing charges
+    // only).
+    const report = await this.pnl.allTime(userId, { positions });
+    const pnlByKey = new Map(report.positions.map((p) => [p.key, p]));
     return {
       id: user.id,
       phone: user.phone,
@@ -216,7 +224,10 @@ export class AdminStatsService {
         product: p.product,
         quantity: p.quantity,
         avgPrice: paiseToRupees(p.avgPriceP),
-        realizedPnL: paiseToRupees(p.realizedPnLP),
+        realizedPnL: paiseToRupees(
+          pnlByKey.get(positionKey(p))?.realizedGrossP ?? 0n,
+        ),
+        charges: paiseToRupees(pnlByKey.get(positionKey(p))?.chargesP ?? 0n),
         openedAt: p.openedAt.toISOString(),
       })),
       ordersPretty: orders.map((o) => ({

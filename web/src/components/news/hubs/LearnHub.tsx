@@ -9,7 +9,7 @@ import { RuleHead } from '@/components/public/Heads';
 import { playStoreUrl } from '@/lib/metadata';
 import { getSettings } from '@/lib/settings';
 import { cn } from '@/lib/utils';
-import { getListing } from '@/news/api';
+import { getHubListing } from '@/news/api';
 import { newsPath } from '@/news/routes';
 import type { NewsCard } from '@/news/types';
 import { Glossary } from './Glossary';
@@ -56,16 +56,15 @@ function pickStart(items: NewsCard[]): { start: NewsCard[]; rest: NewsCard[] } {
  */
 export async function LearnHub() {
   const [listing, settings] = await Promise.all([
-    getListing({ category: 'education', page: 1 }),
+    getHubListing('education', { page: 1 }),
     getSettings(),
   ]);
-  const category = listing?.category;
   const items = listing?.items ?? [];
   const { start, rest } = pickStart(items);
 
   return (
     <>
-      <HubHead slug="education" category={category} />
+      <HubHead slug="education" listing={listing} />
 
       {start.length ? (
         <section aria-labelledby="section-start-here" className={h.learnSection}>
@@ -112,7 +111,7 @@ export async function LearnHub() {
                 <Pagination
                   page={listing.page}
                   totalPages={listing.totalPages}
-                  hrefFor={(p) => newsPath.category('education', p)}
+                  hrefFor={(p) => newsPath.hub('education', p)}
                 />
               ) : null}
             </div>

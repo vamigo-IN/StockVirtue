@@ -57,6 +57,32 @@ export const validationSchema = Joi.object({
     .allow('')
     .default('StockVirtue <no-reply@stockvirtue.com>'),
 
+  // ─── Mail queue (two BullMQ lanes; see mail/mail-queue.ts) ────────────
+  // Optional-with-default like the feed block below: a missing value must
+  // never stop the API from booting. The code lane (OTPs) runs in the API and
+  // the worker; the bulk lane only in the worker, rate-limited.
+  MAIL_PRIORITY_CONCURRENCY: Joi.number().integer().min(1).max(50).default(4),
+  MAIL_PRIORITY_POOL: Joi.number().integer().min(1).max(20).default(2),
+  MAIL_PRIORITY_ATTEMPTS: Joi.number().integer().min(1).max(10).default(4),
+  MAIL_BULK_CONCURRENCY: Joi.number().integer().min(1).max(50).default(2),
+  MAIL_BULK_POOL: Joi.number().integer().min(1).max(20).default(2),
+  MAIL_BULK_RATE_MAX: Joi.number().integer().min(1).max(10000).default(5),
+  MAIL_BULK_RATE_PER: Joi.string().valid('second', 'minute').default('second'),
+  MAIL_BULK_ATTEMPTS: Joi.number().integer().min(1).max(20).default(8),
+  MAIL_BULK_BACKOFF_MS: Joi.number()
+    .integer()
+    .min(1000)
+    .max(3600000)
+    .default(60000),
+  MAIL_ENQUEUE_TIMEOUT_MS: Joi.number()
+    .integer()
+    .min(200)
+    .max(10000)
+    .default(2000),
+  // The daily trade summary at 16:00 IST, by email and in the app (only for
+  // people who turned a channel on, on days they traded).
+  TRADE_SUMMARY_ENABLED: Joi.string().valid('true', 'false').default('true'),
+
   // The admin ACCOUNT no longer comes from env — it lives only in the
   // `admins` table and rotated from Settings in the panel. ADMIN_EMAIL is
   // retained solely as the default recipient for site contact-form mail;
