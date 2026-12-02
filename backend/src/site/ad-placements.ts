@@ -158,7 +158,10 @@ export function cleanCreative(
   problems: AdProblem[],
 ): AdCreative | null {
   if (raw === null || raw === undefined) return null;
-  if (!isRec(raw) || !(AD_TYPES as readonly string[]).includes(raw.type as string)) {
+  if (
+    !isRec(raw) ||
+    !(AD_TYPES as readonly string[]).includes(raw.type as string)
+  ) {
     problems.push({ path, message: 'Choose what kind of ad this is.' });
     return null;
   }
@@ -170,20 +173,34 @@ export function cleanCreative(
     case 'adsense': {
       const slot = str(raw.slot);
       if (!/^\d{6,20}$/.test(slot)) {
-        return bad('slot', 'The AdSense ad unit ID is the number in data-ad-slot (6 to 20 digits).');
+        return bad(
+          'slot',
+          'The AdSense ad unit ID is the number in data-ad-slot (6 to 20 digits).',
+        );
       }
-      const format = (ADSENSE_FORMATS as readonly string[]).includes(raw.format as string)
+      const format = (ADSENSE_FORMATS as readonly string[]).includes(
+        raw.format as string,
+      )
         ? (raw.format as AdsenseFormat)
         : 'auto';
       return { type: 'adsense', slot, format };
     }
     case 'image': {
       const imageUrl = httpsUrl(raw.imageUrl);
-      if (!imageUrl) return bad('imageUrl', 'The picture needs an https:// address.');
+      if (!imageUrl)
+        return bad('imageUrl', 'The picture needs an https:// address.');
       const link = linkUrl(raw.link);
-      if (!link) return bad('link', 'Where the picture goes: an https:// address or a page of this site.');
+      if (!link)
+        return bad(
+          'link',
+          'Where the picture goes: an https:// address or a page of this site.',
+        );
       const alt = str(raw.alt).slice(0, 150);
-      if (!alt) return bad('alt', 'Describe the picture for people who can’t see it (alt text).');
+      if (!alt)
+        return bad(
+          'alt',
+          'Describe the picture for people who can’t see it (alt text).',
+        );
       return {
         type: 'image',
         imageUrl,
@@ -195,13 +212,22 @@ export function cleanCreative(
     }
     case 'video': {
       const videoUrl = httpsUrl(raw.videoUrl);
-      if (!videoUrl) return bad('videoUrl', 'The video needs an https:// address (an MP4 or WebM file).');
+      if (!videoUrl)
+        return bad(
+          'videoUrl',
+          'The video needs an https:// address (an MP4 or WebM file).',
+        );
       const posterRaw = str(raw.posterUrl);
       const posterUrl = posterRaw ? httpsUrl(posterRaw) : '';
-      if (posterUrl === null) return bad('posterUrl', 'The cover picture needs an https:// address.');
+      if (posterUrl === null)
+        return bad('posterUrl', 'The cover picture needs an https:// address.');
       const linkRaw = str(raw.link);
       const link = linkRaw ? linkUrl(linkRaw) : '';
-      if (link === null) return bad('link', 'Where the video goes: an https:// address or a page of this site.');
+      if (link === null)
+        return bad(
+          'link',
+          'Where the video goes: an https:// address or a page of this site.',
+        );
       return {
         type: 'video',
         videoUrl,
@@ -215,17 +241,28 @@ export function cleanCreative(
       const url = httpsUrl(raw.url);
       if (!url) return bad('url', 'The ad page needs an https:// address.');
       const height = frameHeight(raw.height);
-      if (!height) return bad('height', `The height is ${FRAME_HEIGHT[0]} to ${FRAME_HEIGHT[1]} px.`);
+      if (!height)
+        return bad(
+          'height',
+          `The height is ${FRAME_HEIGHT[0]} to ${FRAME_HEIGHT[1]} px.`,
+        );
       return { type: 'embed', url, height };
     }
     case 'html': {
       const code = typeof raw.code === 'string' ? raw.code.trim() : '';
       if (!code) return bad('code', 'Paste the ad code.');
       if (code.length > MAX_CODE_LENGTH) {
-        return bad('code', `The code is at most ${MAX_CODE_LENGTH.toLocaleString('en-IN')} characters.`);
+        return bad(
+          'code',
+          `The code is at most ${MAX_CODE_LENGTH.toLocaleString('en-IN')} characters.`,
+        );
       }
       const height = frameHeight(raw.height);
-      if (!height) return bad('height', `The height is ${FRAME_HEIGHT[0]} to ${FRAME_HEIGHT[1]} px.`);
+      if (!height)
+        return bad(
+          'height',
+          `The height is ${FRAME_HEIGHT[0]} to ${FRAME_HEIGHT[1]} px.`,
+        );
       return { type: 'html', code, height };
     }
   }
@@ -243,8 +280,15 @@ export function cleanPlacement(
     : 'all';
   const creative = cleanCreative(r.creative, `${id}.creative`, problems);
   const enabled = r.enabled === true;
-  if (enabled && !creative && !problems.some((p) => p.path.startsWith(`${id}.`))) {
-    problems.push({ path: `${id}.creative`, message: 'Add an ad before switching this place on.' });
+  if (
+    enabled &&
+    !creative &&
+    !problems.some((p) => p.path.startsWith(`${id}.`))
+  ) {
+    problems.push({
+      path: `${id}.creative`,
+      message: 'Add an ad before switching this place on.',
+    });
   }
   return { id, enabled, device, note: str(r.note).slice(0, 120), creative };
 }
@@ -253,10 +297,14 @@ export function cleanPlacement(
  * Stored JSON → placements the site can trust: every place present, and
  * anything that no longer validates switched off (never shown half-made).
  */
-export function parsePlacements(raw: Prisma.JsonValue | null | undefined): AdPlacements {
+export function parsePlacements(
+  raw: Prisma.JsonValue | null | undefined,
+): AdPlacements {
   const out = emptyPlacements();
   const src =
-    isRec(raw) && isRec((raw as Rec).placements) ? ((raw as Rec).placements as Rec) : null;
+    isRec(raw) && isRec((raw as Rec).placements)
+      ? ((raw as Rec).placements as Rec)
+      : null;
   if (!src) return out;
   for (const id of AD_PLACEMENT_IDS) {
     if (!(id in src)) continue;
@@ -271,12 +319,20 @@ export function parsePlacements(raw: Prisma.JsonValue | null | undefined): AdPla
 export function livePlacements(all: AdPlacements) {
   return AD_PLACEMENT_IDS.map((id) => all[id])
     .filter((p) => p.enabled && p.creative)
-    .map((p) => ({ id: p.id, device: p.device, creative: p.creative as AdCreative }));
+    .map((p) => ({
+      id: p.id,
+      device: p.device,
+      creative: p.creative as AdCreative,
+    }));
 }
 
 /** Whether any custom-code ad differs between two sets (needs code injection). */
-export function codeChanged(before: AdPlacements, after: AdPlacements): AdPlacementId[] {
-  const code = (p: AdPlacement) => (p.creative?.type === 'html' ? p.creative.code : null);
+export function codeChanged(
+  before: AdPlacements,
+  after: AdPlacements,
+): AdPlacementId[] {
+  const code = (p: AdPlacement) =>
+    p.creative?.type === 'html' ? p.creative.code : null;
   return AD_PLACEMENT_IDS.filter((id) => {
     const a = code(after[id]);
     return a !== null && a !== code(before[id]);

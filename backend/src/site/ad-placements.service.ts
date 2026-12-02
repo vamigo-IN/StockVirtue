@@ -92,7 +92,9 @@ export class AdPlacementsService {
   ) {
     const problems: AdProblem[] = [];
     const sent = (
-      body.placements && typeof body.placements === 'object' && !Array.isArray(body.placements)
+      body.placements &&
+      typeof body.placements === 'object' &&
+      !Array.isArray(body.placements)
         ? body.placements
         : {}
     ) as Record<string, unknown>;
@@ -100,7 +102,9 @@ export class AdPlacementsService {
       (k) => !(AD_PLACEMENT_IDS as readonly string[]).includes(k),
     );
     if (unknownIds.length) {
-      throw new BadRequestException(`Unknown ad places: ${unknownIds.join(', ')}.`);
+      throw new BadRequestException(
+        `Unknown ad places: ${unknownIds.join(', ')}.`,
+      );
     }
     const before = await this.current();
     const next = { ...before.placements };
@@ -153,7 +157,8 @@ export class AdPlacementsService {
         if (res.count === 0) throw new ConflictException(STALE);
       }
       const changed = AD_PLACEMENT_IDS.filter(
-        (id) => JSON.stringify(before.placements[id]) !== JSON.stringify(next[id]),
+        (id) =>
+          JSON.stringify(before.placements[id]) !== JSON.stringify(next[id]),
       );
       await this.audit.record(
         {
