@@ -373,6 +373,8 @@ and keeps its design:
     `/ads.txt` is written from these. See "Ads: news pages only" below. Never
     paste AdSense code into Code injection: it runs on every public page, so
     ads would appear on the home page, the policies, About and Contact too.
+    `/app-ads.txt` (the app's AdMob line) is a plain file,
+    `public/app-ads.txt`, not a setting: edit it in the code and deploy.
   Saved settings reach the public site within seconds.
 - **Pages** (`/admin/pages`) and **Menus & footer** (`/admin/menus`): the
   designed pages, the shared block, custom pages, the legal documents and the
