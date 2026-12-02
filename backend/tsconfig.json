@@ -1,6 +1,9 @@
 {
   "compilerOptions": {
     "module": "commonjs",
+    // TypeScript 6 allows "bundler" with CommonJS output; 5.x didn't, so an
+    // editor running its own TypeScript 5.x flags this line. Use the
+    // workspace TypeScript (see .vscode/settings.json).
     "moduleResolution": "bundler",
     "esModuleInterop": true,
     "isolatedModules": true,
