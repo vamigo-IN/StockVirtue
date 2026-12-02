@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A single page inside a lesson. Three shapes:
 ///   * [LessonNote]   — concept paragraph the user reads

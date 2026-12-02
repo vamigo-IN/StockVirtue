@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Compile-time fallback. The real implementation is selected by the
 /// conditional export in `chart_view.dart` based on the target platform.

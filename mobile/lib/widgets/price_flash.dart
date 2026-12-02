@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Wraps a price [Text] (or any inline LTP widget) and tints its background
 /// briefly whenever [price] changes — green when up, red when down. This is

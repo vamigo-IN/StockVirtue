@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Small colour-tiered "rank" pill shown next to a user's name in rooms and on
 /// the leaderboard. The label is the server-computed badge tag (a named rank

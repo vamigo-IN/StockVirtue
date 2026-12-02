@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Visual catalog for achievement badges. Unlock decisions are made
 /// SERVER-SIDE (see backend AchievementsService) — the app fetches the set of
