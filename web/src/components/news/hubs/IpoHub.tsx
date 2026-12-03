@@ -4,6 +4,7 @@ import { Container } from '@/components/public/Container';
 import { RuleHead } from '@/components/public/Heads';
 import { cn } from '@/lib/utils';
 import { getIpos, getSnapshot } from '@/market/server';
+import { MOST_READ_POOL } from '@/components/news/MostRead';
 import { getHubListing } from '@/news/api';
 import { HubHead, hubTitle } from './HubHead';
 import { HubStories } from './HubStories';
@@ -27,7 +28,7 @@ const IPO_STORIES = 'IPO stories';
 export async function IpoHub() {
   const [listing, trending, ipos, snapshot] = await Promise.all([
     getHubListing('ipo', { page: 1 }),
-    getHubListing('ipo', { sort: 'trending', limit: 5 }),
+    getHubListing('ipo', { sort: 'trending', limit: MOST_READ_POOL }),
     getIpos(),
     getSnapshot(),
   ]);

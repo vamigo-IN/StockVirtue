@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { NoAds } from '@/components/ads/NoAds';
 import { AuthorHead } from '@/components/news/listing/AuthorHead';
 import { ListingView } from '@/components/news/ListingView';
 import { RuleHead } from '@/components/public/Heads';
 import { getListing } from '@/news/api';
 import { newsPath, pageFromSegments } from '@/news/routes';
-import { absolute, JsonLdScript, listingMetadata } from '@/news/seo';
+import { absolute, JsonLdScript, listingIndexable, listingMetadata } from '@/news/seo';
 
 export const revalidate = 30;
 
@@ -35,7 +36,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
       `Stories by ${d.author.name} for the StockVirtue newsroom.`,
     path: newsPath.author(d.author.slug, d.page),
     page: d.page,
-    index: d.listing.total > 0,
+    index: listingIndexable('author', d.listing.total),
   });
 }
 
@@ -52,6 +53,7 @@ export default async function AuthorPage(props: Props) {
   const crumbs = [{ name: 'News', href: newsPath.home() }, { name: a.name }];
   return (
     <>
+      {listingIndexable('author', d.listing.total) ? null : <NoAds />}
       <JsonLdScript
         data={{
           '@context': 'https://schema.org',

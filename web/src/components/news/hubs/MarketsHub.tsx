@@ -4,6 +4,7 @@ import { Container } from '@/components/public/Container';
 import { cn } from '@/lib/utils';
 import { calendarLine } from '@/market/calendar';
 import { getMarketStatus, getSnapshot } from '@/market/server';
+import { MOST_READ_POOL } from '@/components/news/MostRead';
 import { getHubListing } from '@/news/api';
 import { HubHead, hubTitle } from './HubHead';
 import { HubStories } from './HubStories';
@@ -36,7 +37,7 @@ const NIFTY_50 = 'Nifty 50';
 export async function MarketsHub() {
   const [listing, trending, snapshot, marketStatus] = await Promise.all([
     getHubListing('markets', { page: 1 }),
-    getHubListing('markets', { sort: 'trending', limit: 5 }),
+    getHubListing('markets', { sort: 'trending', limit: MOST_READ_POOL }),
     getSnapshot(),
     getMarketStatus(),
   ]);

@@ -1349,6 +1349,15 @@ model NewsArticle {
   /// from the news_public_site migration so `migrate diff` sees no drift.
   searchVector Unsupported("tsvector")? @default(dbgenerated("((setweight(to_tsvector('english'::regconfig, COALESCE(title, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, ((COALESCE(subtitle, ''::text) || ' '::text) || COALESCE(summary, ''::text))), 'B'::\"char\")) || setweight(to_tsvector('english'::regconfig, COALESCE(\"contentText\", ''::text)), 'C'::\"char\"))"))
 
+  /// Words in the story's text (runs of non-space characters in
+  /// `contentText`). A STORED generated column that Postgres keeps up to
+  /// date, like searchVector: never write it. The public site asks search
+  /// engines to index, lists in its sitemaps and shows ads only on stories
+  /// with enough words (public-articles.ts MIN_INDEXABLE_WORDS); the portal
+  /// filters short stories with it. The default mirrors the generation
+  /// expression from the article_word_count migration (no drift).
+  wordCount    Int                      @default(dbgenerated("length(regexp_replace(regexp_replace(\"contentText\", '\\S+'::text, 'x'::text, 'g'::text), '\\s+'::text, ''::text, 'g'::text))"))
+
   @@index([status, publishedAt(sort: Desc)])
   @@index([categoryId, status, publishedAt(sort: Desc)])
   @@index([authorId, status, publishedAt(sort: Desc)])

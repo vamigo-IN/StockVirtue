@@ -1,6 +1,8 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsIn,
@@ -19,6 +21,7 @@ import {
 } from 'class-validator';
 import { NewsStatus } from '@prisma/client';
 import { SLUG_RE } from '../slug';
+import { BULK_ACTIONS, BULK_MAX, type BulkAction } from './article-bulk';
 
 export class CreateArticleDto {
   @IsString()
@@ -241,6 +244,16 @@ export class ArticleListQueryDto {
   @IsIn(['all', 'mine', 'assigned'])
   scope?: 'all' | 'mine' | 'assigned';
 
+  /** Made by a news source's automation, or by the newsroom. */
+  @IsOptional()
+  @IsIn(['automatic', 'newsroom'])
+  origin?: 'automatic' | 'newsroom';
+
+  /** "short": under 300 words (kept out of search engines and ads). */
+  @IsOptional()
+  @IsIn(['short'])
+  length?: 'short';
+
   @IsOptional()
   @IsString()
   @MaxLength(64)
@@ -258,6 +271,27 @@ export class CountsQueryDto {
   @IsOptional()
   @IsIn(['all', 'mine', 'assigned'])
   scope?: 'all' | 'mine' | 'assigned';
+}
+
+/** One action on many stories (POST staff/articles/bulk); the portal batches bigger selections. */
+export class BulkArticlesDto {
+  @IsIn(BULK_ACTIONS, { message: 'Choose an action the newsroom offers.' })
+  action!: BulkAction;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Select at least one story.' })
+  @ArrayMaxSize(BULK_MAX, {
+    message: `Change at most ${BULK_MAX} stories at a time.`,
+  })
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  ids!: string[];
+
+  /** Why the stories come down (unpublish): kept in the audit log. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }
 
 // ── Collaboration ───────────────────────────────────────────────────────

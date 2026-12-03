@@ -2,7 +2,9 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -28,6 +30,12 @@ import {
   notificationView,
 } from '../push/push-rules';
 import { ArticleCapabilities, capabilities, has } from './article-access';
+import {
+  BULK_PERMISSION,
+  BulkAction,
+  BulkOutcome,
+  bulkSkip,
+} from './article-bulk';
 import { recordVersion } from './article-versions';
 import {
   ArticleAccessRow,
@@ -87,6 +95,24 @@ interface Move {
   after?: (a: ArticleAccessRow) => Promise<void>;
 }
 
+/** Down from the site and back to Draft (unpublish, and its bulk action). */
+function unpublishMove(reason: string | undefined): Move {
+  return {
+    action: 'unpublish',
+    allowed: (c) => c.unpublish,
+    to: S.DRAFT,
+    data: () => ({ publishedAt: null }),
+    meta: { reason: reason?.trim() || null },
+  };
+}
+
+/** To the archive (archive, and its bulk action). */
+const ARCHIVE_MOVE: Move = {
+  action: 'archive',
+  allowed: (c) => c.archive,
+  to: S.ARCHIVED,
+};
+
 /**
  * The editorial lifecycle. Every move checks the same capability map the
  * portal uses, refuses stale versions, and writes the status change, any
@@ -99,6 +125,8 @@ interface Move {
  */
 @Injectable()
 export class ArticleWorkflowService {
+  private readonly logger = new Logger(ArticleWorkflowService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -290,13 +318,7 @@ export class ArticleWorkflowService {
     reason: string | undefined,
     client: ClientInfo,
   ) {
-    return this.move(actor, id, version, client, {
-      action: 'unpublish',
-      allowed: (c) => c.unpublish,
-      to: S.DRAFT,
-      data: () => ({ publishedAt: null }),
-      meta: { reason: reason?.trim() || null },
-    });
+    return this.move(actor, id, version, client, unpublishMove(reason));
   }
 
   archive(
@@ -305,11 +327,7 @@ export class ArticleWorkflowService {
     version: number,
     client: ClientInfo,
   ) {
-    return this.move(actor, id, version, client, {
-      action: 'archive',
-      allowed: (c) => c.archive,
-      to: S.ARCHIVED,
-    });
+    return this.move(actor, id, version, client, ARCHIVE_MOVE);
   }
 
   /** "Spike" a story before it runs. */
@@ -377,7 +395,23 @@ export class ArticleWorkflowService {
     flags: { isFeatured?: boolean; isBreaking?: boolean },
     client: ClientInfo,
   ) {
-    const a = await this.articles.loadAccess(id);
+    await this.applyFlags(
+      actor,
+      await this.articles.loadAccess(id),
+      flags,
+      client,
+    );
+    return this.articles.get(actor, id);
+  }
+
+  /** The switches themselves (setFlags, bulk): the checks, the write and its audit row, then the cache. */
+  private async applyFlags(
+    actor: StaffPrincipal,
+    a: ArticleAccessRow,
+    flags: { isFeatured?: boolean; isBreaking?: boolean },
+    client: ClientInfo,
+  ): Promise<void> {
+    const id = a.id;
     const can = capabilities(a, actor);
     if (!can.read) throw new NotFoundException('Article not found.');
     if (!can.feature) {
@@ -417,7 +451,6 @@ export class ArticleWorkflowService {
       );
     });
     if (a.status === S.PUBLISHED) await this.cache.invalidate('flags');
-    return this.articles.get(actor, id);
   }
 
   // ── Notifications to app readers (push/push-rules.ts) ───────────────
@@ -590,6 +623,109 @@ export class ArticleWorkflowService {
     return a;
   }
 
+  // ── Bulk actions (the portal's article list) ────────────────────────
+
+  /**
+   * One action on many stories. Each story goes through the same rules,
+   * transaction and audit row as the single action, one after another; a
+   * story that can't take it is reported (skipped: nothing to do, or its
+   * state rules it out; failed: not allowed, or it changed meanwhile)
+   * without stopping the rest. Stories that came off the site get one
+   * search-engine ping together, and the run is recorded once as a whole.
+   */
+  async bulk(
+    actor: StaffPrincipal,
+    input: { action: BulkAction; ids: string[]; reason?: string },
+    client: ClientInfo,
+  ) {
+    const need = BULK_PERMISSION[input.action];
+    if (!has(actor, need)) {
+      throw new ForbiddenException(`That needs the ${need} permission.`);
+    }
+    const ids = [...new Set(input.ids)];
+    const results: BulkOutcome[] = [];
+    const cameDown: string[] = [];
+    for (const id of ids) {
+      let title: string | null = null;
+      try {
+        const a = await this.articles.loadAccess(id);
+        if (!capabilities(a, actor).read) {
+          throw new NotFoundException('Article not found.');
+        }
+        title = a.title;
+        const skip = bulkSkip(input.action, a);
+        if (skip) {
+          results.push({ id, title, outcome: 'skipped', message: skip });
+          continue;
+        }
+        switch (input.action) {
+          case 'unpublish':
+          case 'archive':
+            await this.apply(
+              actor,
+              id,
+              a.version,
+              client,
+              input.action === 'unpublish'
+                ? unpublishMove(input.reason)
+                : ARCHIVE_MOVE,
+              { announce: false },
+            );
+            if (a.status === S.PUBLISHED) cameDown.push(a.slug);
+            break;
+          case 'feature':
+          case 'unfeature':
+            await this.applyFlags(
+              actor,
+              a,
+              { isFeatured: input.action === 'feature' },
+              client,
+            );
+            break;
+        }
+        results.push({ id, title, outcome: 'done' });
+      } catch (err) {
+        if (!(err instanceof HttpException)) {
+          this.logger.warn(
+            `Bulk ${input.action} failed for article ${id}: ${(err as Error).message}`,
+          );
+        }
+        results.push({
+          id,
+          title,
+          outcome: 'failed',
+          message:
+            err instanceof HttpException
+              ? err.message
+              : 'Something went wrong with this story. Try it again.',
+        });
+      }
+    }
+    if (cameDown.length) {
+      void this.indexNow?.submitPaths(cameDown.map((slug) => `/news/${slug}`));
+    }
+    const tally = (o: BulkOutcome['outcome']) =>
+      results.filter((r) => r.outcome === o).length;
+    const summary = {
+      action: input.action,
+      done: tally('done'),
+      skipped: tally('skipped'),
+      failed: tally('failed'),
+    };
+    await this.audit.recordSafely({
+      actor: { userId: actor.userId, email: actor.email },
+      action: 'news.article.bulk',
+      entityType: 'NewsArticle',
+      meta: {
+        ...summary,
+        ids,
+        ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
+      },
+      ...client,
+    });
+    return { ...summary, results };
+  }
+
   // ── Internals ───────────────────────────────────────────────────────
 
   private async move(
@@ -599,6 +735,24 @@ export class ArticleWorkflowService {
     client: ClientInfo,
     m: Move,
   ) {
+    await this.apply(actor, id, expected, client, m);
+    return this.articles.get(actor, id);
+  }
+
+  /**
+   * One move: the checks, then the status change, any review decision, a
+   * version and the audit row in one transaction, then the cache and, when
+   * a live story changed, search engines (`announce: false` leaves that to
+   * the caller: a bulk action pings once for all its stories).
+   */
+  private async apply(
+    actor: StaffPrincipal,
+    id: string,
+    expected: number,
+    client: ClientInfo,
+    m: Move,
+    opts: { announce?: boolean } = {},
+  ): Promise<void> {
     const a = await this.articles.loadAccess(id);
     const can = capabilities(a, actor);
     if (!can.read) throw new NotFoundException('Article not found.');
@@ -657,9 +811,8 @@ export class ArticleWorkflowService {
     // Going live, coming down, or a retraction of a live story.
     if (a.status === S.PUBLISHED || m.to === S.PUBLISHED) {
       await this.cache.invalidate(m.action);
-      void this.indexNow?.submitArticle(a.slug);
+      if (opts.announce !== false) void this.indexNow?.submitArticle(a.slug);
     }
-    return this.articles.get(actor, id);
   }
 
   /** What a reader needs before a story can go live. */

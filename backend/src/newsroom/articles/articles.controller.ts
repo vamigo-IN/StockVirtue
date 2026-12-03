@@ -22,6 +22,7 @@ import { clientInfo, StaffPrincipal } from '../../staff/staff-request';
 import { ArticleWorkflowService } from './article-workflow.service';
 import {
   ArticleListQueryDto,
+  BulkArticlesDto,
   CountsQueryDto,
   CreateArticleDto,
   FlagsDto,
@@ -64,6 +65,29 @@ export class ArticlesController {
   @Get('counts')
   counts(@CurrentStaff() actor: StaffPrincipal, @Query() q: CountsQueryDto) {
     return this.articles.counts(actor, q.scope ?? 'all');
+  }
+
+  /** Every story the list's filters match, for "select all that match" (before :id). */
+  @StaffOnly('news.read')
+  @Get('ids')
+  ids(@CurrentStaff() actor: StaffPrincipal, @Query() q: ArticleListQueryDto) {
+    return this.articles.ids(actor, q);
+  }
+
+  /**
+   * One action on many stories (the article list's bulk actions). The
+   * action's own permission is checked once; each story then by the same
+   * rules as the single action, and reported one by one.
+   */
+  @StaffOnly('news.read')
+  @Post('bulk')
+  @HttpCode(200)
+  bulk(
+    @CurrentStaff() actor: StaffPrincipal,
+    @Body() dto: BulkArticlesDto,
+    @Req() req: Request,
+  ) {
+    return this.workflow.bulk(actor, dto, this.client(req));
   }
 
   @StaffOnly('news.create')

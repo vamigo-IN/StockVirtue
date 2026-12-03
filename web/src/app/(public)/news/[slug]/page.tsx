@@ -2,7 +2,9 @@ import type { Metadata } from 'next';
 import type { CSSProperties } from 'react';
 import { notFound } from 'next/navigation';
 import { AdSlot } from '@/components/ads/AdSlot';
+import { NoAds } from '@/components/ads/NoAds';
 import { ArticleBody } from '@/components/news/ArticleBody';
+import { MOST_READ_POOL, notShown } from '@/components/news/MostRead';
 import { NewsImg } from '@/components/news/NewsImg';
 import { ShareBar } from '@/components/news/ShareBar';
 import { AuthorBox } from '@/components/news/story/AuthorBox';
@@ -27,6 +29,7 @@ import {
   breadcrumbJsonLd,
   JsonLdScript,
   newsArticleJsonLd,
+  storyIndexable,
 } from '@/news/seo';
 import type { NewsArticle } from '@/news/types';
 
@@ -71,18 +74,19 @@ export default async function ArticlePage({ params }: Props) {
   if (!a) notFound();
   const [more, settings, snapshot, trending, ipos] = await Promise.all([
     a.category
-      ? getListing({ category: a.category.slug, limit: 6 })
+      ? getListing({ category: a.category.slug, limit: 12 })
       : Promise.resolve(null),
     getSettings(),
     getSnapshot(),
-    getTrending(6),
+    getTrending(MOST_READ_POOL),
     categoryModule(a, null) === 'ipo' ? getIpos() : Promise.resolve(null),
   ]);
-  const relatedIds = new Set(a.related.map((r) => r.id));
-  const moreItems = (more?.items ?? [])
-    .filter((c) => c.id !== a.id && !relatedIds.has(c.id))
-    .slice(0, 4);
-  const mostRead = trending.filter((c) => c.id !== a.id).slice(0, 5);
+  // No story twice on the page: Most read leaves out this story and its
+  // related stories; More in {category} leaves out those and Most read's.
+  const mostRead = notShown(trending, [a, ...a.related]);
+  const moreItems = notShown(more?.items ?? [], [a, ...a.related, ...mostRead], 4);
+  // Ads only where search engines are asked to index the story (NoAds).
+  const ads = storyIndexable(a, settings);
 
   const url = absolute(newsPath.article(a.slug));
   const trail = [
@@ -114,6 +118,7 @@ export default async function ArticlePage({ params }: Props) {
         ]}
       />
       <ViewBeacon id={a.id} />
+      {ads ? null : <NoAds />}
       {/* The white reading band on the mint ground (Emerald Terminal), with
           the 40 px band corners at its foot; the related stories follow on
           the mint. */}
@@ -131,12 +136,12 @@ export default async function ArticlePage({ params }: Props) {
             className={s.body}
             blocks={a.blocks}
             html={a.contentHtml}
-            top={<AdSlot id="story-top" />}
-            inline={<AdSlot id="story-inline" variant="story" />}
+            top={ads ? <AdSlot id="story-top" /> : null}
+            inline={ads ? <AdSlot id="story-inline" variant="story" /> : null}
           />
           <ShareBar url={url} title={a.title} />
           <div className={s.end}>
-            <AdSlot id="story-end" />
+            {ads ? <AdSlot id="story-end" /> : null}
             <Sources sources={a.sources} />
             <Tags tags={a.tags} className={a.sources.length ? 'mt-5' : undefined} />
             {a.author && (a.author.bio || a.author.avatarUrl) ? (
@@ -149,7 +154,7 @@ export default async function ArticlePage({ params }: Props) {
             snapshot={snapshot}
             ipos={ipos}
             mostRead={mostRead}
-            ad={<AdSlot id="story-sidebar" variant="rail" />}
+            ad={ads ? <AdSlot id="story-sidebar" variant="rail" /> : undefined}
           />
           {a.retractedAt ? null : (
             <TryItPanel playUrl={playStoreUrl(settings)} className={s.panel} />

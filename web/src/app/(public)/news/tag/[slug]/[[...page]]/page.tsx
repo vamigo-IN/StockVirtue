@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { NoAds } from '@/components/ads/NoAds';
 import { MarketsNowAside } from '@/components/news/listing/MarketsNowAside';
 import { ListingView } from '@/components/news/ListingView';
 import { getSnapshot } from '@/market/server';
 import { getListing } from '@/news/api';
 import { newsPath, pageFromSegments } from '@/news/routes';
-import { listingMetadata } from '@/news/seo';
+import { listingIndexable, listingMetadata } from '@/news/seo';
 
 export const revalidate = 30;
 
@@ -33,7 +34,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     description: `Stories about ${d.tag.name} from the StockVirtue newsroom.`,
     path: newsPath.tag(d.tag.slug, d.page),
     page: d.page,
-    index: d.listing.total > 0,
+    index: listingIndexable('tag', d.listing.total),
   });
 }
 
@@ -46,6 +47,8 @@ export default async function TagPage(props: Props) {
   const [d, snapshot] = await Promise.all([load(props), getSnapshot()]);
   if (!d) notFound();
   return (
+    <>
+    {listingIndexable('tag', d.listing.total) ? null : <NoAds />}
     <ListingView
       title={d.tag.name}
       description={`Stories tagged ${d.tag.name}, newest first.`}
@@ -56,5 +59,6 @@ export default async function TagPage(props: Props) {
       splash={false}
       rail={snapshot && snapshot.right !== 'OFF' ? <MarketsNowAside initial={snapshot} /> : undefined}
     />
+    </>
   );
 }

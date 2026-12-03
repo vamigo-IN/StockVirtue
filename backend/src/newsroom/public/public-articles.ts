@@ -27,6 +27,20 @@ export function istDay(at = new Date(), offsetDays = 0): string {
     .slice(0, 10);
 }
 
+/**
+ * Fewest words a story needs before the website asks search engines to
+ * index it, lists it in its sitemaps and shows ads beside it. Shorter
+ * stories stay readable and listed; they just aren't offered to search
+ * engines or advertisers, because Google's reviews count thin pages
+ * against the whole site (AdSense: "low value content").
+ */
+export const MIN_INDEXABLE_WORDS = 300;
+
+/** Long enough to offer to search engines and advertisers (MIN_INDEXABLE_WORDS). */
+export function longEnoughToIndex(wordCount: number): boolean {
+  return wordCount >= MIN_INDEXABLE_WORDS;
+}
+
 /** listedWhere for raw SQL over `news_articles a` (search). Keep in step. */
 export const LISTED_SQL = Prisma.sql`a.status = 'PUBLISHED' AND a."publishedAt" <= now() AND a."retractedAt" IS NULL`;
 
@@ -65,6 +79,7 @@ export const DETAIL_SELECT = {
   sourceAttribution: true,
   retractedAt: true,
   retractionNote: true,
+  wordCount: true,
   // No correctionNote: correction notes were retired (6 Nov 2026) and the
   // column is never read. Readers see only the story's updated time.
   category: {

@@ -27,6 +27,8 @@ import {
   inOrder,
   istDay,
   listedWhere,
+  longEnoughToIndex,
+  MIN_INDEXABLE_WORDS,
   publicSocials,
   publicWhere,
   toCard,
@@ -405,15 +407,18 @@ export class PublicNewsService {
   }
 
   /**
-   * The /news homepage: the configured sections, filled in order. Featured
-   * and top stories never repeat a story; category fronts prefer unseen ones.
+   * The /news homepage: the configured sections, filled in order, with no
+   * story twice. Each section takes only stories that no section above it
+   * shows (the breaking banner and Most read included), so a story appears
+   * once, in the highest section that wants it; a section with nothing new
+   * to show is left out. Each section asks for enough stories to fill its
+   * places after the ones already shown are set aside.
    */
   home() {
     return this.cache.get('home', async () => {
       const { config } = await this.homepage.current();
       const shown = new Set<string>();
-      /** Stories in the banner or the featured block. */
-      const prominent = new Set<string>();
+      /** Stories no section above shows, each once, in their order. */
       const fresh = (cards: PublicCard[]) =>
         cards.filter((c, i) => {
           if (shown.has(c.id)) return false;
@@ -436,10 +441,16 @@ export class PublicNewsService {
             sections.push({ id: s.id, type: s.type, title: s.title, items });
             continue;
           case 'breaking':
-            items = await this.breakingCards(limit);
+            items = fresh(await this.breakingCards(limit + shown.size)).slice(
+              0,
+              limit,
+            );
             break;
           case 'trending':
-            items = await this.trendingCards(limit);
+            items = fresh(await this.trendingCards(limit + shown.size)).slice(
+              0,
+              limit,
+            );
             break;
           case 'featured':
             // Featured stories first, topped up with the latest main news.
@@ -465,29 +476,23 @@ export class PublicNewsService {
             });
             if (!cat) continue;
             category = { slug: cat.slug, name: cat.name };
-            const pool = await this.cards(
-              {
-                categoryId: { in: [cat.id, ...cat.children.map((c) => c.id)] },
-              },
-              limit + shown.size,
-            );
-            // Unseen stories first, then ones shown lower down, banner and
-            // featured stories last: a section front still shows its latest
-            // stories rather than vanishing on a quiet news day.
-            const tier = (c: PublicCard) =>
-              prominent.has(c.id) ? 2 : shown.has(c.id) ? 1 : 0;
-            items = [...pool].sort((a, b) => tier(a) - tier(b)).slice(0, limit);
+            // The section's newest stories that aren't on the page yet: on a
+            // quiet news day it shows older ones, or fewer, never a repeat.
+            items = fresh(
+              await this.cards(
+                {
+                  categoryId: {
+                    in: [cat.id, ...cat.children.map((c) => c.id)],
+                  },
+                },
+                limit + shown.size,
+              ),
+            ).slice(0, limit);
             break;
           }
         }
         if (!items.length) continue;
-        if (s.type === 'breaking' || s.type === 'featured') {
-          for (const c of items) prominent.add(c.id);
-        }
-        // The banner and the most-read list may repeat stories shown elsewhere.
-        if (s.type !== 'breaking' && s.type !== 'trending') {
-          for (const c of items) shown.add(c.id);
-        }
+        for (const c of items) shown.add(c.id);
         sections.push({
           id: s.id,
           type: s.type,
@@ -500,48 +505,67 @@ export class PublicNewsService {
     });
   }
 
-  /** Everything a sitemap lists. Stories marked noindex or canonical elsewhere are left out. */
+  /**
+   * Everything a sitemap lists. Stories marked noindex, canonical elsewhere
+   * or too short to index (MIN_INDEXABLE_WORDS) are left out. Sections,
+   * tags and authors carry `stories`, how many listed stories their page
+   * shows, so the website can leave out pages too thin to index.
+   */
   sitemap() {
     return this.cache.get('sitemap', async () => {
       const listed = listedWhere();
-      const [articles, categories, tags, authors] = await Promise.all([
-        this.prisma.newsArticle.findMany({
-          where: listed,
-          orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
-          take: SITEMAP_LIMIT,
-          select: {
-            slug: true,
-            title: true,
-            publishedAt: true,
-            updatedAt: true,
-            seo: true,
-            featuredImage: true,
-          },
-        }),
-        this.prisma.newsCategory.findMany({
-          where: {
-            isActive: true,
-            OR: [
-              { articles: { some: listed } },
-              {
-                children: {
-                  some: { isActive: true, articles: { some: listed } },
-                },
-              },
-            ],
-          },
-          select: { slug: true, updatedAt: true },
-        }),
-        this.prisma.newsTag.findMany({
-          where: { articles: { some: { article: listed } } },
-          select: { slug: true },
-          take: SITEMAP_LIMIT,
-        }),
-        this.prisma.newsAuthor.findMany({
-          where: { isActive: true, articles: { some: listed } },
-          select: { slug: true, updatedAt: true },
-        }),
-      ]);
+      const [articles, categories, perCategory, tags, authors] =
+        await Promise.all([
+          this.prisma.newsArticle.findMany({
+            where: {
+              AND: [listed, { wordCount: { gte: MIN_INDEXABLE_WORDS } }],
+            },
+            orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+            take: SITEMAP_LIMIT,
+            select: {
+              slug: true,
+              title: true,
+              publishedAt: true,
+              updatedAt: true,
+              seo: true,
+              featuredImage: true,
+            },
+          }),
+          this.prisma.newsCategory.findMany({
+            where: { isActive: true },
+            select: {
+              id: true,
+              slug: true,
+              updatedAt: true,
+              children: { where: { isActive: true }, select: { id: true } },
+            },
+          }),
+          this.prisma.newsArticle.groupBy({
+            by: ['categoryId'],
+            where: listed,
+            _count: { _all: true },
+          }),
+          this.prisma.newsTag.findMany({
+            where: { articles: { some: { article: listed } } },
+            select: {
+              slug: true,
+              _count: { select: { articles: { where: { article: listed } } } },
+            },
+            take: SITEMAP_LIMIT,
+          }),
+          this.prisma.newsAuthor.findMany({
+            where: { isActive: true, articles: { some: listed } },
+            select: {
+              slug: true,
+              updatedAt: true,
+              _count: { select: { articles: { where: listed } } },
+            },
+          }),
+        ]);
+      // A section page lists its own stories and its subsections'.
+      const inCategory = new Map(
+        perCategory.map((g) => [g.categoryId, g._count._all]),
+      );
       return {
         articles: articles
           .filter((a) => {
@@ -562,9 +586,22 @@ export class PublicNewsService {
               image: img ? { url: img.url, alt: img.alt } : null,
             };
           }),
-        categories,
-        tags,
-        authors,
+        categories: categories
+          .map((c) => ({
+            slug: c.slug,
+            updatedAt: c.updatedAt,
+            stories: [c.id, ...c.children.map((x) => x.id)].reduce(
+              (n, id) => n + (inCategory.get(id) ?? 0),
+              0,
+            ),
+          }))
+          .filter((c) => c.stories > 0),
+        tags: tags.map((t) => ({ slug: t.slug, stories: t._count.articles })),
+        authors: authors.map((a) => ({
+          slug: a.slug,
+          updatedAt: a.updatedAt,
+          stories: a._count.articles,
+        })),
       };
     });
   }
@@ -808,7 +845,12 @@ export class PublicNewsService {
         title: text(seo.title),
         description: text(seo.description),
         canonicalUrl: text(seo.canonicalUrl),
-        noIndex: seo.noIndex === true || !!a.retractedAt,
+        // Also kept out of search engines (and, on the website, ads): a
+        // retracted story, and one too short to stand on its own.
+        noIndex:
+          seo.noIndex === true ||
+          !!a.retractedAt ||
+          !longEnoughToIndex(a.wordCount),
         noFollow: seo.noFollow === true,
         image: this.image(ogAsset),
       },

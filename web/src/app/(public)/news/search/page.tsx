@@ -1,6 +1,7 @@
 import { Search } from 'lucide-react';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
+import { NoAds } from '@/components/ads/NoAds';
 import { EmptyState, Pagination } from '@/components/news/blocks';
 import { ListingHead } from '@/components/news/listing/ListingHead';
 import s from '@/components/news/listing/listing.module.css';
@@ -61,6 +62,8 @@ export default async function SearchPage({ searchParams }: Props) {
 
   return (
     <>
+      {/* Results pages aren't indexed (robots above), so they take no ads. */}
+      <NoAds />
       <ListingHead title="Search the news" crumbs={[]}>
         <form action="/news/search" method="get" role="search" className={s.searchForm}>
           <label htmlFor="news-q" className="sr-only">

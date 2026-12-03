@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import { MOST_READ_POOL } from '@/components/news/MostRead';
 import { getHubListing } from '@/news/api';
 import type { LandingSlug } from '@/news/routes';
 import { HubHead, hubTitle } from './HubHead';
@@ -16,7 +17,7 @@ const STORIES_TITLE: Partial<Record<LandingSlug, string>> = { ipo: 'IPO stories'
 export async function HubMore({ slug, page }: { slug: LandingSlug; page: number }) {
   const [listing, trending] = await Promise.all([
     getHubListing(slug, { page }),
-    getHubListing(slug, { sort: 'trending', limit: 5 }),
+    getHubListing(slug, { sort: 'trending', limit: MOST_READ_POOL }),
   ]);
   if (!listing || page > listing.totalPages) notFound();
   return (

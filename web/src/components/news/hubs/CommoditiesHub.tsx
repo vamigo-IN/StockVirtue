@@ -4,6 +4,7 @@ import { PriceChart } from '@/components/market/PriceChart';
 import { Container } from '@/components/public/Container';
 import { cn } from '@/lib/utils';
 import { getSnapshot } from '@/market/server';
+import { MOST_READ_POOL } from '@/components/news/MostRead';
 import { getHubListing } from '@/news/api';
 import { HubHead, hubTitle } from './HubHead';
 import { HubStories } from './HubStories';
@@ -33,7 +34,7 @@ const GOLD_SILVER = 'Gold and silver, rebased';
 export async function CommoditiesHub() {
   const [listing, trending, snapshot] = await Promise.all([
     getHubListing('commodities', { page: 1 }),
-    getHubListing('commodities', { sort: 'trending', limit: 5 }),
+    getHubListing('commodities', { sort: 'trending', limit: MOST_READ_POOL }),
     getSnapshot(),
   ]);
   const title = hubTitle('commodities', listing);
