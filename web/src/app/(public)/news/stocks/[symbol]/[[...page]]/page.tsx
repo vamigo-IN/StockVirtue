@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { NoAds } from '@/components/ads/NoAds';
 import { PriceChart } from '@/components/market/PriceChart';
 import { Breadcrumbs, EmptyState, Pagination } from '@/components/news/blocks';
 import { DayGroups } from '@/components/news/DayGroups';
@@ -16,7 +17,7 @@ import { getQuotes, getSnapshot } from '@/market/server';
 import type { QuotesData, Snapshot } from '@/market/types';
 import { getStock } from '@/news/api';
 import { newsPath, pageFromSegments } from '@/news/routes';
-import { listingMetadata } from '@/news/seo';
+import { listingIndexable, listingMetadata } from '@/news/seo';
 import { cn } from '@/lib/utils';
 import c from '@/components/news/StoryCard.module.css';
 import l from '@/components/news/listing/listing.module.css';
@@ -58,7 +59,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     description: `Latest news and analysis on ${name} (${d.stock.exchange}: ${d.stock.symbol}) from the StockVirtue newsroom.`,
     path: newsPath.stock(d.stock.symbol, d.page),
     page: d.page,
-    index: d.listing.total > 0,
+    index: listingIndexable('stock', d.listing.total),
   });
 }
 
@@ -121,6 +122,7 @@ export default async function StockPage(props: Props) {
 
   return (
     <>
+      {listingIndexable('stock', listing.total) ? null : <NoAds />}
       <PageHead
         family="news"
         crumbs={

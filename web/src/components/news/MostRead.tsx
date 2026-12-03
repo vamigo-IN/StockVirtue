@@ -4,6 +4,26 @@ import { StoryRankItem } from './StoryCard';
 import s from './StoryCard.module.css';
 
 /**
+ * How many most-read stories a page asks for: enough that Most read still
+ * has five after notShown() leaves out the stories the page lists (a
+ * listing shows 12). The API answers at most 20.
+ */
+export const MOST_READ_POOL = 20;
+
+/**
+ * Most read without the stories the page already shows (no story twice on
+ * a page): the first `count` of the rest, in their order.
+ */
+export function notShown(
+  items: NewsCard[],
+  shown: Iterable<{ id: string }>,
+  count = 5,
+): NewsCard[] {
+  const ids = new Set(Array.from(shown, (c) => c.id));
+  return items.filter((c) => !ids.has(c.id)).slice(0, count);
+}
+
+/**
  * Most read (spec §4.9): a rail module. A `<div>` (never a `<section>` or
  * an `<article>`) with the 2 px ink rule of rail module tops, the `h3`
  * title in `rail-title` ("Most read", or "Most read in {category}") and an

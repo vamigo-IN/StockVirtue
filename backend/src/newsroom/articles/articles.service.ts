@@ -37,13 +37,12 @@ import { WidgetValidation } from '../content/widget-validation.service';
 import { breakingUntil } from '../breaking';
 import { MediaService } from '../media/media.service';
 import { NewsCache } from '../public/news-cache';
-import {
-  NOTIFY_CAMPAIGN_INCLUDE,
-  notificationView,
-} from '../push/push-rules';
+import { MIN_INDEXABLE_WORDS } from '../public/public-articles';
+import { NOTIFY_CAMPAIGN_INCLUDE, notificationView } from '../push/push-rules';
 import { freeSlug, RESERVED_ARTICLE_SLUGS, slugify } from '../slug';
 import { TaxonomyService } from '../taxonomy/taxonomy.service';
 import { ArticleCapabilities, capabilities, has } from './article-access';
+import { MADE_AUTOMATICALLY, SELECT_ALL_MAX } from './article-bulk';
 import { recordVersion, storedSnapshot } from './article-versions';
 import { UpdateArticleDto } from './articles.dto';
 
@@ -70,6 +69,8 @@ const ACCESS_SELECT = {
   // When its breaking time starts (setFlags, publish): newsroom/breaking.ts.
   isBreaking: true,
   breakingAt: true,
+  // Bulk Feature / Remove from featured skip stories already that way.
+  isFeatured: true,
   assignments: { select: { assigneeId: true, role: true, status: true } },
 } satisfies Prisma.NewsArticleSelect;
 export type ArticleAccessRow = Prisma.NewsArticleGetPayload<{
@@ -128,10 +129,23 @@ const LIST_SELECT = {
   author: { select: { id: true, name: true } },
   createdBy: { select: { id: true, displayName: true } },
   featuredImage: true,
-  _count: { select: { comments: true } },
+  wordCount: true,
+  _count: { select: { comments: true, sourceItems: true } },
 } satisfies Prisma.NewsArticleSelect;
 
 type Scope = 'all' | 'mine' | 'assigned';
+
+/** The article list's filters (the portal's Articles page, and its "select all"). */
+export interface ArticleQuery {
+  status?: NewsStatus;
+  q?: string;
+  categoryId?: string;
+  scope?: Scope;
+  /** automatic: made by a news source's automation (MADE_AUTOMATICALLY); newsroom: by a person. */
+  origin?: 'automatic' | 'newsroom';
+  /** short: under MIN_INDEXABLE_WORDS words (kept out of search engines and ads). */
+  length?: 'short';
+}
 
 /** Articles: reading, saving, versions. Workflow moves live in ArticleWorkflowService. */
 @Injectable()
@@ -169,17 +183,11 @@ export class ArticlesService {
     return has(actor, 'news.read_all') ? {} : { OR: [mine, assigned] };
   }
 
-  async list(
+  /** The stories the list's filters match, within what the person may see. */
+  private listWhere(
     actor: StaffPrincipal,
-    q: {
-      status?: NewsStatus;
-      q?: string;
-      categoryId?: string;
-      scope?: Scope;
-      cursor?: string;
-      limit: number;
-    },
-  ) {
+    q: ArticleQuery,
+  ): Prisma.NewsArticleWhereInput {
     // Published stories are public, so anyone in the newsroom may find them
     // (e.g. to link as related); everything else stays own/assigned scoped.
     const publicOnly =
@@ -189,6 +197,11 @@ export class ArticlesService {
     ];
     if (q.status) and.push({ status: q.status });
     if (q.categoryId) and.push({ categoryId: q.categoryId });
+    if (q.origin === 'automatic') and.push(MADE_AUTOMATICALLY);
+    if (q.origin === 'newsroom') and.push({ NOT: MADE_AUTOMATICALLY });
+    if (q.length === 'short') {
+      and.push({ wordCount: { lt: MIN_INDEXABLE_WORDS } });
+    }
     const term = q.q?.trim();
     if (term) {
       and.push({
@@ -198,8 +211,15 @@ export class ArticlesService {
         ],
       });
     }
+    return { AND: and };
+  }
+
+  async list(
+    actor: StaffPrincipal,
+    q: ArticleQuery & { cursor?: string; limit: number },
+  ) {
     const rows = await this.prisma.newsArticle.findMany({
-      where: { AND: and },
+      where: this.listWhere(actor, q),
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       take: q.limit + 1,
       ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
@@ -213,9 +233,30 @@ export class ArticlesService {
           ? this.media.view(featuredImage).thumbUrl
           : null,
         comments: _count.comments,
+        // As MADE_AUTOMATICALLY: from a news source, created by no one.
+        automatic: !r.createdBy && _count.sourceItems > 0,
       }),
     );
     return { items, nextCursor: more ? items[items.length - 1].id : null };
+  }
+
+  /**
+   * Every story the list's filters match, newest edit first, for the
+   * portal's "select all that match" (at most SELECT_ALL_MAX; `total` says
+   * how many match in all).
+   */
+  async ids(actor: StaffPrincipal, q: ArticleQuery) {
+    const where = this.listWhere(actor, q);
+    const [total, rows] = await Promise.all([
+      this.prisma.newsArticle.count({ where }),
+      this.prisma.newsArticle.findMany({
+        where,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: SELECT_ALL_MAX,
+        select: { id: true },
+      }),
+    ]);
+    return { ids: rows.map((r) => r.id), total, capped: total > rows.length };
   }
 
   /** How many articles are in each state, for the list's tabs. */

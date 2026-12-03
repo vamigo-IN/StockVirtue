@@ -150,7 +150,11 @@ export interface NewsSitemap {
     updatedAt: string;
     image: { url: string; alt: string } | null;
   }[];
-  categories: { slug: string; updatedAt: string }[];
-  tags: { slug: string }[];
-  authors: { slug: string; updatedAt: string }[];
+  /**
+   * `stories`: how many published stories the page lists (a section counts
+   * its subsections'), for listingIndexable(). Missing from an older API.
+   */
+  categories: { slug: string; updatedAt: string; stories?: number }[];
+  tags: { slug: string; stories?: number }[];
+  authors: { slug: string; updatedAt: string; stories?: number }[];
 }

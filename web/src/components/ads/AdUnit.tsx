@@ -2,6 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element -- ad pictures come from anywhere (https) */
 import { clsx } from 'clsx';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { AD_LABEL, DESKTOP_QUERY, type AdCreative, type LiveAd } from '@/ads/placements';
 import { CONSENT_EVENT, isCurrentConsent, readConsent } from '@/lib/consent';
@@ -9,7 +10,10 @@ import s from './ads.module.css';
 
 type AdsWindow = Window & { adsbygoogle?: unknown[] };
 
-/** Pages under /news that take no ads (as ConsentScripts): the news 404 and data-no-ads. */
+/**
+ * Pages under /news that take no ads (as ConsentScripts): the news 404 and
+ * data-no-ads (NoAds: pages search engines are asked not to index).
+ */
 const NO_ADS = '[data-news-404], [data-no-ads]';
 
 /**
@@ -137,7 +141,8 @@ function Video({ creative }: { creative: Extract<AdCreative, { type: 'video' }> 
  *   non-personalised ads when Settings › Advertising allows them);
  * - embeds and code: advertising consent (they are other companies' pages);
  * - pictures and videos: always (they are files, with a link).
- * Never on the news 404. The box keeps `data-ad-place` for #ad-places.
+ * Never on the news 404 or a page marked NoAds. The box keeps
+ * `data-ad-place` for #ad-places.
  */
 export function AdUnit({
   ad,
@@ -163,9 +168,12 @@ export function AdUnit({
   const advertising = useAdvertising(consentVersion);
   const desktop = useMedia(DESKTOP_QUERY);
   const [blocked, setBlocked] = useState(false);
+  // Checked again on every page change: the news layout's banner stays
+  // mounted while the pages under it come and go.
+  const pathname = usePathname();
   useEffect(() => {
     setBlocked(!!document.querySelector(NO_ADS));
-  }, []);
+  }, [pathname]);
 
   const box = clsx(
     s.place,

@@ -5,6 +5,7 @@ import { FileText, MessageSquare, Plus, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { ArticleStatusBadge } from '@/components/portal/ArticleStatusBadge';
 import {
   EmptyState,
@@ -16,6 +17,7 @@ import { usePortalMe } from '@/components/portal/PortalShell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -44,6 +46,22 @@ import {
   useArticles,
   useCategories,
 } from '@/portal/queries';
+import type { ArticleIds, BulkArticleAction } from '@/portal/types';
+import { BulkBar, BulkDialog, bulkActionsFor, stories } from './BulkActions';
+
+/**
+ * Under this many words a story is hidden from search engines and shown
+ * without ads (the API's MIN_INDEXABLE_WORDS); the list marks it.
+ */
+const SHORT_WORDS = 300;
+
+/** What's selected for bulk actions, and the filters it was chosen under. */
+interface Selection {
+  key: string;
+  ids: ReadonlySet<string>;
+  /** Set by "Select every story that matches". */
+  matching: { total: number; capped: boolean } | null;
+}
 
 const TABS: { value: string; label: string; statuses?: string[] }[] = [
   { value: 'all', label: 'All' },
@@ -162,6 +180,10 @@ export function ArticlesView() {
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
   const [categoryId, setCategoryId] = useState('all');
+  const [origin, setOrigin] = useState<'all' | 'automatic' | 'newsroom'>(
+    'all',
+  );
+  const [length, setLength] = useState<'all' | 'short'>('all');
   const [creating, setCreating] = useState(false);
   const categories = useCategories();
   useEffect(() => {
@@ -174,10 +196,78 @@ export function ArticlesView() {
     ...(tab !== 'all' ? { status: tab } : {}),
     ...(q ? { q } : {}),
     ...(categoryId !== 'all' ? { categoryId } : {}),
+    ...(origin !== 'all' ? { origin } : {}),
+    ...(length !== 'all' ? { length } : {}),
   };
+  const filtered =
+    !!q || categoryId !== 'all' || origin !== 'all' || length !== 'all';
   const list = useArticles(filters);
   const counts = useArticleCounts(scope);
   const rows = list.data?.pages.flatMap((p) => p.items) ?? [];
+
+  // Bulk actions. A selection belongs to the filters it was made under:
+  // changing them clears it (state adjusted while rendering, as React
+  // advises for derived resets).
+  const actions = bulkActionsFor(me);
+  const filtersKey = JSON.stringify(filters);
+  const [sel, setSel] = useState<Selection>(() => ({
+    key: filtersKey,
+    ids: new Set(),
+    matching: null,
+  }));
+  if (sel.key !== filtersKey) {
+    setSel({ key: filtersKey, ids: new Set(), matching: null });
+  }
+  const [loadingIds, setLoadingIds] = useState(false);
+  const [running, setRunning] = useState<{
+    action: BulkArticleAction;
+    ids: string[];
+  } | null>(null);
+  const shownIds = rows.map((a) => a.id);
+  const shownSelected = shownIds.filter((id) => sel.ids.has(id)).length;
+  const allShown = rows.length > 0 && shownSelected === rows.length;
+
+  function toggle(id: string, on: boolean) {
+    setSel((s) => {
+      const ids = new Set(s.ids);
+      if (on) ids.add(id);
+      else ids.delete(id);
+      return { ...s, ids, matching: null };
+    });
+  }
+  function selectShown(on: boolean) {
+    setSel((s) => ({
+      ...s,
+      ids: on ? new Set([...s.ids, ...shownIds]) : new Set(),
+      matching: null,
+    }));
+  }
+  function keepSelected(ids: Iterable<string>) {
+    setSel((s) => ({ ...s, ids: new Set(ids), matching: null }));
+  }
+  async function selectMatching() {
+    const key = filtersKey;
+    setLoadingIds(true);
+    try {
+      const res = await api<ArticleIds>('staff/articles/ids', {
+        query: { ...filters },
+      });
+      // Only if the filters are still the ones it was asked for.
+      setSel((s) =>
+        s.key === key
+          ? {
+              key,
+              ids: new Set(res.ids),
+              matching: { total: res.total, capped: res.capped },
+            }
+          : s,
+      );
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setLoadingIds(false);
+    }
+  }
 
   return (
     <>
@@ -230,8 +320,8 @@ export function ArticlesView() {
           );
         })}
       </div>
-      <div className="mb-4 flex flex-col gap-2 sm:flex-row">
-        <div className="relative flex-1 sm:max-w-sm">
+      <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <div className="relative flex-1 sm:max-w-sm sm:min-w-56">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={text}
@@ -268,6 +358,31 @@ export function ArticlesView() {
             {!readAll && <SelectItem value="all">Mine and assigned</SelectItem>}
           </SelectContent>
         </Select>
+        <Select
+          value={origin}
+          onValueChange={(v) => setOrigin(v as typeof origin)}
+        >
+          <SelectTrigger className="sm:w-52" aria-label="Made by">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Made by anyone</SelectItem>
+            <SelectItem value="automatic">Made automatically</SelectItem>
+            <SelectItem value="newsroom">Made by the newsroom</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select
+          value={length}
+          onValueChange={(v) => setLength(v as typeof length)}
+        >
+          <SelectTrigger className="sm:w-44" aria-label="Length">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Any length</SelectItem>
+            <SelectItem value="short">Under {SHORT_WORDS} words</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       {list.error ? (
@@ -277,19 +392,72 @@ export function ArticlesView() {
       ) : rows.length === 0 ? (
         <EmptyState
           icon={FileText}
-          title={q ? 'No stories match that search' : 'Nothing here yet'}
+          title={
+            q
+              ? 'No stories match that search'
+              : filtered
+                ? 'No stories match these filters'
+                : 'Nothing here yet'
+          }
         >
-          {can(me, 'news.create') && !q && 'Start a new article to get going.'}
+          {can(me, 'news.create') &&
+            !filtered &&
+            'Start a new article to get going.'}
         </EmptyState>
       ) : (
         <>
           <Card className="gap-0 overflow-hidden py-0">
+            {actions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/40 px-4 py-2 text-sm">
+                <Checkbox
+                  checked={
+                    allShown ? true : shownSelected > 0 ? 'indeterminate' : false
+                  }
+                  onCheckedChange={(v) => selectShown(v === true)}
+                  aria-label="Select every story shown"
+                />
+                <span className="text-muted-foreground">
+                  {sel.matching
+                    ? sel.matching.capped
+                      ? `The ${stories(sel.ids.size)} edited most recently, of ${sel.matching.total.toLocaleString('en-IN')} that match, are selected (the most at once).`
+                      : `All ${stories(sel.matching.total)} that match are selected.`
+                    : sel.ids.size
+                      ? `${stories(sel.ids.size)} selected`
+                      : `Select the ${stories(rows.length)} shown`}
+                </span>
+                {allShown && list.hasNextPage && !sel.matching && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0"
+                    onClick={() => void selectMatching()}
+                    disabled={loadingIds}
+                  >
+                    {loadingIds
+                      ? 'Selecting…'
+                      : 'Select every story that matches'}
+                  </Button>
+                )}
+              </div>
+            )}
             <ul className="divide-y">
               {rows.map((a) => (
                 <li
                   key={a.id}
-                  className="relative flex items-center gap-4 px-4 py-3 hover:bg-accent/30"
+                  className={cn(
+                    'relative flex items-center gap-4 px-4 py-3 hover:bg-accent/30',
+                    sel.ids.has(a.id) && 'bg-accent/40',
+                  )}
                 >
+                  {actions.length > 0 && (
+                    // Above the row's link, which covers the row.
+                    <Checkbox
+                      checked={sel.ids.has(a.id)}
+                      onCheckedChange={(v) => toggle(a.id, v === true)}
+                      aria-label={`Select “${a.title}”`}
+                      className="relative z-10"
+                    />
+                  )}
                   {a.thumbUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -321,6 +489,31 @@ export function ArticlesView() {
                         <span className="flex items-center gap-0.5">
                           · <MessageSquare className="size-3" /> {a.comments}
                         </span>
+                      )}
+                      {a.wordCount !== undefined && (
+                        <span
+                          className={cn(
+                            a.wordCount < SHORT_WORDS &&
+                              'text-amber-700 dark:text-amber-500',
+                          )}
+                          title={
+                            a.wordCount < SHORT_WORDS
+                              ? `Under ${SHORT_WORDS} words: hidden from search engines and shown without ads`
+                              : undefined
+                          }
+                        >
+                          · {a.wordCount.toLocaleString('en-IN')}{' '}
+                          {a.wordCount === 1 ? 'word' : 'words'}
+                        </span>
+                      )}
+                      {a.automatic && (
+                        <Badge
+                          variant="outline"
+                          className="h-4 px-1 text-[10px]"
+                          title="Made automatically from a news source"
+                        >
+                          Automatic
+                        </Badge>
                       )}
                       {a.isBreaking && (
                         <Badge
@@ -377,6 +570,22 @@ export function ArticlesView() {
             </div>
           )}
         </>
+      )}
+      {actions.length > 0 && sel.ids.size > 0 && (
+        <BulkBar
+          count={sel.ids.size}
+          actions={actions}
+          onAction={(action) => setRunning({ action, ids: [...sel.ids] })}
+          onClear={() => keepSelected([])}
+        />
+      )}
+      {running && (
+        <BulkDialog
+          action={running.action}
+          ids={running.ids}
+          onClose={() => setRunning(null)}
+          onFinished={keepSelected}
+        />
       )}
       <NewArticleDialog open={creating} onOpenChange={setCreating} />
     </>

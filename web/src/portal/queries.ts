@@ -168,6 +168,10 @@ export interface ArticleFilters {
   q?: string;
   categoryId?: string;
   scope?: 'all' | 'mine' | 'assigned';
+  /** Made automatically from a news source, or by the newsroom. */
+  origin?: 'automatic' | 'newsroom';
+  /** 'short': under 300 words (too short to index or carry ads). */
+  length?: 'short';
 }
 
 /** The signed-in person, seeded by the server and refreshed on focus. */

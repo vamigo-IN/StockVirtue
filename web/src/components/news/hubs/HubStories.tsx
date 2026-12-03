@@ -2,7 +2,7 @@ import { EmptyState, Pagination } from '@/components/news/blocks';
 import s from '@/components/news/listing/listing.module.css';
 import { AdSlot } from '@/components/ads/AdSlot';
 import { listingAds, StoryList } from '@/components/news/ListingView';
-import { MostRead } from '@/components/news/MostRead';
+import { MostRead, notShown } from '@/components/news/MostRead';
 import { Container } from '@/components/public/Container';
 import { RuleHead } from '@/components/public/Heads';
 import { cn } from '@/lib/utils';
@@ -34,7 +34,10 @@ export function HubStories({
   /** The hub's name (the CMS name, else the LANDING_PAGES title). */
   title: string;
   listing: NewsListing | null;
-  /** getListing({ category, sort: 'trending', limit: 5 }).items */
+  /**
+   * getHubListing(slug, { sort: 'trending', limit: MOST_READ_POOL }).items:
+   * the aside shows five of them that the list doesn't (no story twice).
+   */
   mostRead: NewsCard[];
   mostReadBelowOnTablet?: boolean;
   /** The RuleHead's text when it isn't "{title} stories" (IPOs: "IPO stories"). */
@@ -42,7 +45,8 @@ export function HubStories({
   className?: string;
 }) {
   const items = listing?.items ?? [];
-  const aside = mostRead.length > 0;
+  const rest = notShown(mostRead, items);
+  const aside = rest.length > 0;
   return (
     <section aria-labelledby={`section-${HEAD_ID}`} className={className}>
       <Container className={h.stories}>
@@ -79,7 +83,7 @@ export function HubStories({
             <AdSlot id="listing-sidebar" variant="rail" />
             {aside ? (
               <aside aria-labelledby={MOST_READ_ID}>
-                <MostRead title={`Most read in ${title}`} items={mostRead} headingId={MOST_READ_ID} />
+                <MostRead title={`Most read in ${title}`} items={rest} headingId={MOST_READ_ID} />
               </aside>
             ) : null}
           </div>

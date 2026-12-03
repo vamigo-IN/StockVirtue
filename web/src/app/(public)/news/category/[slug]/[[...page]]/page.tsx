@@ -1,18 +1,19 @@
 import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import type { ReactNode } from 'react';
+import { NoAds } from '@/components/ads/NoAds';
 import { CommodityBoard } from '@/components/market/CommodityBoard';
 import { IpoWatch } from '@/components/market/IpoBoard';
 import { MarketsNowAside } from '@/components/news/listing/MarketsNowAside';
 import { ListingView, SubSections } from '@/components/news/ListingView';
-import { MostRead } from '@/components/news/MostRead';
+import { MOST_READ_POOL, MostRead, notShown } from '@/components/news/MostRead';
 import { AcademyPanel } from '@/components/public/AcademyPanel';
 import { playStoreUrl } from '@/lib/metadata';
 import { getSettings } from '@/lib/settings';
 import { getIpos, getSnapshot } from '@/market/server';
 import { getListing } from '@/news/api';
 import { isLanding, newsPath, pageFromSegments } from '@/news/routes';
-import { listingMetadata } from '@/news/seo';
+import { listingIndexable, listingMetadata } from '@/news/seo';
 import type { CategoryContext } from '@/news/types';
 
 export const revalidate = 30;
@@ -46,7 +47,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
       `The latest ${d.category.name} stories from the StockVirtue newsroom.`,
     path: newsPath.category(d.category.slug, d.page),
     page: d.page,
-    index: d.listing.total > 0,
+    index: listingIndexable('category', d.listing.total),
   });
 }
 
@@ -109,18 +110,22 @@ export default async function CategoryPage(props: Props) {
   } else if (kind === 'academy') {
     rail = <AcademyPanel headingLevel="h3" playUrl={playStoreUrl(await getSettings())} />;
   } else if (kind === 'most-read') {
-    const trending = await getListing({ category: c.slug, sort: 'trending', limit: 5 });
+    const trending = await getListing({ category: c.slug, sort: 'trending', limit: MOST_READ_POOL });
+    // Not the stories the list beside it already shows.
+    const mostRead = notShown(trending?.items ?? [], d.listing.items);
     const title = `Most read in ${c.name}`;
-    if (trending?.items.length) {
+    if (mostRead.length) {
       rail = (
         <aside aria-labelledby="listing-most-read">
-          <MostRead title={title} items={trending.items} headingId="listing-most-read" />
+          <MostRead title={title} items={mostRead} headingId="listing-most-read" />
         </aside>
       );
     }
   }
 
   return (
+    <>
+    {listingIndexable('category', d.listing.total) ? null : <NoAds />}
     <ListingView
       title={c.name}
       description={c.description || undefined}
@@ -135,5 +140,6 @@ export default async function CategoryPage(props: Props) {
       emptyTitle="No stories in this section yet"
       rail={rail ?? undefined}
     />
+    </>
   );
 }

@@ -17,6 +17,7 @@ import {
   readingMinutes,
   renderHtml,
 } from '../newsroom/content/article-content';
+import { MIN_INDEXABLE_WORDS } from '../newsroom/public/public-articles';
 import { ArticlePublisher } from '../newsroom/publishing/article-publisher';
 import { freeSlug, RESERVED_ARTICLE_SLUGS, slugify } from '../newsroom/slug';
 import { PrismaService } from '../prisma/prisma.service';
@@ -80,6 +81,16 @@ export function storyBody(item: {
   return { paragraphs: [], summary: '', publishable: false };
 }
 
+/** The story's headline: the item's, on one line, at most 200 characters. */
+export function headline(title: string): string {
+  return title.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Untitled story';
+}
+
+/** Words in the paragraphs (runs of non-space characters, as news_articles.wordCount counts). */
+export function wordsIn(paragraphs: string[]): number {
+  return paragraphs.reduce((n, p) => n + (p.match(/\S+/g)?.length ?? 0), 0);
+}
+
 /** Midnight in India, as a UTC instant. */
 export function istDayStart(now: Date): Date {
   return new Date(
@@ -96,6 +107,11 @@ export function istDayStart(now: Date): Date {
  * always with the source credited, and with its picture where the licence
  * covers pictures. Runs in the worker after each fetch; anything it leaves
  * stays in Incoming news for a person.
+ *
+ * Publishing without a person is held to more: the item must stand alone
+ * (standsAlone: long enough, a headline no live story carries), and the
+ * story goes out hidden from search engines, since it repeats the source's
+ * words; an editor who rewrites it turns that off.
  *
  * An AI step that retells the item in our own words can sit in `make` later.
  */
@@ -142,8 +158,10 @@ export class AutoStoryService {
     for (const item of items) {
       if (room <= 0) break;
       const body = storyBody(item);
-      // Nothing the licence lets readers see: a person decides.
+      // Nothing the licence lets readers see, or not a story that can go
+      // out without a person (standsAlone): it waits in Incoming news.
       if (publish && !body.publishable) continue;
+      if (publish && !(await this.standsAlone(item, body))) continue;
       try {
         const id = await this.make(source, item, body, publish, now);
         room--;
@@ -165,6 +183,29 @@ export class AutoStoryService {
       );
     }
     return done;
+  }
+
+  /**
+   * Whether a story made from the item may be published without a person:
+   * enough words to be worth a page of its own (regulators' notices and
+   * auction results are often a line or a table, and thin pages count
+   * against the whole site in Google's reviews), and a headline that no
+   * live or scheduled story already carries (weekly releases repeat theirs
+   * word for word, which reads as duplicate posts).
+   */
+  private async standsAlone(
+    item: NewsSourceItem,
+    body: StoryBody,
+  ): Promise<boolean> {
+    if (wordsIn(body.paragraphs) < MIN_INDEXABLE_WORDS) return false;
+    const same = await this.prisma.newsArticle.findFirst({
+      where: {
+        title: { equals: headline(item.title), mode: 'insensitive' },
+        status: { in: [NewsStatus.PUBLISHED, NewsStatus.SCHEDULED] },
+      },
+      select: { id: true },
+    });
+    return !same;
   }
 
   /** The story itself: a draft, or scheduled for now when it is to be published. */
@@ -190,8 +231,7 @@ export class AutoStoryService {
       articleBase: '/news',
     });
     const text = plainText(doc);
-    const title =
-      item.title.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Untitled story';
+    const title = headline(item.title);
     const slug = await freeSlug(
       slugify(title),
       async (s) =>
@@ -242,8 +282,12 @@ export class AutoStoryService {
               ...(when ? { note: `Published ${when} IST` } : {}),
             },
           ],
+          // Published as it came, it repeats the source's words: kept out of
+          // search engines (and the website's ads) until an editor rewrites
+          // it and turns "Hide from search engines" off.
+          ...(publish ? { seo: { noIndex: true } } : {}),
           editorialNotes: publish
-            ? `Published automatically from ${credit}.`
+            ? `Published automatically from ${credit}. It repeats the source's words, so it is hidden from search engines: rewrite it in our own words, then turn off "Hide from search engines" in SEO.`
             : `Made automatically from ${credit}${when ? ` (${when} IST)` : ''}. Check it against the source and rewrite the headline before publishing.`,
         },
       });

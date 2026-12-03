@@ -38,6 +38,39 @@ export function istIso(iso: string | null | undefined): string | undefined {
 const siteIndexable = (s: SiteSettings) => !s.config.search.noindex;
 
 /**
+ * Whether search engines are asked to index a story, which is also where
+ * it may carry ads (NoAds): not when an editor hid it, it was retracted,
+ * or it is too short to stand on its own (the API says so in seo.noIndex).
+ */
+export function storyIndexable(a: NewsArticle, s: SiteSettings): boolean {
+  return !a.seo.noIndex && siteIndexable(s);
+}
+
+/**
+ * Fewest stories a listing page needs before search engines are asked to
+ * index it, the sitemap lists it and it carries ads. A page with a story
+ * or two is thin, and Google's reviews (AdSense: "low value content") count
+ * thin pages against the whole site; such pages stay open and their links
+ * are followed, they're just not indexed.
+ */
+export const MIN_INDEXED_STORIES = {
+  /** /news/latest and the section pages (/news/markets…). */
+  section: 1,
+  category: 3,
+  author: 3,
+  stock: 3,
+  tag: 5,
+} as const;
+
+/** Whether a listing of `kind` with `total` stories is worth indexing (MIN_INDEXED_STORIES). */
+export function listingIndexable(
+  kind: keyof typeof MIN_INDEXED_STORIES,
+  total: number,
+): boolean {
+  return total >= MIN_INDEXED_STORIES[kind];
+}
+
+/**
  * The site's default share image, for pages without their own: the admin's
  * share image as a JPEG crop through /brand (the library keeps WebP), or
  * /og.png. The same image as `siteShareImage()` in src/lib/metadata.ts.
@@ -96,7 +129,7 @@ export async function articleMetadata(a: NewsArticle): Promise<Metadata> {
         type: 'image/jpeg',
       }
     : defaultShareImage(settings);
-  const index = !a.seo.noIndex && siteIndexable(settings);
+  const index = storyIndexable(a, settings);
   const follow = !a.seo.noFollow && siteIndexable(settings);
   const authorUrl = a.author
     ? absolute(newsPath.author(a.author.slug))

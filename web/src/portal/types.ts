@@ -294,11 +294,42 @@ export interface ArticleListItem {
   createdBy: { id: string; displayName: string } | null;
   thumbUrl: string | null;
   comments: number;
+  /** Words in the story's text. Missing from an older API. */
+  wordCount?: number;
+  /** Made from a news source by no one (auto-stories). Missing from an older API. */
+  automatic?: boolean;
 }
 
 export interface ArticlePage {
   items: ArticleListItem[];
   nextCursor: string | null;
+}
+
+/** Every story the Articles filters match (GET staff/articles/ids). */
+export interface ArticleIds {
+  ids: string[];
+  /** How many match in all; `capped` when that is more than `ids` holds. */
+  total: number;
+  capped: boolean;
+}
+
+/** The Articles list's bulk actions (POST staff/articles/bulk). */
+export type BulkArticleAction = 'unpublish' | 'archive' | 'feature' | 'unfeature';
+
+export interface BulkArticleOutcome {
+  id: string;
+  title: string | null;
+  outcome: 'done' | 'skipped' | 'failed';
+  /** Why it was skipped or failed. */
+  message?: string;
+}
+
+export interface BulkArticlesResult {
+  action: BulkArticleAction;
+  done: number;
+  skipped: number;
+  failed: number;
+  results: BulkArticleOutcome[];
 }
 
 export type ArticleCounts = Record<ArticleStatus, number> & { total: number };
