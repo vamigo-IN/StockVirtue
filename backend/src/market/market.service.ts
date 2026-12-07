@@ -5,9 +5,13 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Exchange } from '../common/exchange';
-import { isBrokerHold } from '../smartapi/smartapi.breaker';
+import { isBrokerUnavailable } from '../smartapi/smartapi.breaker';
 import { SmartApiService } from '../smartapi/smartapi.service';
-import { CandleInterval, CandleRow } from '../smartapi/smartapi.types';
+import {
+  CandleInterval,
+  CandleOIRow,
+  CandleRow,
+} from '../smartapi/smartapi.types';
 import {
   ExpiryBucket,
   GainersLosersType,
@@ -323,10 +327,12 @@ export class MarketService {
         };
       }
     } catch (err) {
-      this.logger.warn(
-        `quote FULL ${inst.exchange}:${inst.token} failed: ` +
-          `${(err as Error).message}; falling back to LTP`,
-      );
+      if (!isBrokerUnavailable(err)) {
+        this.logger.warn(
+          `quote FULL ${inst.exchange}:${inst.token} failed: ` +
+            `${(err as Error).message}; falling back to LTP`,
+        );
+      }
     }
     // Fallback: the cash LTP endpoint (equity only) still gives us OHLC.
     try {
@@ -668,9 +674,9 @@ export class MarketService {
       // up — returning an empty series, which the app shows gracefully as
       // "chart unavailable" — if the daily request fails too. This turns the
       // 500 the app was seeing on F&O contracts into a clean degrade.
-      // (Not logged when the call never reached the broker: its lane paused
-      // or full, which is logged once a minute, not once per chart.)
-      if (!isBrokerHold(err)) {
+      // (Not logged when the broker couldn't be called, its lane paused, full
+      // or refused: each pause is logged once, not once per chart.)
+      if (!isBrokerUnavailable(err)) {
         this.logger.warn(
           `candles ${series.exchange}:${series.token} @${effectiveInterval} ` +
             `failed (${(err as Error).message}); retrying daily`,
@@ -693,7 +699,7 @@ export class MarketService {
           todate: formatIst(now),
         });
       } catch (err2) {
-        if (!isBrokerHold(err2)) {
+        if (!isBrokerUnavailable(err2)) {
           this.logger.warn(
             `candles daily fallback ${series.exchange}:${series.token} ` +
               `failed (${(err2 as Error).message}); returning empty`,
@@ -739,13 +745,26 @@ export class MarketService {
     const from = new Date(
       now.getTime() - clampHours(interval, hours) * 60 * 60 * 1000,
     );
-    const rows = await this.smartapi.getCandlesWithOI({
-      exchange: inst.exchange,
-      symboltoken: inst.token,
-      interval,
-      fromdate: formatIst(from),
-      todate: formatIst(now),
-    });
+    let rows: CandleOIRow[];
+    try {
+      rows = await this.smartapi.getCandlesWithOI({
+        exchange: inst.exchange,
+        symboltoken: inst.token,
+        interval,
+        fromdate: formatIst(from),
+        todate: formatIst(now),
+      });
+    } catch (err) {
+      // Like getCandles: an empty series, which the app shows as "chart
+      // unavailable", rather than a 500 (the OI panel has no fallback).
+      if (!isBrokerUnavailable(err)) {
+        this.logger.warn(
+          `candles with OI ${inst.exchange}:${inst.token} @${interval} ` +
+            `failed (${(err as Error).message}); returning empty`,
+        );
+      }
+      rows = [];
+    }
     return {
       symbol: inst.name,
       tradingsymbol: inst.symbol,
@@ -882,10 +901,12 @@ export class MarketService {
     try {
       rows = await this.smartapi.getOptionGreeks(upperName, upperExpiry);
     } catch (err) {
-      this.logger.warn(
-        `option-greeks ${upperName} ${upperExpiry} failed: ` +
-          `${(err as Error).message}`,
-      );
+      if (!isBrokerUnavailable(err)) {
+        this.logger.warn(
+          `option-greeks ${upperName} ${upperExpiry} failed: ` +
+            `${(err as Error).message}`,
+        );
+      }
     }
     return {
       name: upperName,

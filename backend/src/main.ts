@@ -14,6 +14,7 @@ import compression from 'compression';
 import { AppModule } from './app.module';
 import { AppConfig } from './config/configuration';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
+import { logLevels } from './common/log-levels';
 import { logUnhandledRejections } from './common/process-guards';
 import { mediaFiles } from './storage/media-files';
 import { StorageService } from './storage/storage.service';
@@ -31,7 +32,7 @@ process.env.TZ = process.env.TZ || 'Asia/Kolkata';
 logUnhandledRejections('Process');
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { logger: logLevels() });
   const logger = new Logger('Bootstrap');
   const config = app.get(ConfigService<AppConfig, true>);
 

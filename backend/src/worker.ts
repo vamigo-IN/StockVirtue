@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { logUnhandledRejections } from './common/process-guards';
+import { logLevels } from './common/log-levels';
 import { WorkerModule } from './worker/worker.module';
 
 // Same timezone rule as the API (see main.ts): logs read in IST.
@@ -17,7 +18,9 @@ process.env.DATABASE_POOL_MAX = process.env.WORKER_DATABASE_POOL_MAX || '6';
  * next to the API. No HTTP server — it only consumes BullMQ queues.
  */
 async function bootstrap() {
-  const app = await NestFactory.createApplicationContext(WorkerModule);
+  const app = await NestFactory.createApplicationContext(WorkerModule, {
+    logger: logLevels(),
+  });
   app.enableShutdownHooks();
   new Logger('Worker').log('StockVirtue newsroom worker started');
 }

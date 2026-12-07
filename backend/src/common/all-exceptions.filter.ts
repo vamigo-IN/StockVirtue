@@ -7,6 +7,11 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Response } from 'express';
+import { brokerRetryInMs } from '../smartapi/smartapi.breaker';
+
+/** What the app shows when market data can't be fetched from the broker right now. */
+const BROKER_BUSY_MESSAGE =
+  'Market data is busy right now. Please try again shortly.';
 
 /**
  * The body parser's own client errors (body-parser's `http-errors`, which
@@ -46,6 +51,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
   catch(caught: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
+    // The broker can't be called right now: its lane paused after a refusal,
+    // full, or refusing us. A 503 that says to try again, rather than a 500
+    // logged with its stack for every request: each pause is logged once.
+    const retryInMs = brokerRetryInMs(caught);
+    if (retryInMs !== null) {
+      if (response.headersSent) return;
+      response.setHeader(
+        'Retry-After',
+        String(Math.max(1, Math.ceil(retryInMs / 1000))),
+      );
+      response.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        message: BROKER_BUSY_MESSAGE,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
     const exception = bodyParserError(caught) ?? caught;
     const isHttp = exception instanceof HttpException;
     const status = isHttp
