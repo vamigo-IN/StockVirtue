@@ -72,7 +72,7 @@ import {
  * dependencies and reads the API's cached copy. News pushes need only the
  * Firebase Admin credentials (FirebaseAdminService), not the notifications
  * module, which belongs to the API. Likewise the market calendar
- * (HolidaysService: Redis, the database and NSE's holiday list, no broker)
+ * (HolidaysService: the holiday list the API saved, no broker, no NSE fetch)
  * for the daily trade summary, which also uses the centralised P&L
  * (PnlModule: Prisma only) and, for its in-app channel, NotificationsService
  * with just what it needs (Firebase for the push, RealtimeBusService to

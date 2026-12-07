@@ -4,6 +4,7 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
   forwardRef,
 } from '@nestjs/common';
 import { Order, OrderSide, OrderStatus, OrderType } from '@prisma/client';
@@ -13,9 +14,10 @@ import { HolidaysService } from '../market/holidays.service';
 import { rupeesToPaise } from '../common/money';
 // (re-export needed below)
 import { PrismaService } from '../prisma/prisma.service';
+import { SmartApiService } from '../smartapi/smartapi.service';
 import { SmartApiWsService } from '../ticks/smartapi-ws.service';
 import { TickBusService } from '../ticks/tick-bus.service';
-import { PublishedTick } from '../ticks/tick.types';
+import { EXCHANGE_TO_WS_TYPE, PublishedTick } from '../ticks/tick.types';
 import { OrdersService } from './orders.service';
 
 interface TrackedOrder {
@@ -63,6 +65,26 @@ export const MAX_CONCURRENT_ATTEMPTS = 4;
 export const TRAIL_SAVE_EVERY_MS = 5_000;
 
 /**
+ * Segments whose resting orders are checked against the broker's quote, not
+ * the socket's ticks: currency (CDS). Its socket prices come in other units
+ * than every other segment's (tick-parser.ts), and an order must never fill
+ * at a price in the wrong units, so these orders don't depend on the socket.
+ * Few orders rest there, so the quotes cost little.
+ */
+export const QUOTED_EXCHANGES: ReadonlySet<string> = new Set(['CDS']);
+/** How often resting orders on QUOTED_EXCHANGES are checked while open. */
+export const QUOTE_POLL_MS = 10_000;
+/** Angel One's quote call takes at most 50 tokens per exchange. */
+const QUOTE_BATCH = 50;
+/**
+ * No currency contract trades anywhere near this many rupees: a quote above
+ * it is in the wrong units and is ignored.
+ */
+export const QUOTED_PRICE_MAX = 10_000;
+/** A failing quote check is logged at most this often. */
+const QUOTE_WARN_EVERY_MS = 60_000;
+
+/**
  * An error's message on one line. Prisma's quote the failing call over a
  * dozen lines, source excerpt included; their last line says what failed.
  */
@@ -105,6 +127,9 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
   private running = 0;
   private readonly waiting: (() => void)[] = [];
   private trailTimer: NodeJS.Timeout | null = null;
+  private quoteTimer: NodeJS.Timeout | null = null;
+  private quoting = false;
+  private quoteWarnedAt = 0;
   private unsubscribe: (() => void) | null = null;
 
   constructor(
@@ -114,6 +139,7 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
     private readonly tickBus: TickBusService,
     private readonly smartApiWs: SmartApiWsService,
     private readonly holidays: HolidaysService,
+    @Optional() private readonly smartapi?: SmartApiService,
   ) {}
 
   async onModuleInit() {
@@ -133,11 +159,14 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
       TRAIL_SAVE_EVERY_MS,
     );
     this.trailTimer.unref?.();
+    this.quoteTimer = setInterval(() => void this.pollQuotes(), QUOTE_POLL_MS);
+    this.quoteTimer.unref?.();
   }
 
   async onModuleDestroy(): Promise<void> {
     this.unsubscribe?.();
     if (this.trailTimer) clearInterval(this.trailTimer);
+    if (this.quoteTimer) clearInterval(this.quoteTimer);
     // Keep the newest trailing triggers across a restart.
     await this.saveTrails();
   }
@@ -187,7 +216,9 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
     const set = this.byToken.get(key) ?? new Set<string>();
     set.add(order.id);
     this.byToken.set(key, set);
-    void this.smartApiWs.addRef(order.exchange, order.symboltoken);
+    if (!QUOTED_EXCHANGES.has(order.exchange)) {
+      void this.smartApiWs.addRef(order.exchange, order.symboltoken);
+    }
   }
 
   untrack(orderId: string): void {
@@ -202,13 +233,18 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
     this.tracked.delete(orderId);
     this.failures.delete(orderId);
     this.trailDirty.delete(orderId);
-    void this.smartApiWs.removeRef(cached.exchange, cached.symboltoken);
+    if (!QUOTED_EXCHANGES.has(cached.exchange)) {
+      void this.smartApiWs.removeRef(cached.exchange, cached.symboltoken);
+    }
   }
 
   stats() {
     return {
       pendingCount: this.tracked.size,
       symbolsWatched: this.byToken.size,
+      quotedSymbols: [...this.byToken.keys()].filter((k) =>
+        QUOTED_EXCHANGES.has(k.slice(0, k.indexOf(':'))),
+      ).length,
       attemptsRunning: this.running,
       attemptsWaiting: this.waiting.length,
       ordersFailing: [...this.failures.values()].filter((f) => f.count > 0)
@@ -254,9 +290,12 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
    * Every tick in the process arrives here. Ticks for symbols with no tracked
    * order are dropped at once; for the rest only the newest waiting tick per
    * symbol is kept, and each symbol's ticks are handled one at a time — so a
-   * burst of ticks can't start a burst of overlapping fills.
+   * burst of ticks can't start a burst of overlapping fills. The socket's
+   * ticks for QUOTED_EXCHANGES are ignored: their orders go by the quotes
+   * pollQuotes() hands in (`quoted`).
    */
-  private enqueue(tick: PublishedTick): void {
+  private enqueue(tick: PublishedTick, quoted = false): void {
+    if (!quoted && QUOTED_EXCHANGES.has(tick.exchange)) return;
     const key = `${tick.exchange}:${tick.token}`;
     if (!this.byToken.has(key)) return;
     this.latest.set(key, tick);
@@ -299,7 +338,9 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
     // no calendar would treat a holiday as open), and fire during a special
     // session such as Muhurat trading, even on a Sunday. Gate by the TICK's
     // exchange so commodity (MCX, 09:00–23:30) orders fill in the evening
-    // session, F&O to 15:40 and equity orders stay bound to 09:15–15:30.
+    // session, F&O to 15:45 and equity orders stay bound to 09:15–15:30.
+    // (An expiring index contract stops at 15:30 on its expiry day: fillLimit
+    // refuses it then; contract-hours.ts.)
     if (
       !isMarketOpen(
         new Date(),
@@ -367,6 +408,62 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
         }
         return updated !== null;
       });
+    }
+  }
+
+  /**
+   * Checks the resting orders on QUOTED_EXCHANGES against the broker's last
+   * traded price, one call per 50 contracts, while their segment is open.
+   * Each price goes through the same path as a socket tick, so an order
+   * fills, converts or trails exactly as anywhere else, at that price.
+   */
+  async pollQuotes(): Promise<void> {
+    if (this.quoting || !this.smartapi) return;
+    const tokens = new Map<Exchange, string[]>();
+    for (const o of this.tracked.values()) {
+      if (!QUOTED_EXCHANGES.has(o.exchange)) continue;
+      const list = tokens.get(o.exchange) ?? [];
+      if (!list.includes(o.symboltoken)) list.push(o.symboltoken);
+      tokens.set(o.exchange, list);
+    }
+    if (tokens.size === 0) return;
+    this.quoting = true;
+    try {
+      const calendar = this.holidays.getCachedHolidayDates();
+      for (const [exchange, list] of tokens) {
+        if (!isMarketOpen(new Date(), calendar, exchange)) continue;
+        for (let i = 0; i < list.length; i += QUOTE_BATCH) {
+          const rows = await this.smartapi.getMultiQuote(
+            { [exchange]: list.slice(i, i + QUOTE_BATCH) },
+            'LTP',
+            false,
+          );
+          for (const row of rows) {
+            if (!(row.ltp > 0 && row.ltp < QUOTED_PRICE_MAX)) continue;
+            this.enqueue(
+              {
+                exchange,
+                exchangeType: EXCHANGE_TO_WS_TYPE[exchange],
+                token: row.symbolToken,
+                ltp: row.ltp,
+                ts: Date.now(),
+              },
+              true,
+            );
+          }
+        }
+      }
+    } catch (err) {
+      const now = Date.now();
+      if (now - this.quoteWarnedAt >= QUOTE_WARN_EVERY_MS) {
+        this.quoteWarnedAt = now;
+        this.logger.warn(
+          `Couldn't check resting currency orders against the quote ` +
+            `(trying every ${QUOTE_POLL_MS / 1000} s): ${errorLine(err)}`,
+        );
+      }
+    } finally {
+      this.quoting = false;
     }
   }
 

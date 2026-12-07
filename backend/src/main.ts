@@ -16,6 +16,8 @@ import { AppConfig } from './config/configuration';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { logLevels } from './common/log-levels';
 import { logUnhandledRejections } from './common/process-guards';
+import { MonitoringService } from './monitoring/monitoring.service';
+import { recordRejections } from './monitoring/traffic.interceptor';
 import { mediaFiles } from './storage/media-files';
 import { StorageService } from './storage/storage.service';
 
@@ -55,6 +57,11 @@ async function bootstrap() {
   // Ahead of helmet and compression: media-files.ts sets its own headers
   // (public, cacheable, shown on other sites), and images don't compress.
   app.use('/media', mediaFiles(app.get(StorageService)));
+
+  // The Traffic page's view of requests turned down before a handler (a
+  // guard, an unknown route): after /media, so image requests aren't
+  // counted as traffic.
+  app.use(recordRejections(app.get(MonitoringService)));
 
   // Helmet's default Content-Security-Policy blocks third-party scripts
   // and inline styles, which would break the admin dashboard's Tailwind

@@ -8,8 +8,9 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   ConfirmDialog,
@@ -290,30 +291,135 @@ function exchangeSource(d: SegmentDay, synced: Synced) {
 }
 
 function SyncLine({ synced }: { synced: Synced }) {
-  if (synced.source === 'nse') {
-    return (
+  // The last try failed after the last good read (or there never was one).
+  const failed =
+    synced.lastError !== null &&
+    (synced.fetchedAt === null ||
+      (synced.checkedAt ?? '') > synced.fetchedAt);
+  const due =
+    synced.missingYear !== null ? (
       <>
-        The exchanges’ holidays come from NSE’s holiday list, synced daily;
-        last read{' '}
-        <span title={formatDateTime(synced.fetchedAt)}>
-          {timeAgo(synced.fetchedAt)}
-        </span>
-        .
+        {' '}
+        The {synced.missingYear} list isn’t saved yet: the server asks NSE for
+        it until it is.
+      </>
+    ) : (
+      <>
+        {' '}
+        NSE isn’t asked again until a year is missing (it publishes the next
+        year’s list in mid-December).
       </>
     );
+  return (
+    <>
+      {synced.source === 'nse' ? (
+        <>
+          The exchanges’ holidays come from NSE’s holiday list, saved here
+          {synced.years.length > 0 ? ` (${synced.years.join(', ')})` : ''};
+          read{' '}
+          <span title={formatDateTime(synced.fetchedAt)}>
+            {timeAgo(synced.fetchedAt)}
+          </span>
+          .{due}
+        </>
+      ) : (
+        <>
+          NSE’s holiday list hasn’t been read yet, so the calendar uses
+          StockVirtue’s copy of the exchanges’ lists.{due}
+        </>
+      )}
+      {failed && (
+        <span className="mt-1 flex items-start gap-1.5 text-warning">
+          <AlertTriangle
+            className="mt-0.5 size-4 shrink-0"
+            aria-hidden="true"
+          />
+          <span>
+            NSE couldn’t be read{' '}
+            <span title={formatDateTime(synced.checkedAt)}>
+              {timeAgo(synced.checkedAt)}
+            </span>{' '}
+            ({synced.lastError}). If it keeps refusing the server, open{' '}
+            <a
+              href={synced.dataUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2"
+            >
+              NSE’s holiday data
+            </a>{' '}
+            in your browser, save the page (Ctrl+S) and import the file.
+          </span>
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Only the segments the calendar reads: NSE's file lists a dozen. */
+function pickSegments(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const all = raw as Record<string, unknown>;
+  const picked: Record<string, unknown> = {};
+  for (const key of ['CM', 'FO', 'CD', 'COM']) {
+    if (key in all) picked[key] = all[key];
+  }
+  return picked;
+}
+
+function ImportButton() {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  async function importFile(file: File) {
+    setBusy(true);
+    try {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(await file.text());
+      } catch {
+        toast.error(
+          'That file isn’t NSE’s holiday list. Save the page NSE’s holiday data link opens, as it is, and import that.',
+        );
+        return;
+      }
+      const res = await api<CalendarSyncResult>(
+        'staff/market/calendar/import',
+        { method: 'POST', body: { list: pickSegments(raw) } },
+      );
+      if (res.ok) toast.success(res.message);
+      else toast.error(res.message);
+      await qc.invalidateQueries({ queryKey: qk.marketCalendar });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = '';
+    }
   }
   return (
-    <span className="inline-flex items-start gap-1.5 text-warning">
-      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span>
-        NSE’s holiday list couldn’t be read, so the calendar uses
-        StockVirtue’s copy of the exchanges’ lists. Last tried{' '}
-        <span title={formatDateTime(synced.checkedAt)}>
-          {timeAgo(synced.checkedAt)}
-        </span>
-        .
-      </span>
-    </span>
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept="application/json,.json,.txt"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void importFile(file);
+        }}
+      />
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => input.current?.click()}
+        disabled={busy}
+        title="Import NSE’s holiday list saved from its site"
+      >
+        <Upload />
+        {busy ? 'Importing…' : 'Import NSE file'}
+      </Button>
+    </>
   );
 }
 
@@ -338,7 +444,7 @@ function SyncButton() {
   return (
     <Button size="sm" variant="outline" onClick={sync} disabled={busy}>
       <RefreshCw className={cn(busy && 'animate-spin')} />
-      {busy ? 'Checking…' : 'Check NSE now'}
+      {busy ? 'Fetching…' : 'Fetch from NSE'}
     </Button>
   );
 }
@@ -371,8 +477,9 @@ function DaysCard({
           day or holds a special session. Your entries decide their date for
           their markets, over the exchanges’ data. <SyncLine synced={data.synced} />
         </CardDescription>
-        <CardAction>
+        <CardAction className="flex flex-wrap justify-end gap-2">
           <SyncButton />
+          <ImportButton />
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-6">

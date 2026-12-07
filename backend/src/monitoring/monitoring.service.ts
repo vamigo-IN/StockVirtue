@@ -19,6 +19,10 @@ export interface TrafficEvent {
   ip?: string | null;
   userAgent?: string | null;
   requestId?: string | null;
+  /// Turned down before reaching a handler (a guard, an unknown route):
+  /// counted everywhere but the auth-failure and throttle signals
+  /// (see recordRejections in traffic.interceptor.ts).
+  preHandler?: boolean;
 }
 
 interface AbuseSignal {
@@ -268,7 +272,9 @@ export class MonitoringService implements OnModuleInit {
       },
     });
     // (c) Auth-failure storm (credential stuffing / permission probing).
-    if (evt.status === 401 || evt.status === 403) {
+    // A guard's refusal (an expired token, mostly) isn't counted: see
+    // TrafficEvent.preHandler.
+    if (!evt.preHandler && (evt.status === 401 || evt.status === 403)) {
       signals.push({
         key: `mon:authfail:ip:${ip}:${w5}`,
         sig: {
@@ -282,8 +288,10 @@ export class MonitoringService implements OnModuleInit {
         },
       });
     }
-    // (d) 429 storm (deliberate limit hammering).
-    if (evt.status === 429) {
+    // (d) 429 storm (deliberate limit hammering). The throttle guard's own
+    // 429s aren't counted yet (TrafficEvent.preHandler): per-IP throttles
+    // already trip for users sharing a carrier IP.
+    if (!evt.preHandler && evt.status === 429) {
       signals.push({
         key: `mon:throttled:ip:${ip}:${w5}`,
         sig: {

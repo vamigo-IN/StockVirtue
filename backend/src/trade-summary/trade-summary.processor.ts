@@ -34,7 +34,7 @@ export class TradeSummaryProcessor extends WorkerHost {
 }
 
 /**
- * 16:00 IST every day: equity closes at 15:30 and F&O at 15:40, so the day's
+ * 16:00 IST every day: equity closes at 15:30 and F&O at 15:45, so the day's
  * trades are in. The run itself skips days without a session.
  */
 @Injectable()

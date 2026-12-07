@@ -39,14 +39,17 @@ export function equitySquareOffMinutes(
     : Math.max(last.open, last.close - EQUITY_SQUARE_LEAD_MIN);
 }
 
-/** A book's next square-off after `now` (ms). */
+/**
+ * A book's next square-off after `now` (ms). Two weeks ahead: there's none
+ * on a weekend or holiday, and a long weekend can span several days.
+ */
 function nextSquareOff(
   cal: MarketCalendar,
   segment: Segment,
   now: number,
 ): number {
   const today = istDate(now);
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 14; i++) {
     const next = squareOffTimes(cal, segment, addDays(today, i)).find(
       (t) => t > now,
     );

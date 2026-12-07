@@ -151,6 +151,102 @@ class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
     }
   }
 
+  /// Host only: pick a member, confirm, and make them the host. The old host
+  /// stays in the room as a member and can leave afterwards.
+  Future<void> _handOver(RoomDetail room) async {
+    final others = room.leaderboard.where((e) => !e.isYou).toList()
+      ..sort(
+        (a, b) =>
+            a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
+      );
+    if (others.isEmpty) return;
+    final picked = await showModalBottomSheet<RoomLeaderboardEntry>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.7,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const ListTile(
+                title: Text(
+                  'Hand over to…',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: Text(
+                  'The new host manages the room and can close it. You stay '
+                  'in it as a member, and can leave afterwards.',
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: others.length,
+                  itemBuilder: (_, i) {
+                    final e = others[i];
+                    return ListTile(
+                      leading: const Icon(Icons.person_outline),
+                      title: Text(
+                        e.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text('Rank ${e.rank}'),
+                      onTap: () => Navigator.of(ctx).pop(e),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Make ${picked.displayName} the host?'),
+        content: Text(
+          'They’ll manage "${room.name}" and can close it. You stay in the '
+          'room as a member.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Hand over'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(roomsRepositoryProvider).handOver(room.id, picked.userId);
+      ref.invalidate(roomDetailProvider(room.id));
+      ref.invalidate(myRoomsProvider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${picked.displayName} is now the host')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyError(e, context: 'room-handover'))),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(roomDetailProvider(widget.roomId));
@@ -167,10 +263,32 @@ class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
         actions: [
           if (async.value != null) ...[
             if (isOwner)
-              IconButton(
-                icon: const Icon(Icons.delete_outline),
-                tooltip: 'Close room',
-                onPressed: () => _close(async.value!),
+              PopupMenuButton<String>(
+                tooltip: 'Room options',
+                onSelected: (action) {
+                  final room = async.value!;
+                  if (action == 'handover') _handOver(room);
+                  if (action == 'close') _close(room);
+                },
+                itemBuilder: (_) => [
+                  if (async.value!.leaderboard.any((e) => !e.isYou))
+                    const PopupMenuItem(
+                      value: 'handover',
+                      child: ListTile(
+                        leading: Icon(Icons.swap_horiz_rounded),
+                        title: Text('Hand over to a member'),
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  const PopupMenuItem(
+                    value: 'close',
+                    child: ListTile(
+                      leading: Icon(Icons.delete_outline),
+                      title: Text('Close room'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                ],
               )
             else if (async.value!.iAmMember)
               IconButton(

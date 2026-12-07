@@ -24,7 +24,11 @@ import { AppConfig } from '../config/configuration';
 import { HolidaysService } from '../market/holidays.service';
 import { CurrentStaff, StaffOnly } from '../staff/staff-auth.guard';
 import { clientInfo, StaffPrincipal } from '../staff/staff-request';
-import { CalendarEntryDto, CalendarQueryDto } from './market-calendar.dto';
+import {
+  CalendarEntryDto,
+  CalendarQueryDto,
+  HolidayListImportDto,
+} from './market-calendar.dto';
 import { MarketCalendarService } from './market-calendar.service';
 import { MarketClock } from './market-clock';
 
@@ -85,11 +89,22 @@ export class MarketCalendarStaffController {
     return this.calendar.create(actor, dto, this.client(req));
   }
 
-  /** Re-pull NSE's holiday list now. */
+  /** Fetch NSE's holiday list now, and save it. */
   @StaffOnly('market.configure')
   @Post('sync')
   sync(@CurrentStaff() actor: StaffPrincipal, @Req() req: Request) {
     return this.calendar.sync(actor, this.client(req));
+  }
+
+  /** Save NSE's holiday list from a file, when NSE refuses the server. */
+  @StaffOnly('market.configure')
+  @Post('import')
+  importList(
+    @CurrentStaff() actor: StaffPrincipal,
+    @Body() dto: HolidayListImportDto,
+    @Req() req: Request,
+  ) {
+    return this.calendar.importList(actor, dto.list, this.client(req));
   }
 
   @StaffOnly('market.configure')

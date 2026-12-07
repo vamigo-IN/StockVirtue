@@ -68,6 +68,15 @@ class RoomsRepository {
     await _dio.delete<Map<String, dynamic>>('/rooms/$roomId');
   }
 
+  /// Hands the room to another member (host only). The old host stays in
+  /// the room as a member, and can leave afterwards.
+  Future<void> handOver(String roomId, String userId) async {
+    await _dio.post<Map<String, dynamic>>(
+      '/rooms/$roomId/owner',
+      data: {'userId': userId},
+    );
+  }
+
   Future<List<RoomSummary>> listMine() async {
     final res = await _dio.get<Map<String, dynamic>>('/rooms/mine');
     final rooms = (res.data!['rooms'] as List).cast<Map<String, dynamic>>();

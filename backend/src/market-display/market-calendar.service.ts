@@ -19,7 +19,12 @@ import {
   parseHhmm,
   SEGMENT_INFO,
 } from '../common/market-calendar';
-import { HolidaysService, SyncResult } from '../market/holidays.service';
+import { NSE_HOLIDAY_MASTER_URL } from '../market/exchange-calendar';
+import {
+  HolidaysService,
+  missingYear,
+  SyncResult,
+} from '../market/holidays.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ClientInfo, StaffPrincipal } from '../staff/staff-request';
 import { CalendarEntryDto } from './market-calendar.dto';
@@ -148,6 +153,14 @@ export class MarketCalendarService {
         fetchedAt: exchange.fetchedAt,
         checkedAt: exchange.checkedAt,
         url: NSE_HOLIDAYS_PAGE,
+        /** NSE's JSON, for saving from a browser and importing here. */
+        dataUrl: NSE_HOLIDAY_MASTER_URL,
+        /** Why the last fetch failed; null after a good one. */
+        lastError: exchange.lastError,
+        /** The years NSE's list has been read for. */
+        years: exchange.nseYears,
+        /** The year the API will fetch NSE's list for, or null if none is due. */
+        missingYear: missingYear(exchange, now),
         holidays: exchange.holidays
           .filter((h) => {
             const y = Number(h.date.slice(0, 4));
@@ -250,6 +263,29 @@ export class MarketCalendarService {
       ...client,
     });
     if (result.ok) await this.cache.invalidate('market holidays synced');
+    return result;
+  }
+
+  /// NSE's holiday list as the owner saved it from NSE's site, for when NSE
+  /// refuses the server's own request. Checked and saved like a fetch.
+  async importList(
+    actor: StaffPrincipal,
+    list: unknown,
+    client: ClientInfo,
+  ): Promise<SyncResult> {
+    const result = await this.holidays.importNseList(list);
+    await this.audit.record({
+      actor: { userId: actor.userId, email: actor.email },
+      action: 'market.calendar.import',
+      entityType: 'MarketCalendarEntry',
+      after: {
+        ok: result.ok,
+        source: result.source,
+        holidays: result.holidays,
+      },
+      ...client,
+    });
+    if (result.ok) await this.cache.invalidate('market holidays imported');
     return result;
   }
 

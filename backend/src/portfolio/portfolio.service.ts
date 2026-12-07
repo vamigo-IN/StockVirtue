@@ -1,5 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
-import { Wallet } from '@prisma/client';
+import { Position, Prisma, Wallet } from '@prisma/client';
 import { commoditySpec } from '../common/contract-specs';
 import { Exchange } from '../common/exchange';
 import { addDays, istDate, istInstant } from '../common/market-calendar';
@@ -32,8 +32,53 @@ export interface TotalsP {
 /// SmartAPI's multi-quote accepts at most 50 tokens per request.
 const QUOTE_BATCH = 50;
 
+/// How many contracts' last known prices are kept (oldest dropped first).
+const LAST_PRICE_CAP = 20_000;
+
+/** Open contracts priced for a valuation. */
+export interface PricedContracts {
+  /** `exchange:token` → rupees: priced now, or the last known price. */
+  prices: Map<string, number>;
+  /** Contracts priced from their last known price: the quote failed now. */
+  stale: Set<string>;
+  /** Contracts with no price at all, so valued at cost. */
+  unpriced: Set<string>;
+}
+
+/** A bonus credit, for trading-only returns. */
+export interface CreditRow {
+  amountP: bigint;
+  createdAt: Date;
+}
+
+/** Several users' books, read in one snapshot (PortfolioService.readBooks). */
+export interface Books {
+  /** When they were read. */
+  readAt: Date;
+  userIds: string[];
+  wallets: Map<string, Wallet>;
+  positions: Position[];
+  /** Each user's bonus credits since the date asked for. */
+  credits: Map<string, CreditRow[]>;
+}
+
+/** Books priced (PortfolioService.priceBooks). */
+export interface PricedBooks {
+  totals: Map<string, TotalsP>;
+  /** Users holding a contract priced from its last known price. */
+  stale: Set<string>;
+  /** Users holding a contract with no price at all (valued at cost). */
+  unpriced: Set<string>;
+}
+
 @Injectable()
 export class PortfolioService {
+  /// The price each contract last had (`exchange:token` → rupees), from the
+  /// live feed or a quote. When the broker's quote fails, a holding is valued
+  /// at this price rather than at cost: a cost value shows no P&L at all, and
+  /// moves every ranking the holder is in until the quote comes back.
+  private readonly lastPrices = new Map<string, number>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly wallet: WalletService,
@@ -240,49 +285,92 @@ export class PortfolioService {
     userIds: string[],
   ): Promise<Map<string, TotalsP>> {
     const unique = [...new Set(userIds)];
-    const out = new Map<string, TotalsP>();
-    if (unique.length === 0) return out;
+    if (unique.length === 0) return new Map<string, TotalsP>();
 
     const [wallets, allPositions] = await Promise.all([
       this.prisma.wallet.findMany({ where: { userId: { in: unique } } }),
       this.prisma.position.findMany({ where: { userId: { in: unique } } }),
     ]);
-    const walletByUser = new Map<string, Wallet>(
-      wallets.map((w) => [w.userId, w]),
-    );
-    // A user who has never traded may not have a wallet row yet.
-    for (const id of unique) {
-      if (!walletByUser.has(id)) {
-        walletByUser.set(id, await this.wallet.get(id));
-      }
-    }
-
+    const walletByUser = await this.walletsOf(unique, wallets);
     const open = allPositions.filter((p) => p.quantity !== 0);
-    const ltpByKey = await this.fetchLtpMap(open);
+    const { prices } = await this.priceContracts(open);
+    return totalsFrom(unique, walletByUser, allPositions, prices);
+  }
 
-    for (const id of unique) {
-      const w = walletByUser.get(id)!;
-      out.set(id, {
-        totalEquityP: w.balanceP,
-        investedP: 0n,
-        realizedPnLP: 0n,
-        unrealizedPnLP: 0n,
-        balanceP: w.balanceP,
-        marginReservedP: w.marginReservedP,
-      });
+  /// Several users' books for a record that can't be redone, such as a
+  /// tournament's opening or closing bell: wallets, positions and bonus
+  /// credits read in one snapshot, so a fill or a credit landing meanwhile
+  /// is either wholly in it or wholly out (read separately, a fill's cash
+  /// could be counted without its position). Priced with priceBooks, as
+  /// often as it takes to get fresh prices, without reading them again.
+  async readBooks(userIds: string[], creditsSince?: Date): Promise<Books> {
+    const unique = [...new Set(userIds)];
+    const readAt = new Date();
+    const where = { userId: { in: unique } };
+    const [wallets, positions, creditRows] = await this.prisma.$transaction(
+      [
+        this.prisma.wallet.findMany({ where }),
+        this.prisma.position.findMany({ where }),
+        this.prisma.walletCredit.findMany({
+          where: creditsSince
+            ? { ...where, createdAt: { gte: creditsSince } }
+            : { userId: { in: [] } }, // none asked for
+          select: { userId: true, amountP: true, createdAt: true },
+          orderBy: { createdAt: 'asc' },
+        }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+    const credits = new Map<string, CreditRow[]>();
+    for (const c of creditRows) {
+      const list = credits.get(c.userId) ?? [];
+      list.push({ amountP: c.amountP, createdAt: c.createdAt });
+      credits.set(c.userId, list);
     }
-    for (const p of allPositions) {
-      const t = out.get(p.userId);
-      if (!t) continue;
-      t.realizedPnLP += p.realizedPnLP;
-      if (p.quantity === 0) continue;
-      const ltp = ltpByKey.get(`${p.exchange}:${p.symboltoken}`);
-      const v = valuePosition(p, ltp !== undefined ? rupeesToPaise(ltp) : null);
-      t.investedP += v.investedP;
-      t.unrealizedPnLP += v.unrealizedP;
-      t.totalEquityP += v.equityP;
+    return {
+      readAt,
+      userIds: unique,
+      wallets: await this.walletsOf(unique, wallets),
+      positions,
+      credits,
+    };
+  }
+
+  /// Totals of books read by readBooks, at the prices now. Reports the users
+  /// holding a contract the quote couldn't price now, so the caller can wait
+  /// for a fresh quote and price them again.
+  async priceBooks(books: Books): Promise<PricedBooks> {
+    const open = books.positions.filter((p) => p.quantity !== 0);
+    const priced = await this.priceContracts(open);
+    const out: PricedBooks = {
+      totals: totalsFrom(
+        books.userIds,
+        books.wallets,
+        books.positions,
+        priced.prices,
+      ),
+      stale: new Set(),
+      unpriced: new Set(),
+    };
+    for (const p of open) {
+      const key = priceKey(p);
+      if (priced.unpriced.has(key)) out.unpriced.add(p.userId);
+      else if (priced.stale.has(key)) out.stale.add(p.userId);
     }
     return out;
+  }
+
+  /// Each user's wallet. A user who has never traded may not have a wallet
+  /// row yet: it's created with the starting balance.
+  private async walletsOf(
+    userIds: string[],
+    wallets: Wallet[],
+  ): Promise<Map<string, Wallet>> {
+    const byUser = new Map<string, Wallet>(wallets.map((w) => [w.userId, w]));
+    for (const id of userIds) {
+      if (!byUser.has(id)) byUser.set(id, await this.wallet.get(id));
+    }
+    return byUser;
   }
 
   /// Reads the user's daily portfolio snapshots back as a series.
@@ -336,25 +424,38 @@ export class PortfolioService {
     };
   }
 
-  /// `exchange:token` → LTP for every distinct contract: from the live feed
-  /// where it has a current price (LivePricesService), the rest in ≤50-token
-  /// multi-quote batches. Best-effort: a failed batch just leaves its
-  /// contracts unpriced (valued at cost) rather than failing the caller.
+  /// `exchange:token` → LTP for every distinct contract (see priceContracts).
   private async fetchLtpMap(
     positions: { exchange: string; symboltoken: string }[],
   ): Promise<Map<string, number>> {
+    return (await this.priceContracts(positions)).prices;
+  }
+
+  /// Prices every distinct contract: from the live feed where it has a
+  /// current price (LivePricesService), the rest in ≤50-token multi-quote
+  /// batches. Best-effort: a contract the quote didn't price (a failed or
+  /// refused batch, a contract left out of the answer) gets its last known
+  /// price, and only one never priced since the server started is left
+  /// unpriced (valued at cost). Never fails the caller.
+  private async priceContracts(
+    positions: { exchange: string; symboltoken: string }[],
+  ): Promise<PricedContracts> {
     const tokens = new Map<string, Set<string>>();
     for (const p of positions) {
       let set = tokens.get(p.exchange);
       if (!set) tokens.set(p.exchange, (set = new Set()));
       set.add(p.symboltoken);
     }
-    const ltpByKey = new Map<string, number>();
+    const priced: PricedContracts = {
+      prices: new Map(),
+      stale: new Set(),
+      unpriced: new Set(),
+    };
     const flat: { exchange: string; token: string }[] = [];
     for (const [exchange, set] of tokens) {
       for (const token of set) {
         const live = this.live?.price(exchange, token);
-        if (live) ltpByKey.set(`${exchange}:${token}`, live.ltp);
+        if (live) this.priced(priced, `${exchange}:${token}`, live.ltp);
         else flat.push({ exchange, token });
       }
     }
@@ -366,14 +467,71 @@ export class PortfolioService {
       try {
         const fetched = await this.smartapi.getMultiQuote(batch, 'LTP');
         for (const q of fetched) {
-          ltpByKey.set(`${q.exchange}:${q.symbolToken}`, q.ltp);
+          if (q.ltp > 0) {
+            this.priced(priced, `${q.exchange}:${q.symbolToken}`, q.ltp);
+          }
         }
       } catch {
-        // leave this batch unpriced
+        // this batch falls back to the last known prices below
       }
     }
-    return ltpByKey;
+    for (const { exchange, token } of flat) {
+      const key = `${exchange}:${token}`;
+      if (priced.prices.has(key)) continue;
+      const last = this.lastPrices.get(key);
+      if (last === undefined) {
+        priced.unpriced.add(key);
+      } else {
+        priced.prices.set(key, last);
+        priced.stale.add(key);
+      }
+    }
+    return priced;
   }
+
+  /// A price just read: used, and kept as the contract's last known price.
+  private priced(out: PricedContracts, key: string, ltp: number): void {
+    out.prices.set(key, ltp);
+    this.lastPrices.delete(key); // re-inserted last: the newest
+    this.lastPrices.set(key, ltp);
+    if (this.lastPrices.size > LAST_PRICE_CAP) {
+      const oldest = this.lastPrices.keys().next();
+      if (!oldest.done) this.lastPrices.delete(oldest.value);
+    }
+  }
+}
+
+/** Each user's totals from their wallet, positions and contract prices. */
+function totalsFrom(
+  userIds: string[],
+  walletByUser: Map<string, Wallet>,
+  positions: Position[],
+  prices: Map<string, number>,
+): Map<string, TotalsP> {
+  const out = new Map<string, TotalsP>();
+  for (const id of userIds) {
+    const w = walletByUser.get(id)!;
+    out.set(id, {
+      totalEquityP: w.balanceP,
+      investedP: 0n,
+      realizedPnLP: 0n,
+      unrealizedPnLP: 0n,
+      balanceP: w.balanceP,
+      marginReservedP: w.marginReservedP,
+    });
+  }
+  for (const p of positions) {
+    const t = out.get(p.userId);
+    if (!t) continue;
+    t.realizedPnLP += p.realizedPnLP;
+    if (p.quantity === 0) continue;
+    const ltp = prices.get(priceKey(p));
+    const v = valuePosition(p, ltp !== undefined ? rupeesToPaise(ltp) : null);
+    t.investedP += v.investedP;
+    t.unrealizedPnLP += v.unrealizedP;
+    t.totalEquityP += v.equityP;
+  }
+  return out;
 }
 
 /** Rupee LTPs (`exchange:token`) as paise, for the P&L calculation. */
