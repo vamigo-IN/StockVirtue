@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Wallet } from '@prisma/client';
 import { commoditySpec } from '../common/contract-specs';
 import { Exchange } from '../common/exchange';
@@ -16,6 +16,7 @@ import {
 import { pnlJson, reportJson } from '../pnl/pnl.serializer';
 import { PnlService } from '../pnl/pnl.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { LivePricesService } from '../smartapi/live-prices.service';
 import { SmartApiService } from '../smartapi/smartapi.service';
 import { WalletService } from '../wallet/wallet.service';
 
@@ -40,6 +41,7 @@ export class PortfolioService {
     private readonly scripMaster: ScripMasterService,
     private readonly directory: CompanyDirectoryService,
     private readonly pnl: PnlService,
+    @Optional() private readonly live?: LivePricesService,
   ) {}
 
   /// The portfolio, with P&L from the centralised calculation (pnl/): for
@@ -334,7 +336,8 @@ export class PortfolioService {
     };
   }
 
-  /// `exchange:token` → LTP for every distinct contract, in ≤50-token
+  /// `exchange:token` → LTP for every distinct contract: from the live feed
+  /// where it has a current price (LivePricesService), the rest in ≤50-token
   /// multi-quote batches. Best-effort: a failed batch just leaves its
   /// contracts unpriced (valued at cost) rather than failing the caller.
   private async fetchLtpMap(
@@ -346,11 +349,15 @@ export class PortfolioService {
       if (!set) tokens.set(p.exchange, (set = new Set()));
       set.add(p.symboltoken);
     }
+    const ltpByKey = new Map<string, number>();
     const flat: { exchange: string; token: string }[] = [];
     for (const [exchange, set] of tokens) {
-      for (const token of set) flat.push({ exchange, token });
+      for (const token of set) {
+        const live = this.live?.price(exchange, token);
+        if (live) ltpByKey.set(`${exchange}:${token}`, live.ltp);
+        else flat.push({ exchange, token });
+      }
     }
-    const ltpByKey = new Map<string, number>();
     for (let i = 0; i < flat.length; i += QUOTE_BATCH) {
       const batch: Record<string, string[]> = {};
       for (const { exchange, token } of flat.slice(i, i + QUOTE_BATCH)) {

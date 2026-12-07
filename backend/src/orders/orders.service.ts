@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -32,6 +33,7 @@ import { ScripMasterService } from '../market/scrip-master.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AchievementsService } from '../achievements/achievements.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { LivePricesService } from '../smartapi/live-prices.service';
 import { SmartApiService } from '../smartapi/smartapi.service';
 import { WalletService } from '../wallet/wallet.service';
 
@@ -75,6 +77,7 @@ export class OrdersService {
     private readonly featureFlags: FeatureFlagsService,
     private readonly achievements: AchievementsService,
     private readonly holidays: HolidaysService,
+    @Optional() private readonly live?: LivePricesService,
   ) {}
 
   /// Market-hours check that honours the market calendar (HolidaysService):
@@ -475,10 +478,14 @@ export class OrdersService {
   }
 
   /// Last traded price (in rupees) for any instrument, or null if the feed has
-  /// nothing. SmartAPI's getLtp endpoint only serves cash scrips (NSE/BSE);
-  /// F&O (NFO/BFO) must go through the multi-quote endpoint, so route by
-  /// instrument type — this is why option MARKET orders used to fail.
+  /// nothing. The live feed's price when it has a current one (it streams
+  /// what's on screens and what users hold: LivePricesService); else the
+  /// broker's REST quote. SmartAPI's getLtp endpoint only serves cash scrips
+  /// (NSE/BSE); F&O (NFO/BFO) must go through the multi-quote endpoint, so
+  /// route by instrument type — this is why option MARKET orders used to fail.
   private async fetchLtpRupees(inst: Instrument): Promise<number | null> {
+    const live = this.live?.price(inst.exchange, inst.token);
+    if (live) return live.ltp;
     const fno =
       isFnoInstrumentType(inst.instrumentType) ||
       inst.exchange === 'NFO' ||
