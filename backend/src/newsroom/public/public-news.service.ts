@@ -352,7 +352,14 @@ export class PublicNewsService {
     });
   }
 
-  /** Stories tagged with a listed company. */
+  /**
+   * Stories tagged with a listed company. A symbol with no stories is an
+   * empty page, not a 404: `stock.name` (null when the directory doesn't
+   * know the symbol) is what tells the website there's no page to show,
+   * and the app, which asks for the stories of every symbol it opens
+   * (indices and contracts too), simply falls back to headlines. As an
+   * answer it's also cached like any other, where the 404 never was.
+   */
   stock(symbolRaw: string, exchange: 'NSE' | 'BSE', page = 1, limit?: number) {
     const symbol = symbolRaw.trim().toUpperCase();
     const size = pageSize(limit);
@@ -373,9 +380,6 @@ export class PublicNewsService {
           }),
         ]);
         const name = this.directory.nameFor(symbol);
-        if (!total && !name) {
-          throw new NotFoundException('No stories about that stock.');
-        }
         return {
           stock: { symbol, exchange, name },
           ...pageOf(

@@ -635,15 +635,17 @@ class MarketRepository {
     String exchange,
   ) async {
     try {
-      final res = await _dio.get<Map<String, dynamic>>(
+      final res = await _dio.get<Object?>(
         '/market/counterpart/$symbol',
         queryParameters: {'exchange': exchange},
       );
-      return StockSearchResult.fromJson(res.data!);
+      // 204 No Content: listed on this exchange only.
+      final data = res.data;
+      if (data is! Map<String, dynamic>) return null;
+      return StockSearchResult.fromJson(data);
     } on DioException catch (e) {
-      // 400/404 → not dual-listed; surface as `null` so UI can degrade
-      // gracefully. Other errors (5xx, network) re-throw so the caller
-      // can show a snack.
+      // 400/404: how older servers said "not dual-listed". Other errors
+      // (5xx, network) re-throw so the caller can decide.
       final status = e.response?.statusCode;
       if (status == 400 || status == 404) return null;
       rethrow;
