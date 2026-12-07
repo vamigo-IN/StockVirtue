@@ -44,6 +44,19 @@ function bodyParserError(exception: unknown): HttpException | null {
   return new HttpException({ statusCode: status, message: text }, status);
 }
 
+/**
+ * The status the filter answers a thrown [caught] with. The traffic monitor
+ * records a failed request before the filter has run, so it asks this too;
+ * it used to record every broker hold as a 500 while callers got a 503.
+ */
+export function statusForError(caught: unknown): number {
+  if (brokerRetryInMs(caught) !== null) return HttpStatus.SERVICE_UNAVAILABLE;
+  const exception = bodyParserError(caught) ?? caught;
+  return exception instanceof HttpException
+    ? exception.getStatus()
+    : HttpStatus.INTERNAL_SERVER_ERROR;
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -70,9 +83,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     const exception = bodyParserError(caught) ?? caught;
     const isHttp = exception instanceof HttpException;
-    const status = isHttp
-      ? exception.getStatus()
-      : HttpStatus.INTERNAL_SERVER_ERROR;
+    const status = statusForError(caught);
     const message =
       exception instanceof Error ? exception.message : String(exception);
 

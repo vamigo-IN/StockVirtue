@@ -89,8 +89,9 @@ export interface SiteConfig {
 }
 
 /// Traffic-monitoring & abuse-detection subsystem. `enabled` is a kill-switch;
-/// `sampleRate` = 1-in-N sampling for the raw request log (errors/flagged are
-/// always kept); `autoBlock` gates automatic IP blocking (ships OFF so it runs
+/// `sampleRate` = 1-in-N sampling for the raw request log (error answers are
+/// kept up to a cap per endpoint each minute, see monitoring.service.ts);
+/// `autoBlock` gates automatic IP blocking (ships OFF so it runs
 /// detect-only until thresholds are tuned against real traffic).
 export interface MonitoringConfig {
   enabled: boolean;
