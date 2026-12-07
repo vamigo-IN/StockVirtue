@@ -24,6 +24,12 @@ export const QUEUES = {
   mailBulk: 'mail-bulk',
   /** The daily trade summary run (16:00 IST on trading days). */
   tradeSummary: 'trade-summary',
+  /**
+   * The server's own fills: the intraday square-off and the expiry
+   * settlement runs, one at a time. Worked by the API only (they need the
+   * order engine and live prices); see orders/fills.processor.ts.
+   */
+  fills: 'order-fills',
 } as const;
 
 /**
