@@ -9,6 +9,9 @@ export interface SmartApiConfig {
   clientCode: string;
   pin: string;
   totpSecret: string;
+  /// Most held / watched instruments the live feed streams for pricing
+  /// (ticks/price-feed.service.ts); 0 turns that off. 0–900, default 500.
+  priceFeedMax: number;
 }
 
 export interface RedisConfig {
@@ -89,8 +92,9 @@ export interface SiteConfig {
 }
 
 /// Traffic-monitoring & abuse-detection subsystem. `enabled` is a kill-switch;
-/// `sampleRate` = 1-in-N sampling for the raw request log (errors/flagged are
-/// always kept); `autoBlock` gates automatic IP blocking (ships OFF so it runs
+/// `sampleRate` = 1-in-N sampling for the raw request log (error answers are
+/// kept up to a cap per endpoint each minute, see monitoring.service.ts);
+/// `autoBlock` gates automatic IP blocking (ships OFF so it runs
 /// detect-only until thresholds are tuned against real traffic).
 export interface MonitoringConfig {
   enabled: boolean;
@@ -347,6 +351,13 @@ export default (): AppConfig => ({
     clientCode: process.env.SMARTAPI_CLIENT_CODE as string,
     pin: process.env.SMARTAPI_PIN ?? '',
     totpSecret: process.env.SMARTAPI_TOTP_SECRET as string,
+    priceFeedMax: Math.min(
+      900,
+      Math.max(
+        0,
+        parseInt(process.env.SMARTAPI_PRICE_FEED_MAX ?? '500', 10) || 0,
+      ),
+    ),
   },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET as string,

@@ -57,7 +57,10 @@ import {
   usersBody,
 } from './admin-views';
 import { AbuseStatus, ContactStatus } from '@prisma/client';
-import { MonitoringService } from '../monitoring/monitoring.service';
+import {
+  ERROR_LOG_PER_ENDPOINT_PER_MIN,
+  MonitoringService,
+} from '../monitoring/monitoring.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SiteService } from '../site/site.service';
 import {
@@ -889,10 +892,10 @@ export class AdminController {
   @UseGuards(AdminGuard)
   async monitoring(@Req() req: Request, @Res() res: Response) {
     const adminEmail = await this.currentAdminEmail(req);
-    const [overview, topEndpoints, topIps, topUsers, flags, recentRaw] =
+    const [overview, endpoints, topIps, topUsers, flags, recentRaw] =
       await Promise.all([
         this.monitoringSvc.overview(),
-        this.monitoringSvc.topEndpoints(),
+        this.monitoringSvc.endpointTraffic(),
         this.monitoringSvc.topActors('ip'),
         this.monitoringSvc.topActors('user'),
         this.monitoringSvc.recentFlags(),
@@ -923,7 +926,8 @@ export class AdminController {
         adminEmail,
         body: monitoringBody({
           overview,
-          topEndpoints,
+          topEndpoints: endpoints.busiest,
+          failingEndpoints: endpoints.failing,
           topIps,
           topUsers,
           flags,
@@ -955,6 +959,7 @@ export class AdminController {
           blocked: detail.blocked,
           flags: detail.flags,
           logs: detail.logs,
+          errorLogCap: ERROR_LOG_PER_ENDPOINT_PER_MIN,
         }),
       }),
     );

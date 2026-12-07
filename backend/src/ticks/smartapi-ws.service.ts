@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { WebSocket } from 'ws';
 import { AppConfig, SmartApiConfig } from '../config/configuration';
 import { Exchange } from '../common/exchange';
+import { LivePricesService } from '../smartapi/live-prices.service';
 import { SmartApiService } from '../smartapi/smartapi.service';
 import { parseTick } from './tick-parser';
 import { TickBusService } from './tick-bus.service';
@@ -22,10 +23,24 @@ const HEARTBEAT_INTERVAL_MS = 25_000;
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const CORRELATION_ID = 'stockvirtue';
+/** Most instruments in one subscribe / unsubscribe frame. */
+const FRAME_TOKENS = 500;
+
+/**
+ * 3 = SnapQuote (quote + 5-level depth + 52-week range + circuit limits), for
+ * anything listening on the tick bus: app screens, the order watcher, price
+ * alerts, the website. 2 = Quote (price and the day's OHLC, a third of the
+ * size, no depth), for the price feed, which only fills LivePricesService.
+ */
+type FeedMode = 2 | 3;
 
 interface SubscriptionState {
-  refCount: number;
   exchangeType: number;
+  token: string;
+  /** Listeners on the tick bus. */
+  busRefs: number;
+  /** In the price feed (setPriceFeed). */
+  priced: boolean;
 }
 
 @Injectable()
@@ -36,14 +51,17 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectDelay = RECONNECT_BASE_MS;
-  // key = "{exchangeType}:{token}"
+  /** What's wanted, by "{exchangeType}:{token}". */
   private readonly subscriptions = new Map<string, SubscriptionState>();
+  /** What's subscribed on the current connection, and in which mode. */
+  private readonly upstream = new Map<string, FeedMode>();
   private destroyed = false;
 
   constructor(
     config: ConfigService<AppConfig, true>,
     private readonly smartapi: SmartApiService,
     private readonly bus: TickBusService,
+    private readonly livePrices: LivePricesService,
   ) {
     this.cfg = config.get('smartapi', { infer: true });
   }
@@ -63,31 +81,56 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
     this.ws?.close();
   }
 
+  /** Whether the feed runs at all (it needs SMARTAPI_PIN). */
+  isEnabled(): boolean {
+    return !!this.cfg.pin;
+  }
+
   async addRef(exchange: Exchange, token: string): Promise<void> {
-    const exchangeType = EXCHANGE_TO_WS_TYPE[exchange];
-    const key = `${exchangeType}:${token}`;
-    const existing = this.subscriptions.get(key);
-    if (existing) {
-      existing.refCount += 1;
-      return;
-    }
-    this.subscriptions.set(key, { refCount: 1, exchangeType });
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.sendSubscribe([{ exchangeType, tokens: [token] }], 1);
-    }
+    const key = this.keyFor(exchange, token);
+    this.stateFor(key, exchange, token).busRefs += 1;
+    this.sync([key]);
   }
 
   async removeRef(exchange: Exchange, token: string): Promise<void> {
-    const exchangeType = EXCHANGE_TO_WS_TYPE[exchange];
-    const key = `${exchangeType}:${token}`;
+    const key = this.keyFor(exchange, token);
     const existing = this.subscriptions.get(key);
-    if (!existing) return;
-    existing.refCount -= 1;
-    if (existing.refCount > 0) return;
-    this.subscriptions.delete(key);
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.sendSubscribe([{ exchangeType, tokens: [token] }], 0);
+    if (!existing || existing.busRefs === 0) return;
+    existing.busRefs -= 1;
+    this.sync([key]);
+  }
+
+  /**
+   * The instruments the price feed streams, replacing the last set. They go
+   * to LivePricesService only; an instrument a screen also listens to keeps
+   * streaming in full for that screen.
+   */
+  setPriceFeed(instruments: { exchange: Exchange; token: string }[]): void {
+    const wanted = new Map<string, { exchange: Exchange; token: string }>();
+    for (const i of instruments)
+      wanted.set(this.keyFor(i.exchange, i.token), i);
+    const changed: string[] = [];
+    for (const [key, s] of this.subscriptions) {
+      if (s.priced && !wanted.has(key)) {
+        s.priced = false;
+        changed.push(key);
+      }
     }
+    for (const [key, i] of wanted) {
+      const s = this.stateFor(key, i.exchange, i.token);
+      if (!s.priced) {
+        s.priced = true;
+        changed.push(key);
+      }
+    }
+    this.sync(changed);
+  }
+
+  /** Instruments a tick-bus listener wants (they come before the price feed). */
+  screenCount(): number {
+    let n = 0;
+    for (const s of this.subscriptions.values()) if (s.busRefs > 0) n += 1;
+    return n;
   }
 
   isConnected(): boolean {
@@ -95,10 +138,75 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
   }
 
   stats() {
+    const screens = this.screenCount();
     return {
       connected: this.isConnected(),
       activeSubscriptions: this.subscriptions.size,
+      screens,
+      priceFeedOnly: this.subscriptions.size - screens,
+      livePrices: this.livePrices.stats(),
     };
+  }
+
+  private keyFor(exchange: Exchange, token: string): string {
+    return `${EXCHANGE_TO_WS_TYPE[exchange]}:${token}`;
+  }
+
+  private stateFor(
+    key: string,
+    exchange: Exchange,
+    token: string,
+  ): SubscriptionState {
+    let s = this.subscriptions.get(key);
+    if (!s) {
+      s = {
+        exchangeType: EXCHANGE_TO_WS_TYPE[exchange],
+        token,
+        busRefs: 0,
+        priced: false,
+      };
+      this.subscriptions.set(key, s);
+    }
+    return s;
+  }
+
+  private wantedMode(s: SubscriptionState): FeedMode | null {
+    if (s.busRefs > 0) return 3;
+    return s.priced ? 2 : null;
+  }
+
+  /**
+   * Brings the connection in line with what [keys] want. A mode change
+   * drops the old mode before subscribing the new one: whether the broker
+   * keeps one subscription per instrument or one per instrument and mode,
+   * that ends with exactly the new mode streaming. (The other order could
+   * end with nothing, if a mode-2 unsubscribe took the instrument off.)
+   * While disconnected only the wanted state changes; onOpen subscribes it.
+   */
+  private sync(keys: string[]): void {
+    const open = this.isConnected();
+    const frames = new Frames();
+    for (const key of keys) {
+      const s = this.subscriptions.get(key);
+      if (!s) continue;
+      const want = this.wantedMode(s);
+      const have = this.upstream.get(key) ?? null;
+      if (open && want !== have) {
+        if (want !== null) {
+          frames.add(1, want, s);
+          this.upstream.set(key, want);
+        } else {
+          this.upstream.delete(key);
+        }
+        if (have !== null) frames.add(0, have, s);
+      }
+      if (want === null) {
+        this.subscriptions.delete(key);
+        const exchange = WS_TYPE_TO_EXCHANGE[s.exchangeType];
+        if (exchange) this.livePrices.forget(exchange, s.token);
+      }
+    }
+    frames.send((payload) => this.send(payload));
   }
 
   private async connect(): Promise<void> {
@@ -130,6 +238,7 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
   private onOpen(): void {
     this.logger.log('SmartAPI WS connected');
     this.reconnectDelay = RECONNECT_BASE_MS;
+    this.livePrices.feedOpened();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = setInterval(() => {
       if (this.ws?.readyState === WebSocket.OPEN) {
@@ -137,20 +246,18 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
       }
     }, HEARTBEAT_INTERVAL_MS);
 
-    // Replay existing subscriptions
-    const byExchangeType = new Map<number, string[]>();
-    for (const [key, state] of this.subscriptions) {
-      const token = key.split(':')[1];
-      const list = byExchangeType.get(state.exchangeType) ?? [];
-      list.push(token);
-      byExchangeType.set(state.exchangeType, list);
+    // Subscribe everything wanted, each in its mode.
+    this.upstream.clear();
+    const frames = new Frames();
+    for (const [key, s] of this.subscriptions) {
+      const want = this.wantedMode(s);
+      if (want === null) continue;
+      frames.add(1, want, s);
+      this.upstream.set(key, want);
     }
-    if (byExchangeType.size > 0) {
-      const tokenList = Array.from(byExchangeType.entries()).map(
-        ([exchangeType, tokens]) => ({ exchangeType, tokens }),
-      );
-      this.sendSubscribe(tokenList, 1);
-      this.logger.log(`Replayed ${this.subscriptions.size} subscription(s)`);
+    if (this.upstream.size > 0) {
+      frames.send((payload) => this.send(payload));
+      this.logger.log(`Replayed ${this.upstream.size} subscription(s)`);
     }
   }
 
@@ -165,8 +272,14 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
     const tick = parseTick(buf);
     if (!tick) return;
     const exchange = WS_TYPE_TO_EXCHANGE[tick.exchangeType];
+    const s = this.subscriptions.get(`${tick.exchangeType}:${tick.token}`);
+    // A packet still in flight for something just unsubscribed.
+    if (!exchange || !s) return;
+    this.livePrices.update(exchange, tick.token, tick);
+    // The price feed's instruments stop here: nothing on the bus wants them.
+    if (s.busRefs === 0) return;
     const published: PublishedTick = {
-      exchange: exchange ?? 'UNKNOWN',
+      exchange,
       exchangeType: tick.exchangeType,
       token: tick.token,
       ltp: tick.ltp,
@@ -196,6 +309,8 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
       this.heartbeatTimer = null;
     }
     this.ws = null;
+    this.upstream.clear();
+    this.livePrices.feedClosed();
     if (!this.destroyed) this.scheduleReconnect();
   }
 
@@ -210,17 +325,54 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
     }, delay);
   }
 
-  private sendSubscribe(
-    tokenList: { exchangeType: number; tokens: string[] }[],
-    action: 1 | 0,
-  ): void {
+  private send(payload: object): void {
     if (this.ws?.readyState !== WebSocket.OPEN) return;
-    const payload = {
-      correlationID: CORRELATION_ID,
-      action,
-      // mode 3 = SnapQuote (Quote + 5-level depth + 52w hi/lo + circuit limits)
-      params: { mode: 3, tokenList },
-    };
     this.ws.send(JSON.stringify(payload));
+  }
+}
+
+/** Subscribe / unsubscribe frames, grouped by action and mode. */
+class Frames {
+  /** "{action}:{mode}" → exchangeType → tokens. */
+  private readonly groups = new Map<string, Map<number, string[]>>();
+
+  add(action: 1 | 0, mode: FeedMode, s: SubscriptionState): void {
+    const id = `${action}:${mode}`;
+    let byType = this.groups.get(id);
+    if (!byType) this.groups.set(id, (byType = new Map<number, string[]>()));
+    let tokens = byType.get(s.exchangeType);
+    if (!tokens) byType.set(s.exchangeType, (tokens = []));
+    tokens.push(s.token);
+  }
+
+  /** Unsubscribes go first (see SmartApiWsService.sync). */
+  send(sendFrame: (payload: object) => void): void {
+    const ids = [...this.groups.keys()].sort(); // "0:…" before "1:…"
+    for (const id of ids) {
+      const [action, mode] = id.split(':').map(Number);
+      const flat: { exchangeType: number; token: string }[] = [];
+      for (const [exchangeType, tokens] of this.groups.get(id)!) {
+        for (const token of tokens) flat.push({ exchangeType, token });
+      }
+      for (let i = 0; i < flat.length; i += FRAME_TOKENS) {
+        const byType = new Map<number, string[]>();
+        for (const { exchangeType, token } of flat.slice(i, i + FRAME_TOKENS)) {
+          let list = byType.get(exchangeType);
+          if (!list) byType.set(exchangeType, (list = []));
+          list.push(token);
+        }
+        sendFrame({
+          correlationID: CORRELATION_ID,
+          action,
+          params: {
+            mode,
+            tokenList: [...byType].map(([exchangeType, tokens]) => ({
+              exchangeType,
+              tokens,
+            })),
+          },
+        });
+      }
+    }
   }
 }

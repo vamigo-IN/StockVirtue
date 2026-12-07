@@ -33,11 +33,43 @@ interface AbuseSignal {
   autoBlockable?: boolean;
 }
 
+/// One endpoint's traffic over a window, from TrafficStat.
+export interface EndpointTraffic {
+  method: string;
+  route: string;
+  count: number;
+  /** 4xx answers: requests turned down (not found, not signed in, too many). */
+  clientErrors: number;
+  /** 5xx answers: the server failed, or couldn't serve right then. */
+  serverErrors: number;
+  avgMs: number;
+  maxMs: number;
+}
+
 const RECENT_MAX = 500; // capped "recent requests" ring
 const FLAGS_RECENT_MAX = 200;
 const TOP_TTL = 900; // 15 min for top-IP/user sorted sets
 const AGG_TTL = 200; // per-minute aggregation buckets self-expire if unflushed
 const BLOCK_REFRESH_MS = 10_000; // in-memory blocklist refresh cadence
+
+/// Request-log rows for error answers, at most: this many per endpoint and
+/// status each minute, and this many in all. The counters and TrafficStat
+/// still count every request; only the per-request rows are a sample, so a
+/// burst of one error (a broker pause answering 503s, an app stuck on a 404,
+/// an attack) can't become a burst of database writes at the worst moment.
+export const ERROR_LOG_PER_ENDPOINT_PER_MIN = 20;
+const ERROR_LOG_PER_MIN = 600;
+/// KEYS: the endpoint's and the overall counter for this minute. ARGV: TTL,
+/// the two caps. 1 = write the row. The overall count only grows for rows
+/// the endpoint cap lets through, so one noisy endpoint can't use it up.
+const LOG_CAP_SCRIPT = `
+local e = redis.call('INCR', KEYS[1])
+if e == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+if e > tonumber(ARGV[2]) then return 0 end
+local a = redis.call('INCR', KEYS[2])
+if a == 1 then redis.call('EXPIRE', KEYS[2], ARGV[1]) end
+if a > tonumber(ARGV[3]) then return 0 end
+return 1`;
 
 @Injectable()
 export class MonitoringService implements OnModuleInit {
@@ -143,12 +175,13 @@ export class MonitoringService implements OnModuleInit {
       const composite = `${evt.method}|${evt.route}|${sc}`;
 
       const p = this.redis.client.pipeline();
-      // Global req/err per minute (for the live req/min + error-rate cards).
+      // Requests per minute, and error answers by kind (mon:5xx: the server
+      // failed; mon:4xx: requests turned down), for the live cards.
       p.incr(`mon:req:${m}`);
       p.expire(`mon:req:${m}`, TOP_TTL);
-      if (evt.status >= 400) {
-        p.incr(`mon:err:${m}`);
-        p.expire(`mon:err:${m}`, TOP_TTL);
+      if (sc === 4 || sc === 5) {
+        p.incr(`mon:${sc}xx:${m}`);
+        p.expire(`mon:${sc}xx:${m}`, TOP_TTL);
       }
       // Per-route aggregation for the 60s flush → TrafficStat.
       p.hincrby(`mon:agg:${m}`, `${composite}|c`, 1);
@@ -184,9 +217,13 @@ export class MonitoringService implements OnModuleInit {
       // Abuse signals (each its own INCR+TTL; cheap) + flag on trip.
       await this.evaluateAbuse(evt, ip, now);
 
-      // Sampled raw log: ALWAYS persist 4xx/5xx (forensics), else 1-in-N.
+      // Raw request log: error answers (forensics) up to the caps above,
+      // successful ones 1-in-N.
       const isErrorStatus = evt.status >= 400;
-      if (isErrorStatus || now % this.sampleRate === 0) {
+      const keep = isErrorStatus
+        ? await this.underLogCap(m, `${evt.method}|${evt.route}|${evt.status}`)
+        : now % this.sampleRate === 0;
+      if (keep) {
         await this.prisma.requestLog
           .create({
             data: {
@@ -299,6 +336,21 @@ export class MonitoringService implements OnModuleInit {
     }
   }
 
+  /// Whether an error answer to [endpoint] still gets a request-log row in
+  /// minute [m] (ERROR_LOG_PER_ENDPOINT_PER_MIN, ERROR_LOG_PER_MIN).
+  private async underLogCap(m: number, endpoint: string): Promise<boolean> {
+    const kept = (await this.redis.client.eval(
+      LOG_CAP_SCRIPT,
+      2,
+      `mon:logcap:${m}:${endpoint}`,
+      `mon:logcap:${m}`,
+      '120',
+      String(ERROR_LOG_PER_ENDPOINT_PER_MIN),
+      String(ERROR_LOG_PER_MIN),
+    )) as number;
+    return kept === 1;
+  }
+
   /// INCR + first-hit EXPIRE, atomically (same pattern as the rate limiter).
   private async bump(key: string, windowSec: number): Promise<number> {
     return (await this.redis.client.eval(
@@ -382,54 +434,89 @@ export class MonitoringService implements OnModuleInit {
 
   // ─── Admin read side ─────────────────────────────────────────────
 
+  /// The live cards. Error answers are for the last full minute, which is
+  /// complete, so its rates don't jump about at the start of each minute.
   async overview(): Promise<{
+    /** Requests so far this minute. */
     reqLastMin: number;
-    errLastMin: number;
+    /** Requests in the last full minute. */
     reqPrevMin: number;
+    /** 5xx answers in the last full minute: the server failing. */
+    serverErrPrevMin: number;
+    /** 4xx answers in the last full minute: requests turned down. */
+    clientErrPrevMin: number;
     openFlags: number;
     blockedIps: number;
   }> {
-    const now = Date.now();
-    const m = this.minuteBucket(now);
-    const [req, err, reqPrev, openFlags] = await Promise.all([
-      this.redis.client.get(`mon:req:${m}`),
-      this.redis.client.get(`mon:err:${m}`),
-      this.redis.client.get(`mon:req:${m - 1}`),
+    const m = this.minuteBucket(Date.now());
+    const [counts, openFlags] = await Promise.all([
+      this.redis.client.mget(
+        `mon:req:${m}`,
+        `mon:req:${m - 1}`,
+        `mon:5xx:${m - 1}`,
+        `mon:4xx:${m - 1}`,
+      ),
       this.prisma.abuseEvent.count({ where: { status: AbuseStatus.OPEN } }),
     ]);
+    const [req, reqPrev, err5, err4] = counts.map((v) => Number(v ?? 0));
     return {
-      reqLastMin: Number(req ?? 0),
-      errLastMin: Number(err ?? 0),
-      reqPrevMin: Number(reqPrev ?? 0),
+      reqLastMin: req,
+      reqPrevMin: reqPrev,
+      serverErrPrevMin: err5,
+      clientErrPrevMin: err4,
       openFlags,
       blockedIps: this.blockedIps.size,
     };
   }
 
-  /// Top endpoints over the last [minutes], aggregated from TrafficStat.
-  async topEndpoints(minutes = 15, limit = 15) {
+  /// Per-endpoint traffic over the last [minutes] (TrafficStat): the
+  /// busiest endpoints, and those answering errors, 5xx first.
+  async endpointTraffic(
+    minutes = 15,
+    limit = 15,
+  ): Promise<{ busiest: EndpointTraffic[]; failing: EndpointTraffic[] }> {
     const since = new Date(Date.now() - minutes * 60_000);
     const rows = await this.prisma.trafficStat.groupBy({
-      by: ['method', 'route'],
+      by: ['method', 'route', 'statusClass'],
       where: { bucket: { gte: since } },
-      _sum: { count: true, errorCount: true, latencySumMs: true },
+      _sum: { count: true, latencySumMs: true },
       _max: { latencyMaxMs: true },
     });
-    return rows
-      .map((r) => {
-        const count = r._sum.count ?? 0;
-        const latSum = Number(r._sum.latencySumMs ?? 0n);
-        return {
-          method: r.method,
-          route: r.route,
-          count,
-          errors: r._sum.errorCount ?? 0,
-          avgMs: count > 0 ? Math.round(latSum / count) : 0,
-          maxMs: r._max.latencyMaxMs ?? 0,
-        };
-      })
-      .sort((a, b) => b.count - a.count)
-      .slice(0, limit);
+    const byEndpoint = new Map<string, EndpointTraffic & { latSum: number }>();
+    for (const r of rows) {
+      const key = `${r.method} ${r.route}`;
+      const e = byEndpoint.get(key) ?? {
+        method: r.method,
+        route: r.route,
+        count: 0,
+        clientErrors: 0,
+        serverErrors: 0,
+        avgMs: 0,
+        maxMs: 0,
+        latSum: 0,
+      };
+      const n = r._sum.count ?? 0;
+      e.count += n;
+      if (r.statusClass === 4) e.clientErrors += n;
+      else if (r.statusClass === 5) e.serverErrors += n;
+      e.latSum += Number(r._sum.latencySumMs ?? 0n);
+      e.maxMs = Math.max(e.maxMs, r._max.latencyMaxMs ?? 0);
+      byEndpoint.set(key, e);
+    }
+    const all = [...byEndpoint.values()].map(({ latSum, ...e }) => ({
+      ...e,
+      avgMs: e.count > 0 ? Math.round(latSum / e.count) : 0,
+    }));
+    return {
+      busiest: [...all].sort((a, b) => b.count - a.count).slice(0, limit),
+      failing: all
+        .filter((e) => e.clientErrors + e.serverErrors > 0)
+        .sort(
+          (a, b) =>
+            b.serverErrors - a.serverErrors || b.clientErrors - a.clientErrors,
+        )
+        .slice(0, limit),
+    };
   }
 
   /// Top IPs / users over the last few minute buckets (Redis ZSETs).

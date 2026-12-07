@@ -1140,44 +1140,67 @@ function flagActionForm(
   </form>`;
 }
 
+type EndpointRow = {
+  method: string;
+  route: string;
+  count: number;
+  clientErrors: number;
+  serverErrors: number;
+  avgMs: number;
+  maxMs: number;
+};
+
 export function monitoringBody(opts: {
   overview: {
     reqLastMin: number;
-    errLastMin: number;
     reqPrevMin: number;
+    serverErrPrevMin: number;
+    clientErrPrevMin: number;
     openFlags: number;
     blockedIps: number;
   };
-  topEndpoints: Array<{
-    method: string;
-    route: string;
-    count: number;
-    errors: number;
-    avgMs: number;
-    maxMs: number;
-  }>;
+  topEndpoints: EndpointRow[];
+  failingEndpoints: EndpointRow[];
   topIps: Array<{ subject: string; count: number }>;
   topUsers: Array<{ subject: string; count: number }>;
   flags: FlagRow[];
   recent: ReqLogRow[];
 }): string {
   const o = opts.overview;
-  const errRate =
-    o.reqLastMin > 0 ? ((o.errLastMin / o.reqLastMin) * 100).toFixed(1) : '0.0';
+  // Shares of the last full minute's requests.
+  const rate = (n: number) => (o.reqPrevMin > 0 ? (n / o.reqPrevMin) * 100 : 0);
+  const serverRate = rate(o.serverErrPrevMin);
+  const clientRate = rate(o.clientErrPrevMin);
+  const serverTone =
+    serverRate >= 1
+      ? 'text-rose-300'
+      : o.serverErrPrevMin > 0
+        ? 'text-amber-300'
+        : 'text-zinc-100';
 
-  const endpoints = opts.topEndpoints.length
-    ? opts.topEndpoints
-        .map(
-          (e) => `<tr class="border-t border-zinc-800">
+  const endpointRows = (rows: EndpointRow[], empty: string) =>
+    rows.length
+      ? rows
+          .map(
+            (e) => `<tr class="border-t border-zinc-800">
         <td class="px-3 py-2 font-mono text-[11px]">${esc(e.method)} ${esc(e.route)}</td>
         <td class="px-3 py-2 text-right">${e.count}</td>
-        <td class="px-3 py-2 text-right ${e.errors ? 'text-rose-300' : 'text-zinc-500'}">${e.errors}</td>
+        <td class="px-3 py-2 text-right ${e.clientErrors ? 'text-amber-300' : 'text-zinc-500'}">${e.clientErrors}</td>
+        <td class="px-3 py-2 text-right ${e.serverErrors ? 'text-rose-300' : 'text-zinc-500'}">${e.serverErrors}</td>
         <td class="px-3 py-2 text-right">${e.avgMs}ms</td>
         <td class="px-3 py-2 text-right text-zinc-400">${e.maxMs}ms</td>
       </tr>`,
-        )
-        .join('')
-    : `<tr><td class="px-3 py-4 text-zinc-500" colspan="5">No traffic recorded yet.</td></tr>`;
+          )
+          .join('')
+      : `<tr><td class="px-3 py-4 text-zinc-500" colspan="6">${esc(empty)}</td></tr>`;
+  const endpointHead = `<thead class="text-[11px] uppercase tracking-wider text-zinc-500 text-left">
+        <tr><th class="px-3 py-2">Endpoint</th><th class="px-3 py-2 text-right">Reqs</th><th class="px-3 py-2 text-right">4xx</th><th class="px-3 py-2 text-right">5xx</th><th class="px-3 py-2 text-right">Avg</th><th class="px-3 py-2 text-right">Max</th></tr>
+      </thead>`;
+  const endpoints = endpointRows(opts.topEndpoints, 'No traffic recorded yet.');
+  const failing = endpointRows(
+    opts.failingEndpoints,
+    'No error answers in the last 15 minutes.',
+  );
 
   const actorRows = (
     rows: Array<{ subject: string; count: number }>,
@@ -1233,13 +1256,15 @@ export function monitoringBody(opts: {
 
   return `
     <meta http-equiv="refresh" content="20" />
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-2">
       ${monStatCard('Req / min', String(o.reqLastMin))}
       ${monStatCard('Prev min', String(o.reqPrevMin), 'text-zinc-400')}
-      ${monStatCard('Error rate', `${errRate}%`, Number(errRate) > 5 ? 'text-rose-300' : 'text-zinc-100')}
+      ${monStatCard('Server errors (5xx)', `${serverRate.toFixed(1)}%`, serverTone)}
+      ${monStatCard('Client errors (4xx)', `${clientRate.toFixed(1)}%`, clientRate >= 10 ? 'text-amber-300' : 'text-zinc-100')}
       ${monStatCard('Open flags', String(o.openFlags), o.openFlags > 0 ? 'text-amber-300' : 'text-emerald-300')}
       ${monStatCard('Blocked IPs', String(o.blockedIps), o.blockedIps > 0 ? 'text-rose-300' : 'text-zinc-100')}
     </div>
+    <p class="text-[11px] text-zinc-500 mb-6">Error rates are shares of the last full minute's requests. 5xx means the server failed or couldn't serve right then: that's the one to watch. 4xx means a request was turned down (not found, not signed in, too many requests), which is usually expected.</p>
 
     <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden mb-6">
       <div class="px-4 py-3 font-bold border-b border-zinc-800">Flagged abuse events (open)</div>
@@ -1260,10 +1285,13 @@ export function monitoringBody(opts: {
     </div>
 
     <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden mb-6">
+      <div class="px-4 py-3 font-bold border-b border-zinc-800">Endpoints answering errors (15 min)</div>
+      <table class="w-full text-sm">${endpointHead}<tbody>${failing}</tbody></table>
+    </div>
+
+    <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden mb-6">
       <div class="px-4 py-3 font-bold border-b border-zinc-800">Top endpoints (15 min)</div>
-      <table class="w-full text-sm"><thead class="text-[11px] uppercase tracking-wider text-zinc-500 text-left">
-        <tr><th class="px-3 py-2">Endpoint</th><th class="px-3 py-2 text-right">Reqs</th><th class="px-3 py-2 text-right">Errors</th><th class="px-3 py-2 text-right">Avg</th><th class="px-3 py-2 text-right">Max</th></tr>
-      </thead><tbody>${endpoints}</tbody></table>
+      <table class="w-full text-sm">${endpointHead}<tbody>${endpoints}</tbody></table>
     </div>
 
     <details class="bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden">
@@ -1279,6 +1307,8 @@ export function monitoringActorBody(opts: {
   blocked: boolean;
   flags: FlagRow[];
   logs: ReqLogRow[];
+  /** Most rows kept per endpoint and status each minute for an error. */
+  errorLogCap: number;
 }): string {
   const flagRows = opts.flags.length
     ? opts.flags
@@ -1327,6 +1357,7 @@ export function monitoringActorBody(opts: {
     </div>
     <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden">
       <div class="px-4 py-3 font-bold border-b border-zinc-800">Recent requests</div>
+      <p class="px-4 pt-2 text-[11px] text-zinc-500">A sample, not every request: successful requests are sampled, and a repeated error is kept up to ${opts.errorLogCap} times per endpoint each minute.</p>
       <table class="w-full text-sm"><tbody>${logRows}</tbody></table>
     </div>
   `;

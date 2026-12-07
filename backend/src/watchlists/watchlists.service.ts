@@ -2,12 +2,23 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Exchange } from '../common/exchange';
 import { ScripMasterService } from '../market/scrip-master.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { LivePricesService } from '../smartapi/live-prices.service';
 import { SmartApiService } from '../smartapi/smartapi.service';
+
+/** A watchlist row's price: the last trade and the day's range. Rupees. */
+interface WatchQuote {
+  ltp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
 
 const MAX_WATCHLISTS_PER_USER = 20;
 const MAX_ITEMS_PER_WATCHLIST = 50;
@@ -19,6 +30,7 @@ export class WatchlistsService {
     private readonly prisma: PrismaService,
     private readonly scripMaster: ScripMasterService,
     private readonly smartapi: SmartApiService,
+    @Optional() private readonly live?: LivePricesService,
   ) {}
 
   list(userId: string) {
@@ -171,14 +183,42 @@ export class WatchlistsService {
     if (items.length === 0) {
       return { watchlistId, items: [], fetchedAt: new Date().toISOString() };
     }
+    // The live feed's price where it has a current one with the day's range
+    // (LivePricesService); one REST quote for the rest.
+    const quoteIndex = new Map<string, WatchQuote>();
     const byExchange: Record<string, string[]> = {};
     for (const it of items) {
-      (byExchange[it.exchange] ??= []).push(it.symboltoken);
+      const live = this.live?.price(it.exchange, it.symboltoken);
+      if (
+        live &&
+        live.open !== undefined &&
+        live.high !== undefined &&
+        live.low !== undefined &&
+        live.close !== undefined
+      ) {
+        quoteIndex.set(`${it.exchange}:${it.symboltoken}`, {
+          ltp: live.ltp,
+          open: live.open,
+          high: live.high,
+          low: live.low,
+          close: live.close,
+        });
+      } else {
+        (byExchange[it.exchange] ??= []).push(it.symboltoken);
+      }
     }
-    const fetched = await this.smartapi.getMultiQuote(byExchange, 'OHLC');
-    const quoteIndex = new Map(
-      fetched.map((q) => [`${q.exchange}:${q.symbolToken}`, q]),
-    );
+    if (Object.keys(byExchange).length > 0) {
+      try {
+        const fetched = await this.smartapi.getMultiQuote(byExchange, 'OHLC');
+        for (const q of fetched) {
+          quoteIndex.set(`${q.exchange}:${q.symbolToken}`, q);
+        }
+      } catch (err) {
+        // With the broker busy, the feed's prices are still worth showing;
+        // the rest stay blank. With none, the caller hears why.
+        if (quoteIndex.size === 0) throw err;
+      }
+    }
     return {
       watchlistId,
       fetchedAt: new Date().toISOString(),

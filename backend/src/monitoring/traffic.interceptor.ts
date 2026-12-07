@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import {
   CallHandler,
   ExecutionContext,
-  HttpException,
   Injectable,
   NestInterceptor,
 } from '@nestjs/common';
 import { Observable, tap } from 'rxjs';
 import type { Request, Response } from 'express';
+import { statusForError } from '../common/all-exceptions.filter';
 import { MonitoringService } from './monitoring.service';
 
 /// Express request enriched by our guards: passport sets `user`, AdminGuard
@@ -77,10 +77,9 @@ export class TrafficInterceptor implements NestInterceptor {
     return next.handle().pipe(
       tap({
         next: () => finish(res.statusCode),
-        // On error the filter hasn't set the status yet — derive it from the
-        // thrown exception.
-        error: (err: unknown) =>
-          finish(err instanceof HttpException ? err.getStatus() : 500),
+        // On error the filter hasn't answered yet: record the status it
+        // will answer with (a broker hold is the caller's 503, not a 500).
+        error: (err: unknown) => finish(statusForError(err)),
       }),
     );
   }
