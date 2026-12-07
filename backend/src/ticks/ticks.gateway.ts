@@ -83,7 +83,10 @@ export class TicksGateway
     this.bus.onTick((tick) => {
       const room = `${tick.exchange}:${tick.token}`;
       const entry = this.tokenIndex.get(room);
-      this.server.to(room).emit('tick', {
+      // Volatile: a phone whose connection can't keep up skips this tick
+      // instead of queueing it in server memory (a slow network's backlog
+      // used to grow without bound). The next tick replaces it anyway.
+      this.server.to(room).volatile.emit('tick', {
         symbol: entry?.symbol,
         exchange: tick.exchange,
         token: tick.token,

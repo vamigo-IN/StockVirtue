@@ -131,15 +131,28 @@ export class MarketSnapshotService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.unsubscribe = this.bus.onTick((t) => this.applyTick(t));
-    const every = (fn: () => Promise<void>, ms: number) => {
-      const t = setInterval(() => void fn(), ms);
+    const every = (fn: () => Promise<void>, ms: number, what: string) => {
+      const t = setInterval(() => this.safely(fn, what), ms);
       t.unref();
       this.timers.push(t);
     };
-    every(() => this.refreshRest(), REST_EVERY_MS);
-    every(() => this.persist(), PERSIST_EVERY_MS);
-    every(() => this.reload(), RESOLVE_EVERY_MS);
-    void this.reload();
+    every(() => this.refreshRest(), REST_EVERY_MS, 'REST refresh');
+    every(() => this.persist(), PERSIST_EVERY_MS, 'saving prices');
+    every(() => this.reload(), RESOLVE_EVERY_MS, 'reloading the list');
+    this.safely(() => this.reload(), 'loading the list');
+  }
+
+  /**
+   * Runs timer work whose failure must never escape: an unhandled rejection
+   * ends the whole API process (Node's default), and a database timeout at
+   * peak hours did exactly that. The next round tries again.
+   */
+  private safely(fn: () => Promise<void>, what: string): void {
+    fn().catch((err: unknown) => {
+      this.logger.warn(
+        `Market display: ${what} failed: ${(err as Error).message}`,
+      );
+    });
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -240,7 +253,7 @@ export class MarketSnapshotService implements OnModuleInit, OnModuleDestroy {
       if (!this.retry) {
         this.retry = setTimeout(() => {
           this.retry = null;
-          void this.reload();
+          this.safely(() => this.reload(), 'reloading the list');
         }, RESOLVE_RETRY_MS);
         this.retry.unref();
       }

@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Exchange } from '../common/exchange';
+import { isBrokerHold } from '../smartapi/smartapi.breaker';
 import { SmartApiService } from '../smartapi/smartapi.service';
 import { CandleInterval, CandleRow } from '../smartapi/smartapi.types';
 import {
@@ -667,10 +668,14 @@ export class MarketService {
       // up — returning an empty series, which the app shows gracefully as
       // "chart unavailable" — if the daily request fails too. This turns the
       // 500 the app was seeing on F&O contracts into a clean degrade.
-      this.logger.warn(
-        `candles ${series.exchange}:${series.token} @${effectiveInterval} ` +
-          `failed (${(err as Error).message}); retrying daily`,
-      );
+      // (Not logged when the call never reached the broker: its lane paused
+      // or full, which is logged once a minute, not once per chart.)
+      if (!isBrokerHold(err)) {
+        this.logger.warn(
+          `candles ${series.exchange}:${series.token} @${effectiveInterval} ` +
+            `failed (${(err as Error).message}); retrying daily`,
+        );
+      }
       effectiveInterval = 'ONE_DAY';
       const wideFrom = new Date(
         now.getTime() -
@@ -688,10 +693,12 @@ export class MarketService {
           todate: formatIst(now),
         });
       } catch (err2) {
-        this.logger.warn(
-          `candles daily fallback ${series.exchange}:${series.token} ` +
-            `failed (${(err2 as Error).message}); returning empty`,
-        );
+        if (!isBrokerHold(err2)) {
+          this.logger.warn(
+            `candles daily fallback ${series.exchange}:${series.token} ` +
+              `failed (${(err2 as Error).message}); returning empty`,
+          );
+        }
         rows = [];
       }
     }

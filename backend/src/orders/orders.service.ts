@@ -903,6 +903,9 @@ export class OrdersService {
           data: { reservedP: wallet.reservedP + cashReservedP },
         });
       } else {
+        // The account's lock, as on the BUY side: queues this reservation
+        // behind any fill or cancel touching the same position.
+        await this.wallet.getForUpdate(input.userId, tx);
         const position = await tx.position.findUnique({ where: positionKey });
         if (!position) {
           throw new BadRequestException('INSUFFICIENT_QUANTITY');
@@ -968,7 +971,7 @@ export class OrdersService {
     }
     // BUY trailing: also release cash equal to (oldTrigger - newTrigger) × qty.
     await this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({ where: { id: orderId } });
+      const order = await this.lockOrder(tx, orderId);
       if (
         !order ||
         order.status !== OrderStatus.PENDING ||
@@ -1017,7 +1020,7 @@ export class OrdersService {
    */
   async convertStopLossLimitToLimit(orderId: string): Promise<Order | null> {
     return this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({ where: { id: orderId } });
+      const order = await this.lockOrder(tx, orderId);
       if (
         !order ||
         order.status !== OrderStatus.PENDING ||
@@ -1037,11 +1040,29 @@ export class OrdersService {
     });
   }
 
+  /**
+   * Locks an order's row until the transaction ends, then reads it. Every
+   * transaction that changes an existing order (fill, cancel, modify, the
+   * SL-L conversion, a trailing-stop update) starts here, so a second attempt
+   * on the same order waits for the first to commit and then sees its result:
+   * an order can't be filled twice, or filled and cancelled. Lock the order
+   * BEFORE the wallet (WalletService.getForUpdate), never after, so two
+   * transactions can't deadlock. The SELECT's rows aren't used: the lock is
+   * the point, and the read after it sees the latest committed state.
+   */
+  private async lockOrder(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ): Promise<Order | null> {
+    await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${orderId} FOR UPDATE`;
+    return tx.order.findUnique({ where: { id: orderId } });
+  }
+
   /** Triggered by LimitWatcherService when a tick crosses a pending order. */
   async fillLimit(orderId: string, ltpRupees: number): Promise<Order | null> {
     const fillPriceP = rupeesToPaise(ltpRupees);
     return this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({ where: { id: orderId } });
+      const order = await this.lockOrder(tx, orderId);
       if (
         !order ||
         order.status !== OrderStatus.PENDING ||
@@ -1348,7 +1369,7 @@ export class OrdersService {
     patch: { quantity?: number; limitPrice?: number; triggerPrice?: number },
   ): Promise<Order> {
     return this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({ where: { id: orderId } });
+      const order = await this.lockOrder(tx, orderId);
       if (!order || order.userId !== userId) {
         throw new NotFoundException('Order not found');
       }
@@ -1454,6 +1475,10 @@ export class OrdersService {
             product: order.product,
           },
         };
+        // The wallet lock is this account's lock: it queues this change
+        // behind any fill on the same position, so neither overwrites the
+        // other's reservedQty.
+        await this.wallet.getForUpdate(userId, tx);
         const position = await tx.position.findUniqueOrThrow({
           where: positionKey,
         });
@@ -1489,7 +1514,7 @@ export class OrdersService {
 
   async cancel(userId: string, orderId: string): Promise<Order> {
     return this.prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({ where: { id: orderId } });
+      const order = await this.lockOrder(tx, orderId);
       if (!order || order.userId !== userId) {
         throw new NotFoundException('Order not found');
       }
@@ -1540,6 +1565,9 @@ export class OrdersService {
             product: order.product,
           },
         };
+        // The account's lock (see modify): serialises with fills on this
+        // position so the reservedQty write can't overwrite theirs.
+        await this.wallet.getForUpdate(userId, tx);
         const position = await tx.position.findUniqueOrThrow({
           where: positionKey,
         });
@@ -1567,11 +1595,18 @@ export class OrdersService {
     settlePriceP: bigint,
   ): Promise<Order | null> {
     return this.prisma.$transaction(async (tx) => {
+      const found = await tx.position.findUnique({
+        where: { id: positionId },
+        select: { userId: true },
+      });
+      if (!found) return null;
+      // Lock the account first, then read the position: a fill that commits
+      // in between would otherwise be settled from a stale quantity.
+      const wallet = await this.wallet.getForUpdate(found.userId, tx);
       const position = await tx.position.findUnique({
         where: { id: positionId },
       });
       if (!position || position.quantity === 0) return null;
-      const wallet = await this.wallet.getForUpdate(position.userId, tx);
       const qty = Math.abs(position.quantity);
       const notionalP = settlePriceP * BigInt(qty);
       let side: OrderSide;

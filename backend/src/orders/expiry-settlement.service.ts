@@ -11,6 +11,7 @@ import { Exchange, isExchange } from '../common/exchange';
 import { commodityCloseMinutes, istNow } from '../common/market-hours';
 import { ScripMasterService } from '../market/scrip-master.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { inBackgroundJob } from '../smartapi/smartapi.rate-limiter';
 import { LimitWatcherService } from './limit-watcher.service';
 import { OrdersService } from './orders.service';
 
@@ -109,7 +110,9 @@ export class ExpirySettlementService
     const at = nextRunAt(segment);
     const delay = at.getTime() - Date.now();
     this.timers[segment] = setTimeout(() => {
-      void this.run(segment).finally(() => this.scheduleNext(segment));
+      void this.run(segment)
+        .catch((err: unknown) => this.runFailed(segment, err))
+        .finally(() => this.scheduleNext(segment));
     }, delay);
     this.logger.log(`Next ${segment} expiry settlement at ${at.toISOString()}`);
   }
@@ -139,8 +142,29 @@ export class ExpirySettlementService
     };
   }
 
-  /** Settles every open derivative in `segment` that expires today or earlier. */
+  /**
+   * A timed run that failed outright (the database unreachable, say). Logged,
+   * never rethrown: an unhandled rejection would end the whole API process.
+   */
+  private runFailed(segment: Segment, err: unknown): void {
+    this.logger.error(
+      `Expiry settlement (${segment}) run failed: ${(err as Error).message}`,
+    );
+  }
+
+  /**
+   * Settles every open derivative in `segment` that expires today or earlier.
+   * The server's own job: its broker calls wait their turn (up to 2 minutes)
+   * rather than being refused when the lane is busy.
+   */
   async run(segment: Segment = 'equity', attempt = 1): Promise<SettlementResult> {
+    return inBackgroundJob(() => this.settle(segment, attempt));
+  }
+
+  private async settle(
+    segment: Segment,
+    attempt: number,
+  ): Promise<SettlementResult> {
     const result: SettlementResult = {
       cancelled: 0,
       closed: 0,
@@ -233,7 +257,10 @@ export class ExpirySettlementService
       );
       if (result.failed > 0 && attempt < 3) {
         const retry = setTimeout(
-          () => void this.run(segment, attempt + 1),
+          () =>
+            void this.run(segment, attempt + 1).catch((err: unknown) =>
+              this.runFailed(segment, err),
+            ),
           5 * 60 * 1000,
         );
         retry.unref?.();

@@ -5,21 +5,31 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * SmartAPI is called from many places (the live-quote feed, portfolio,
  * orders, leaderboard, charts…) but all share ONE Angel One account, so the
  * rate limits are per-account and global to this process. This limiter paces
- * every outbound SmartAPI request so we stay under the documented ceilings and
- * users never see "access rate exceeded" errors.
+ * every outbound SmartAPI request so we stay under the documented ceilings.
  *
- * Limits (https://smartapi.angelone.in/docs/RateLimit), kept a touch under the
- * published caps for clock/network jitter:
+ * Angel One caps each endpoint per second, per minute AND per hour, counted
+ * per client code (https://smartapi.angelone.in/docs/RateLimit; 5,000 an
+ * hour). Paced only per second and minute, a busy market spent an hour's
+ * calls in about ten minutes, and the broker then refused everything
+ * ("Access denied because of exceeding access rate") for minutes at a time.
+ * The defaults below sit under the published caps; SMARTAPI_LIMITS overrides
+ * them without a code change, e.g.
  *
- *   endpoint            /sec  /min
- *   login                 1     -
- *   getLtpData           10    500
- *   getCandleData         3    180
- *   /quote               10    500
- *   margin/batch         10    500
+ *   SMARTAPI_LIMITS="quote=8/450/4500,candles=2/75/4500"
  *
- * gainersLosers / OIBuildup / putCallRatio aren't published — capped
- * conservatively since they're low-frequency analytics calls.
+ * (per second / per minute / per hour; 0 turns a window off).
+ *
+ * Each lane books a call's start time when it asks, so a caller learns at
+ * once how long it must wait. A call that would wait longer than
+ * SMARTAPI_MAX_WAIT_MS (10 s) is refused with BrokerBusy, without calling the
+ * broker, instead of queueing for minutes behind a full window. (The server's
+ * own must-run jobs wait up to 2 minutes: see inBackgroundJob.)
+ *
+ * The hour is a budget rather than a count: a burst may spend a tenth of it
+ * at the lane's full speed, after which calls are paced at a steady rate that
+ * spreads the other nine tenths over the hour. No rolling hour ever holds
+ * more than the hourly cap, and a busy morning slows the lane down instead of
+ * spending the whole hour at once and leaving the lane shut until it passes.
  *
  * The website's share (B3). Calls made for the website (the public market
  * API's `web` and `public` channels; see `inBrokerLane`) first take a slot in
@@ -32,20 +42,47 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * a cluster would need it in Redis.
  */
 export type RateBucket =
-  | 'login'
-  | 'ltp'
-  | 'candles'
-  | 'quote'
-  | 'marketData'
-  | 'margin';
+  'login' | 'ltp' | 'candles' | 'quote' | 'marketData' | 'margin';
+
+export const RATE_BUCKETS: readonly RateBucket[] = [
+  'login',
+  'ltp',
+  'candles',
+  'quote',
+  'marketData',
+  'margin',
+];
 
 /** Who a broker call is made for: the app (and the server's own jobs), or the website. */
 export type BrokerLane = 'app' | 'website';
 
-interface Limit {
+export interface Limit {
   perSecond: number;
   perMinute?: number;
+  perHour?: number;
 }
+
+/** The lanes' default caps (see the class comment and SMARTAPI_LIMITS). */
+export const DEFAULT_LIMITS: Readonly<Record<RateBucket, Limit>> = {
+  login: { perSecond: 1 },
+  ltp: { perSecond: 8, perMinute: 450, perHour: 4500 },
+  // Published: 2 a second, 80 a minute, 5,000 an hour.
+  candles: { perSecond: 2, perMinute: 75, perHour: 4500 },
+  quote: { perSecond: 8, perMinute: 450, perHour: 4500 },
+  margin: { perSecond: 8, perMinute: 450, perHour: 4500 },
+  // gainersLosers / OIBuildup / putCallRatio / optionGreek aren't published:
+  // capped conservatively, since they're low-frequency analytics calls.
+  marketData: { perSecond: 2, perMinute: 60, perHour: 3000 },
+};
+
+/** A call that would wait longer than this for its lane is refused. */
+export const DEFAULT_MAX_WAIT_MS = 10_000;
+
+/**
+ * The server's own jobs that must get through (auto square-off, expiry
+ * settlement) wait up to this long for a slot instead (see inBackgroundJob).
+ */
+export const BACKGROUND_MAX_WAIT_MS = 120_000;
 
 /** A website call that would wait longer than this for its window is refused. */
 export const WEBSITE_MAX_WAIT_MS = 2_000;
@@ -53,8 +90,7 @@ export const WEBSITE_MAX_WAIT_MS = 2_000;
 /**
  * Thrown, without calling the broker, when a website call would wait more
  * than WEBSITE_MAX_WAIT_MS for the website's share of a lane. The message
- * must never look like the broker's own rate-limit error, which
- * SmartApiService retries.
+ * must never look like the broker's own rate-limit error.
  */
 export class WebsiteShareFull extends Error {
   constructor(readonly bucket: RateBucket) {
@@ -66,10 +102,27 @@ export class WebsiteShareFull extends Error {
   }
 }
 
+/**
+ * Thrown, without calling the broker, when a call would wait longer than the
+ * maximum wait for its lane. The message must never look like the broker's
+ * own rate-limit error, or a caller would take it for one.
+ */
+export class BrokerBusy extends Error {
+  constructor(readonly bucket: RateBucket) {
+    super(
+      `The broker's ${bucket} lane is full for the next few seconds; ` +
+        'refused without calling the broker.',
+    );
+    this.name = 'BrokerBusy';
+  }
+}
+
 /** One `inBrokerLane` run: its lane, and whether the website's share refused it. */
 interface LaneRun {
   lane: BrokerLane;
   refused: boolean;
+  /** How long its calls may wait for a slot (the limiter's default if unset). */
+  maxWaitMs?: number;
 }
 
 const lanes = new AsyncLocalStorage<LaneRun>();
@@ -94,10 +147,25 @@ export interface LaneResult<T> {
 export async function inBrokerLane<T>(
   lane: BrokerLane,
   load: () => Promise<T>,
+  opts: { maxWaitMs?: number } = {},
 ): Promise<LaneResult<T>> {
-  const run: LaneRun = { lane, refused: false };
+  const run: LaneRun = { lane, refused: false, maxWaitMs: opts.maxWaitMs };
   const value = await lanes.run(run, load);
   return { value, refused: run.refused };
+}
+
+/**
+ * Runs one of the server's own jobs that must get through, such as the
+ * intraday square-off: its broker calls wait their turn, up to
+ * BACKGROUND_MAX_WAIT_MS each, where a user's request would be refused after
+ * 10 s. A paused lane (BrokerPaused) still refuses them at once; the job
+ * retries later.
+ */
+export async function inBackgroundJob<T>(load: () => Promise<T>): Promise<T> {
+  const { value } = await inBrokerLane('app', load, {
+    maxWaitMs: BACKGROUND_MAX_WAIT_MS,
+  });
+  return value;
 }
 
 /** The lane of the code running now: 'app' outside any `inBrokerLane`. */
@@ -120,93 +188,149 @@ export function shareRefusal<T>(pending: Promise<T>): Promise<T> {
   });
 }
 
+/**
+ * Reads SMARTAPI_LIMITS ("bucket=perSecond/perMinute/perHour", comma or
+ * semicolon separated) over the defaults. A part left empty or out keeps its
+ * default; 0 turns that window off (per second can't be turned off).
+ * Unreadable entries are reported in `problems` and ignored.
+ */
+export function limitsFromEnv(raw: string | undefined): {
+  limits: Record<RateBucket, Limit>;
+  problems: string[];
+} {
+  const limits = Object.fromEntries(
+    RATE_BUCKETS.map((b) => [b, { ...DEFAULT_LIMITS[b] }]),
+  ) as Record<RateBucket, Limit>;
+  const problems: string[] = [];
+  for (const entry of (raw ?? '').split(/[;,]/)) {
+    const text = entry.trim();
+    if (!text) continue;
+    const [name, spec, ...rest] = text.split('=').map((s) => s.trim());
+    const parts = (spec ?? '').split('/').map((s) => s.trim());
+    const nums = parts.map((p) => (p === '' ? null : Number(p)));
+    if (
+      !RATE_BUCKETS.includes(name as RateBucket) ||
+      !spec ||
+      rest.length > 0 ||
+      parts.length > 3 ||
+      nums.some((n) => n !== null && (!Number.isInteger(n) || n < 0)) ||
+      nums[0] === 0
+    ) {
+      problems.push(text);
+      continue;
+    }
+    const limit = limits[name as RateBucket];
+    const [perSecond, perMinute, perHour] = nums;
+    if (perSecond != null) limit.perSecond = perSecond;
+    if (perMinute != null) limit.perMinute = perMinute || undefined;
+    if (perHour != null) limit.perHour = perHour || undefined;
+  }
+  return { limits, problems };
+}
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
- * A single endpoint's rolling-window limiter. Acquisitions are serialized so
- * concurrent callers each observe the up-to-date window (no herd slips through
- * the check together). The sliding window guarantees we never exceed the /sec
- * or /min cap in ANY rolling window — stricter than SmartAPI's fixed-window
- * counter, so a green light here is always safe there.
+ * A rolling-window limiter (per second, and per minute when set) that books
+ * each call's start time as it asks. Booking is synchronous, so concurrent
+ * callers can't slip through the check together, and no caller ever waits
+ * behind another's sleep. Each booked start is at or after the one before,
+ * so the list stays in order.
+ *
+ * The rolling windows are stricter than SmartAPI's fixed-window counters, so
+ * a green light here is always safe there.
  */
-class SlidingWindow {
-  private readonly times: number[] = [];
-  private tail: Promise<void> = Promise.resolve();
+class BookingWindow {
+  /** Booked start times (ms), oldest first; the newest may be in the future. */
+  private readonly starts: number[] = [];
 
-  constructor(private readonly limit: Limit) {}
+  constructor(
+    private readonly perSecond: number,
+    private readonly perMinute?: number,
+  ) {}
 
-  async acquire(): Promise<void> {
-    const prev = this.tail;
-    let release!: () => void;
-    this.tail = new Promise<void>((r) => (release = r));
-    await prev;
-    try {
-      for (;;) {
-        const now = Date.now();
-        this.prune(now);
-        const wait = this.waitMs(now);
-        if (wait <= 0) {
-          this.times.push(now);
-          return;
-        }
-        await sleep(wait);
-      }
-    } finally {
-      release();
+  /** The earliest start, at or after `now`, that keeps every cap. */
+  earliest(now: number): number {
+    this.prune(now);
+    const n = this.starts.length;
+    let start = now;
+    if (n >= this.perSecond) {
+      start = Math.max(start, this.starts[n - this.perSecond] + 1000);
     }
+    if (this.perMinute && n >= this.perMinute) {
+      start = Math.max(start, this.starts[n - this.perMinute] + 60_000);
+    }
+    return start;
   }
 
-  /** Drop timestamps older than the widest window we track (1 minute). */
-  private prune(now: number): void {
-    const cutoff = now - 60_000;
-    let drop = 0;
-    while (drop < this.times.length && this.times[drop] < cutoff) drop++;
-    if (drop > 0) this.times.splice(0, drop);
+  book(start: number): void {
+    this.starts.push(start);
   }
 
-  private countWithin(now: number, windowMs: number): number {
-    const cutoff = now - windowMs;
+  /** Calls started in the minute up to `now`. */
+  lastMinute(now: number): number {
     let c = 0;
-    for (let i = this.times.length - 1; i >= 0; i--) {
-      if (this.times[i] < cutoff) break;
-      c++;
+    for (let i = this.starts.length - 1; i >= 0; i--) {
+      if (this.starts[i] <= now - 60_000) break;
+      if (this.starts[i] <= now) c++;
     }
     return c;
   }
 
-  /** How long to wait before a new request fits under every cap (0 = now). */
-  private waitMs(now: number): number {
-    let wait = 0;
-    const { perSecond, perMinute } = this.limit;
-    if (perSecond) {
-      const c = this.countWithin(now, 1000);
-      if (c >= perSecond) {
-        const oldest = this.times[this.times.length - perSecond];
-        wait = Math.max(wait, oldest + 1000 - now);
-      }
-    }
-    if (perMinute) {
-      const c = this.countWithin(now, 60_000);
-      if (c >= perMinute) {
-        const oldest = this.times[this.times.length - perMinute];
-        wait = Math.max(wait, oldest + 60_000 - now);
-      }
-    }
-    return wait;
+  /** Drops starts too old to matter to any call booked from `now` on. */
+  private prune(now: number): void {
+    const cutoff = now - (this.perMinute ? 60_000 : 1000);
+    let drop = 0;
+    while (drop < this.starts.length && this.starts[drop] <= cutoff) drop++;
+    if (drop > 0) this.starts.splice(0, drop);
   }
 }
 
 /**
- * The website's share of one lane (B3), with the same rolling caps as
- * SlidingWindow. Each call is booked its start time when it arrives, so a
- * call whose wait would exceed the limit is refused at once rather than after
- * queueing, and a waiting website call never holds up anyone else.
+ * An hourly budget, paced so no rolling hour holds more than `perHour` calls:
+ * a burst of up to a tenth of it, then a steady rate that spends the other
+ * nine tenths evenly over the hour. (A generic cell-rate check: `tat` is when
+ * the steady rate would next allow a call, and a burst may run ahead of it.)
  */
-class ShareWindow {
-  /** Booked start times (ms), oldest first; the newest may be in the future. */
-  private readonly starts: number[] = [];
+class HourBudget {
+  private readonly intervalMs: number;
+  private readonly toleranceMs: number;
+  private tat = 0;
 
-  constructor(private readonly limit: Required<Limit>) {}
+  constructor(perHour: number) {
+    const burst = Math.max(1, Math.floor(perHour / 10));
+    this.intervalMs = 3_600_000 / Math.max(1, perHour - burst);
+    this.toleranceMs = (burst - 1) * this.intervalMs;
+  }
+
+  /** The earliest start, at or after `now`, that the budget allows. */
+  earliest(now: number): number {
+    return Math.max(now, this.tat - this.toleranceMs);
+  }
+
+  book(start: number): void {
+    this.tat = Math.max(this.tat, start) + this.intervalMs;
+  }
+
+  /** Calls the budget would let start at once at `now`. */
+  available(now: number): number {
+    const ahead = Math.max(0, this.tat - now);
+    return Math.max(
+      0,
+      Math.floor((this.toleranceMs - ahead) / this.intervalMs) + 1,
+    );
+  }
+}
+
+/** One lane's pacing: its rolling windows and its hourly budget. */
+class Lane {
+  private readonly window: BookingWindow;
+  private readonly hour?: HourBudget;
+
+  constructor(readonly limit: Limit) {
+    this.window = new BookingWindow(limit.perSecond, limit.perMinute);
+    if (limit.perHour) this.hour = new HourBudget(limit.perHour);
+  }
 
   /**
    * Books the earliest start that keeps every cap and returns how long the
@@ -214,72 +338,97 @@ class ShareWindow {
    * would be longer than `maxWaitMs`.
    */
   book(now: number, maxWaitMs: number): number | null {
-    this.prune(now);
-    const { perSecond, perMinute } = this.limit;
-    const n = this.starts.length;
-    let start = now;
-    if (n >= perSecond) {
-      start = Math.max(start, this.starts[n - perSecond] + 1000);
-    }
-    if (n >= perMinute) {
-      start = Math.max(start, this.starts[n - perMinute] + 60_000);
-    }
+    const start = Math.max(
+      this.window.earliest(now),
+      this.hour?.earliest(now) ?? now,
+    );
     if (start - now > maxWaitMs) return null;
-    this.starts.push(start);
+    this.window.book(start);
+    this.hour?.book(start);
     return start - now;
   }
 
-  private prune(now: number): void {
-    const cutoff = now - 60_000;
-    let drop = 0;
-    while (drop < this.starts.length && this.starts[drop] < cutoff) drop++;
-    if (drop > 0) this.starts.splice(0, drop);
+  status(now: number) {
+    return {
+      limit: this.limit,
+      lastMinute: this.window.lastMinute(now),
+      hourBudgetLeft: this.hour?.available(now) ?? null,
+    };
   }
 }
 
 @Injectable()
 export class SmartApiRateLimiter {
   private readonly logger = new Logger(SmartApiRateLimiter.name);
-  private readonly windows: Record<RateBucket, SlidingWindow> = {
-    login: new SlidingWindow({ perSecond: 1 }),
-    ltp: new SlidingWindow({ perSecond: 8, perMinute: 450 }),
-    candles: new SlidingWindow({ perSecond: 3, perMinute: 160 }),
-    quote: new SlidingWindow({ perSecond: 8, perMinute: 450 }),
-    margin: new SlidingWindow({ perSecond: 8, perMinute: 450 }),
-    marketData: new SlidingWindow({ perSecond: 2, perMinute: 60 }),
-  };
+  private readonly maxWaitMs: number;
+  private readonly lanes: Record<RateBucket, Lane>;
   /** B3: the website's share of the two lanes the website uses. */
-  private readonly website: Partial<Record<RateBucket, ShareWindow>> = {
-    quote: new ShareWindow({ perSecond: 2, perMinute: 120 }),
-    candles: new ShareWindow({ perSecond: 1, perMinute: 40 }),
+  private readonly website: Partial<Record<RateBucket, BookingWindow>> = {
+    quote: new BookingWindow(2, 120),
+    candles: new BookingWindow(1, 40),
   };
   /** Refusals since the last log line, which is written at most once a minute. */
   private refusals: Partial<Record<RateBucket, number>> = {};
   private loggedAt = 0;
+  private busy: Partial<Record<RateBucket, number>> = {};
+  private busyLoggedAt = 0;
+
+  constructor() {
+    const { limits, problems } = limitsFromEnv(process.env.SMARTAPI_LIMITS);
+    if (problems.length > 0) {
+      this.logger.warn(
+        `SMARTAPI_LIMITS: ignored ${problems.map((p) => `"${p}"`).join(', ')} ` +
+          '(expected bucket=perSecond/perMinute/perHour)',
+      );
+    }
+    const wait = Number(process.env.SMARTAPI_MAX_WAIT_MS);
+    this.maxWaitMs =
+      process.env.SMARTAPI_MAX_WAIT_MS && Number.isFinite(wait) && wait >= 0
+        ? wait
+        : DEFAULT_MAX_WAIT_MS;
+    this.lanes = Object.fromEntries(
+      RATE_BUCKETS.map((b) => [b, new Lane(limits[b])]),
+    ) as Record<RateBucket, Lane>;
+  }
 
   /**
-   * Resolves once the caller has a slot under [bucket]'s limits. A website
-   * call (see `inBrokerLane`) first takes a slot in the website's share of
-   * the lane and is refused with WebsiteShareFull when that would take more
-   * than WEBSITE_MAX_WAIT_MS; app calls go straight to the lane.
+   * Resolves once the caller may call the broker under [bucket]'s limits.
+   * Throws, without calling the broker, WebsiteShareFull when a website
+   * call's share is full (see `inBrokerLane`), and BrokerBusy when the lane
+   * is full for longer than the maximum wait.
    */
   async acquire(bucket: RateBucket): Promise<void> {
     const run = lanes.getStore();
     const share = run?.lane === 'website' ? this.website[bucket] : undefined;
     if (run && share) {
-      // Once refused, a run gives up at once: its answer is discarded anyway,
-      // so a fallback call or a later batch mustn't spend the share.
-      const wait = run.refused
-        ? null
-        : share.book(Date.now(), WEBSITE_MAX_WAIT_MS);
-      if (wait === null) {
+      // Once refused, a run gives up at once: its answer is discarded
+      // anyway, so a fallback call or a later batch mustn't spend the share.
+      const now = Date.now();
+      const start = share.earliest(now);
+      if (run.refused || start - now > WEBSITE_MAX_WAIT_MS) {
         run.refused = true;
         this.noteRefusal(bucket);
         throw new WebsiteShareFull(bucket);
       }
-      if (wait > 0) await sleep(wait);
+      share.book(start);
+      if (start > now) await sleep(start - now);
     }
-    return this.windows[bucket].acquire();
+    const wait = this.lanes[bucket].book(
+      Date.now(),
+      run?.maxWaitMs ?? this.maxWaitMs,
+    );
+    if (wait === null) {
+      this.noteBusy(bucket);
+      throw new BrokerBusy(bucket);
+    }
+    if (wait > 0) await sleep(wait);
+  }
+
+  /** Each lane's limits and use, for diagnostics. */
+  status(now = Date.now()) {
+    return Object.fromEntries(
+      RATE_BUCKETS.map((b) => [b, this.lanes[b].status(now)]),
+    ) as Record<RateBucket, ReturnType<Lane['status']>>;
   }
 
   private noteRefusal(bucket: RateBucket): void {
@@ -295,5 +444,21 @@ export class SmartApiRateLimiter {
     );
     this.refusals = {};
     this.loggedAt = now;
+  }
+
+  private noteBusy(bucket: RateBucket): void {
+    this.busy[bucket] = (this.busy[bucket] ?? 0) + 1;
+    const now = Date.now();
+    if (now - this.busyLoggedAt < 60_000) return;
+    const counts = Object.entries(this.busy)
+      .map(([b, n]) => `${n} ${b}`)
+      .join(', ');
+    this.logger.warn(
+      `Broker lanes full: refused ${counts} call(s) that would have waited ` +
+        `longer than allowed (${this.maxWaitMs / 1000} s for a request), ` +
+        'since the last report.',
+    );
+    this.busy = {};
+    this.busyLoggedAt = now;
   }
 }

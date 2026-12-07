@@ -27,6 +27,7 @@ import {
 } from '../common/market-calendar';
 import { HolidaysService } from '../market/holidays.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { inBackgroundJob } from '../smartapi/smartapi.rate-limiter';
 import { LimitWatcherService } from './limit-watcher.service';
 import { OrdersService } from './orders.service';
 
@@ -43,6 +44,14 @@ const EQUITY_SQUARE_MIN = EQUITY_REGULAR_CLOSE_MIN - EQUITY_SQUARE_LEAD_MIN;
 const MCX_SQUARE_LEAD_MIN = 15;
 /** The timers wake at least this often to re-plan from the calendar. */
 const RE_PLAN_MS = 60 * 60 * 1000;
+/**
+ * A timed square-off that left positions open (the broker paused or busy,
+ * say) runs again this long after, up to this many runs in all, so intraday
+ * positions aren't carried overnight. A forced square-off fills at the last
+ * price, so a run after the close still works.
+ */
+const RETRY_RUN_MS = 2 * 60 * 1000;
+const MAX_TIMED_RUNS = 6;
 
 /** The square-off before a close other than the regular one, or null. */
 function earlySquareOff(
@@ -127,6 +136,7 @@ export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
   private mcxTimer: NodeJS.Timeout | null = null;
   private equityTarget: number | null = null;
   private mcxTarget: number | null = null;
+  private readonly retries = new Set<NodeJS.Timeout>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -149,6 +159,8 @@ export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     if (this.timer) clearTimeout(this.timer);
     if (this.mcxTimer) clearTimeout(this.mcxTimer);
+    for (const t of this.retries) clearTimeout(t);
+    this.retries.clear();
   }
 
   /// The timers wake at least hourly to re-plan, so a special session the
@@ -165,7 +177,7 @@ export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
     this.timer = setTimeout(
       () => {
         if (Date.now() < target - 1000) return this.scheduleNext();
-        void this.run('equity').finally(() => this.scheduleNext());
+        void this.runTimed('equity').finally(() => this.scheduleNext());
       },
       Math.max(1000, Math.min(target, now + RE_PLAN_MS) - now),
     );
@@ -185,14 +197,54 @@ export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
     this.mcxTimer = setTimeout(
       () => {
         if (Date.now() < target - 1000) return this.scheduleNextCommodity();
-        void this.run('commodity').finally(() => this.scheduleNextCommodity());
+        void this.runTimed('commodity').finally(() =>
+          this.scheduleNextCommodity(),
+        );
       },
       Math.max(1000, Math.min(target, now + RE_PLAN_MS) - now),
     );
   }
 
-  /** Square off intraday positions for all users in one market segment. */
+  /**
+   * The scheduled square-off. Never rejects: a run that fails outright (the
+   * database unreachable, say) is logged, since an unhandled rejection would
+   * end the whole API process, taking every user's connection down with it
+   * at the busiest minute. A run that leaves positions open is tried again
+   * (RETRY_RUN_MS, up to MAX_TIMED_RUNS runs).
+   */
+  private async runTimed(segment: Segment, attempt = 1): Promise<void> {
+    let failed: number;
+    try {
+      failed = (await this.run(segment)).failed;
+    } catch (err) {
+      this.logger.error(
+        `Auto-square (${segment}) run failed: ${(err as Error).message}`,
+      );
+      failed = 1;
+    }
+    if (failed === 0 || attempt >= MAX_TIMED_RUNS) return;
+    this.logger.warn(
+      `Auto-square (${segment}): positions left open; trying again in ` +
+        `${RETRY_RUN_MS / 60_000} min (run ${attempt + 1} of ${MAX_TIMED_RUNS}).`,
+    );
+    const retry = setTimeout(() => {
+      this.retries.delete(retry);
+      void this.runTimed(segment, attempt + 1);
+    }, RETRY_RUN_MS);
+    retry.unref?.();
+    this.retries.add(retry);
+  }
+
+  /**
+   * Square off intraday positions for all users in one market segment. The
+   * server's own job: its broker calls wait their turn (up to 2 minutes)
+   * rather than being refused when the lane is busy.
+   */
   async run(segment: Segment = 'equity'): Promise<SquareResult> {
+    return inBackgroundJob(() => this.squareOff(segment));
+  }
+
+  private async squareOff(segment: Segment): Promise<SquareResult> {
     const result: SquareResult = { cancelled: 0, squared: 0, failed: 0 };
     this.logger.log(`Auto-square (${segment}) run starting`);
 
