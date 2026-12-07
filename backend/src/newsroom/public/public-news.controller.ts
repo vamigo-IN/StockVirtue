@@ -29,7 +29,10 @@ import { PublicNewsService } from './public-news.service';
 /// Browsers and apps may reuse a response briefly; edits still show within
 /// seconds on the website, which refreshes its own pages on every change.
 const CACHE_HEADER = 'public, max-age=15, stale-while-revalidate=30';
-const SYMBOL_RE = /^[A-Z0-9][A-Z0-9&_.-]{0,29}$/;
+/// A stock symbol ("M&M", "BAJAJ-AUTO") or an index's name ("NIFTY 50"):
+/// at most 30 characters, words joined by single spaces. The app asks for
+/// the stories of whatever its symbol screen shows, indices included.
+const SYMBOL_RE = /^(?=.{1,30}$)[A-Z0-9][A-Z0-9&_.-]*(?: [A-Z0-9&_.-]+)*$/;
 
 /**
  * Public news for the website, the app and feed readers. No sign-in. Reads

@@ -70,7 +70,7 @@ type MultiQuoteFetchedLike = MultiQuoteFetched;
 
 const QUOTE_NOT_AVAILABLE =
   'Live data for this symbol is unavailable right now. Please try again in a moment.';
-const MARKET_DATA_LOADING =
+export const MARKET_DATA_LOADING =
   'Market data is still loading. Please try again in a few seconds.';
 
 function notFoundMessage(symbol: string, exchange: string): string {

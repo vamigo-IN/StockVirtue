@@ -192,7 +192,11 @@ export async function getStock(
       `/stocks/${encodeURIComponent(symbol)}${query({ page, limit: PAGE_SIZE })}`,
     ),
   );
-  return listing && { ...listing, items: current(listing.items) };
+  // No stories and no company by that symbol: there's no page for it. (The
+  // API answers this with an empty page now, as the app wants; older API
+  // releases answered 404, which orNull() turns into null as well.)
+  if (!listing || (!listing.total && !listing.stock.name)) return null;
+  return { ...listing, items: current(listing.items) };
 }
 
 /**

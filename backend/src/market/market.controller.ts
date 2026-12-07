@@ -2,10 +2,14 @@ import {
   BadRequestException,
   Controller,
   Get,
+  HttpStatus,
   Param,
   Query,
+  Res,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
 import { cacheJson } from '../common/redis-cache';
 import { AppConfig } from '../config/configuration';
@@ -22,7 +26,11 @@ import { CapSegment } from './cap-segments';
 import { CompanyDirectoryService } from './company-directory.service';
 import { HolidaysService } from './holidays.service';
 import { constituentsFor } from './index-constituents';
-import { MarketService, MoverType } from './market.service';
+import {
+  MARKET_DATA_LOADING,
+  MarketService,
+  MoverType,
+} from './market.service';
 import { ScripMasterService } from './scrip-master.service';
 
 const CAP_SEGMENTS: CapSegment[] = ['largecap', 'midcap', 'smallcap'];
@@ -164,13 +172,20 @@ export class MarketController {
   /// Resolves the same equity on the opposite exchange (NSE ↔ BSE). The
   /// mobile symbol-detail screen uses this to flip between the two
   /// listings of a dual-listed stock — the BSE token differs from NSE so
-  /// the client can't compute it locally. Returns 404 when the symbol
-  /// isn't dual-listed (e.g. SBI life on NSE only) so the UI keeps the
-  /// toggle disabled.
+  /// the client can't compute it locally.
+  ///
+  /// "No listing there" is an ordinary answer, not an error: an index, or a
+  /// stock listed on one exchange only (e.g. SBI Life, NSE only), gets 204
+  /// No Content, and the app keeps the toggle hidden. These used to be 400s,
+  /// which the app opened for every index and single-listed stock, so they
+  /// filled the error counts and wrote a request-log row each time. Every
+  /// app version reads 204 as "no toggle" (older ones through their
+  /// catch-all, as for any answer without an instrument).
   @Get('counterpart/:symbol')
   counterpart(
     @Param('symbol') symbol: string,
     @Query('exchange') exchangeRaw = 'NSE',
+    @Res({ passthrough: true }) res: Response,
   ) {
     const exchange = this.parseExchange(exchangeRaw);
     if (exchange !== 'NSE' && exchange !== 'BSE') {
@@ -178,10 +193,16 @@ export class MarketController {
         'Counterpart lookup is only meaningful for NSE/BSE equities',
       );
     }
+    // Before the instrument list loads (just after a restart), every stock
+    // would look single-listed; say "try again" instead.
+    if (!this.scripMaster.isReady()) {
+      throw new ServiceUnavailableException(MARKET_DATA_LOADING);
+    }
     const other: Exchange = exchange === 'NSE' ? 'BSE' : 'NSE';
     const inst = this.scripMaster.getEquity(symbol, other);
     if (!inst) {
-      throw new BadRequestException(`${symbol} is not listed on ${other}`);
+      res.status(HttpStatus.NO_CONTENT);
+      return;
     }
     return {
       symbol: inst.name,

@@ -198,7 +198,8 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
   }
 
   Future<void> _maybeResolveCounterpart() async {
-    if (!_isEquityExchange) return;
+    // An index has no other listing to flip to; don't ask.
+    if (!_isEquityExchange || _isIndex) return;
     try {
       final other = await ref
           .read(marketRepositoryProvider)
