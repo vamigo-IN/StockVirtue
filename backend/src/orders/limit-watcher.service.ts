@@ -2,6 +2,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  OnModuleDestroy,
   OnModuleInit,
   forwardRef,
 } from '@nestjs/common';
@@ -39,12 +40,60 @@ const TRACKED_TYPES = [
   OrderType.MARKET,
 ];
 
+/**
+ * Waits before an order is tried again after a failed fill or conversion,
+ * by consecutive failures: 5 s, 30 s, 2 min, then every 5 min. Before this,
+ * a failing order was retried on every tick of its symbol — several times a
+ * second, each a database transaction — which is what exhausted the pool at
+ * peak hours.
+ */
+export const RETRY_AFTER_MS = [5_000, 30_000, 120_000, 300_000] as const;
+/**
+ * The wait after an attempt that changed nothing although the order is still
+ * pending (its segment's session gate said no, say): long enough that it
+ * isn't repeated on every tick, short enough to fill promptly once it can.
+ */
+export const RECHECK_AFTER_MS = 5_000;
+/** At most this many fill / conversion transactions run at once. */
+export const MAX_CONCURRENT_ATTEMPTS = 4;
+/**
+ * A trailing stop's ratcheted trigger is kept in memory at once and saved at
+ * most this often (one write per order per round, not one per tick).
+ */
+export const TRAIL_SAVE_EVERY_MS = 5_000;
+
+interface Failure {
+  count: number;
+  retryAt: number;
+}
+
 @Injectable()
-export class LimitWatcherService implements OnModuleInit {
+export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(LimitWatcherService.name);
   // `${exchange}:${token}` -> Set<orderId>
   private readonly byToken = new Map<string, Set<string>>();
   private readonly tracked = new Map<string, TrackedOrder>();
+  /**
+   * The newest tick not yet handled, per symbol, and the symbols being
+   * handled now. A symbol's ticks are handled one at a time, newest first:
+   * a tick that arrives meanwhile replaces any other still waiting.
+   */
+  private readonly latest = new Map<string, PublishedTick>();
+  private readonly draining = new Set<string>();
+  /** Orders with a fill or conversion in progress. */
+  private readonly busy = new Set<string>();
+  /** Orders not to try again until `retryAt`. */
+  private readonly failures = new Map<string, Failure>();
+  /** Trailing triggers moved in memory and not yet saved. */
+  private readonly trailDirty = new Map<
+    string,
+    { triggerP: bigint; side: OrderSide }
+  >();
+  private savingTrails = false;
+  private running = 0;
+  private readonly waiting: (() => void)[] = [];
+  private trailTimer: NodeJS.Timeout | null = null;
+  private unsubscribe: (() => void) | null = null;
 
   constructor(
     @Inject(forwardRef(() => OrdersService))
@@ -66,7 +115,19 @@ export class LimitWatcherService implements OnModuleInit {
     if (pending.length > 0) {
       this.logger.log(`Loaded ${pending.length} pending triggered order(s)`);
     }
-    this.tickBus.onTick((tick) => void this.onTick(tick));
+    this.unsubscribe = this.tickBus.onTick((tick) => this.enqueue(tick));
+    this.trailTimer = setInterval(
+      () => void this.saveTrails(),
+      TRAIL_SAVE_EVERY_MS,
+    );
+    this.trailTimer.unref?.();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.unsubscribe?.();
+    if (this.trailTimer) clearInterval(this.trailTimer);
+    // Keep the newest trailing triggers across a restart.
+    await this.saveTrails();
   }
 
   track(order: Order): void {
@@ -108,6 +169,9 @@ export class LimitWatcherService implements OnModuleInit {
       limitRupees,
       trailRupees,
     });
+    // A re-track (after a modify) starts with a clean slate.
+    this.failures.delete(order.id);
+    this.trailDirty.delete(order.id);
     const set = this.byToken.get(key) ?? new Set<string>();
     set.add(order.id);
     this.byToken.set(key, set);
@@ -124,6 +188,8 @@ export class LimitWatcherService implements OnModuleInit {
       if (set.size === 0) this.byToken.delete(key);
     }
     this.tracked.delete(orderId);
+    this.failures.delete(orderId);
+    this.trailDirty.delete(orderId);
     void this.smartApiWs.removeRef(cached.exchange, cached.symboltoken);
   }
 
@@ -131,6 +197,10 @@ export class LimitWatcherService implements OnModuleInit {
     return {
       pendingCount: this.tracked.size,
       symbolsWatched: this.byToken.size,
+      attemptsRunning: this.running,
+      attemptsWaiting: this.waiting.length,
+      ordersFailing: [...this.failures.values()].filter((f) => f.count > 0)
+        .length,
     };
   }
 
@@ -166,6 +236,43 @@ export class LimitWatcherService implements OnModuleInit {
       return { fire: false, convert: triggered };
     }
     return { fire: false, convert: false };
+  }
+
+  /**
+   * Every tick in the process arrives here. Ticks for symbols with no tracked
+   * order are dropped at once; for the rest only the newest waiting tick per
+   * symbol is kept, and each symbol's ticks are handled one at a time — so a
+   * burst of ticks can't start a burst of overlapping fills.
+   */
+  private enqueue(tick: PublishedTick): void {
+    const key = `${tick.exchange}:${tick.token}`;
+    if (!this.byToken.has(key)) return;
+    this.latest.set(key, tick);
+    if (this.draining.has(key)) return;
+    this.draining.add(key);
+    void this.drain(key);
+  }
+
+  private async drain(key: string): Promise<void> {
+    try {
+      for (;;) {
+        const tick = this.latest.get(key);
+        if (!tick) break;
+        this.latest.delete(key);
+        await this.onTick(tick);
+      }
+    } catch (err) {
+      this.logger.error(
+        `Limit watcher failed on ${key}: ${(err as Error).message}`,
+      );
+    } finally {
+      this.draining.delete(key);
+      // A tick that came in while this one failed still gets handled.
+      if (this.latest.has(key)) {
+        this.draining.add(key);
+        void this.drain(key);
+      }
+    }
   }
 
   private async onTick(tick: PublishedTick): Promise<void> {
@@ -211,14 +318,13 @@ export class LimitWatcherService implements OnModuleInit {
           ? candidateTrigger < o.thresholdRupees
           : candidateTrigger > o.thresholdRupees;
         if (isFavorable) {
+          // The in-memory trigger moves now; the database copy follows on
+          // the next save round (saveTrails), not once per tick.
           o.thresholdRupees = candidateTrigger;
-          void this.orders
-            .updateTrailingTrigger(id, rupeesToPaise(candidateTrigger), o.side)
-            .catch((err) =>
-              this.logger.warn(
-                `trailing trigger persist failed for ${id}: ${(err as Error).message}`,
-              ),
-            );
+          this.trailDirty.set(id, {
+            triggerP: rupeesToPaise(candidateTrigger),
+            side: o.side,
+          });
         } else {
           const shouldFire = isBuy
             ? tick.ltp >= o.thresholdRupees
@@ -232,17 +338,14 @@ export class LimitWatcherService implements OnModuleInit {
       else if (d.convert) toConvert.push(id);
     }
     for (const id of toFire) {
-      try {
+      await this.attempt(id, 'fill', async () => {
         const filled = await this.orders.fillLimit(id, tick.ltp);
         if (filled) this.untrack(id);
-      } catch (err) {
-        this.logger.error(
-          `Failed to fill order ${id}: ${(err as Error).message}`,
-        );
-      }
+        return filled !== null;
+      });
     }
     for (const id of toConvert) {
-      try {
+      await this.attempt(id, 'convert SL-L', async () => {
         const updated = await this.orders.convertStopLossLimitToLimit(id);
         if (updated) {
           const tracked = this.tracked.get(id);
@@ -252,11 +355,114 @@ export class LimitWatcherService implements OnModuleInit {
             tracked.limitRupees = null;
           }
         }
-      } catch (err) {
-        this.logger.error(
-          `Failed to convert SL-L ${id}: ${(err as Error).message}`,
-        );
+        return updated !== null;
+      });
+    }
+  }
+
+  /**
+   * Runs one fill or conversion for an order, unless one is already running
+   * for it or it is waiting out a failure. `run` resolves true when it
+   * changed the order. A failure waits RETRY_AFTER_MS before the next try;
+   * an attempt that changed nothing untracks an order that is no longer
+   * pending (filled, cancelled or settled elsewhere) and otherwise waits
+   * RECHECK_AFTER_MS.
+   */
+  private async attempt(
+    id: string,
+    what: string,
+    run: () => Promise<boolean>,
+  ): Promise<void> {
+    const now = Date.now();
+    const failure = this.failures.get(id);
+    if (this.busy.has(id) || (failure && failure.retryAt > now)) return;
+    this.busy.add(id);
+    await this.slot();
+    try {
+      const changed = await run();
+      if (changed) {
+        this.failures.delete(id);
+        return;
       }
+      if (!(await this.stillPending(id))) {
+        this.untrack(id);
+        return;
+      }
+      this.failures.set(id, {
+        count: failure?.count ?? 0,
+        retryAt: Date.now() + RECHECK_AFTER_MS,
+      });
+    } catch (err) {
+      const count = (failure?.count ?? 0) + 1;
+      const waitMs = RETRY_AFTER_MS[Math.min(count, RETRY_AFTER_MS.length) - 1];
+      if (this.tracked.has(id)) {
+        this.failures.set(id, { count, retryAt: Date.now() + waitMs });
+      }
+      this.logger.error(
+        `Failed to ${what} order ${id} (failure ${count}, next try in ` +
+          `${waitMs / 1000} s): ${(err as Error).message}`,
+      );
+    } finally {
+      this.release();
+      this.busy.delete(id);
+    }
+  }
+
+  /** True when the order is still pending (or can't be checked right now). */
+  private async stillPending(id: string): Promise<boolean> {
+    try {
+      const row = await this.prisma.order.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      return row?.status === OrderStatus.PENDING;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Waits for one of MAX_CONCURRENT_ATTEMPTS slots. */
+  private async slot(): Promise<void> {
+    if (this.running < MAX_CONCURRENT_ATTEMPTS) {
+      this.running += 1;
+      return;
+    }
+    // release() hands its slot straight to the next waiter.
+    await new Promise<void>((resolve) => this.waiting.push(resolve));
+  }
+
+  private release(): void {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.running -= 1;
+  }
+
+  /**
+   * Saves the trailing triggers that moved since the last round: one write
+   * per order, whatever the tick count. A save that fails is retried next
+   * round unless a newer trigger has been queued meanwhile.
+   */
+  private async saveTrails(): Promise<void> {
+    if (this.savingTrails || this.trailDirty.size === 0) return;
+    this.savingTrails = true;
+    const batch = [...this.trailDirty.entries()];
+    this.trailDirty.clear();
+    try {
+      for (const [id, t] of batch) {
+        if (!this.tracked.has(id)) continue;
+        try {
+          await this.orders.updateTrailingTrigger(id, t.triggerP, t.side);
+        } catch (err) {
+          if (!this.trailDirty.has(id) && this.tracked.has(id)) {
+            this.trailDirty.set(id, t);
+          }
+          this.logger.warn(
+            `trailing trigger save failed for ${id}: ${(err as Error).message}`,
+          );
+        }
+      }
+    } finally {
+      this.savingTrails = false;
     }
   }
 }

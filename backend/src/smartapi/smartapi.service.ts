@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { AppConfig, SmartApiConfig } from '../config/configuration';
 import { RedisService } from '../redis/redis.service';
+import { BrokerBreaker, BrokerCall } from './smartapi.breaker';
 import { SmartApiClient } from './smartapi.client';
 import { totp } from './totp';
 import {
@@ -15,6 +16,7 @@ import {
   RateBucket,
   shareRefusal,
   SmartApiRateLimiter,
+  WebsiteShareFull,
 } from './smartapi.rate-limiter';
 import {
   CandleOIRow,
@@ -57,12 +59,66 @@ const EMPTY_CANDLE_LOG_MS = 10 * 60_000;
 const MARKETDATA_CACHE_MS = 5_000;
 const PCR_CACHE_MS = 10_000;
 const SESSION_CACHE_MS = 60_000;
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+// The response cache holds at most this many answers (the oldest go first),
+// and drops expired ones every 30 s. It used to sweep only past 5,000, and
+// candle keys change every minute, so it grew to hundreds of MB.
+const CACHE_MAX_ENTRIES = 3_000;
+const CACHE_SWEEP_MS = 30_000;
+// When the broker can't answer (a lane paused after a refusal, a full lane,
+// an error), charts and the F&O analytics fall back to their last good answer
+// up to this old, instead of coming back empty. Never quotes: prices must be
+// fresh.
+const CANDLE_STALE_MS = 15 * 60_000;
+const MARKETDATA_STALE_MS = 5 * 60_000;
+const LAST_GOOD_MAX_ENTRIES = 500;
 
 /** How long a candle answer is kept: briefly when it has no rows. */
 const candleKeepMs = (rows: unknown[]) =>
   rows.length > 0 ? CANDLE_CACHE_MS : EMPTY_CANDLE_CACHE_MS;
+
+/** A cached call's fallback: its last good answer, under `key`, up to `maxAgeMs` old. */
+interface StaleFallback {
+  key: string;
+  maxAgeMs: number;
+}
+
+/**
+ * The last-good key of a candle request: instrument, interval and span, on
+ * the day it ends. Callers ask for "the last N hours" (the hours come from a
+ * fixed ladder), so the same chart asked for a few minutes later, with its
+ * window moved on, finds the earlier answer.
+ */
+function candleFallback(prefix: string, req: CandleRequest): StaleFallback {
+  const at = (s: string) => Date.parse(`${s.replace(' ', 'T')}Z`);
+  const span = (at(req.todate) - at(req.fromdate)) / 60_000;
+  const which = Number.isFinite(span)
+    ? `${span}:${req.todate.slice(0, 10)}`
+    : `${req.fromdate}:${req.todate}`;
+  return {
+    key: `${prefix}:${req.exchange}:${req.symboltoken}:${req.interval}:${which}`,
+    maxAgeMs: CANDLE_STALE_MS,
+  };
+}
+
+/** An answer worth falling back to: not an empty list. */
+const hasRows = (value: unknown) => !Array.isArray(value) || value.length > 0;
+
+/** "HTTP 403: <body>" for a failed broker request (the error itself when there's no body). */
+function httpFailure(err: AxiosError): string {
+  const body = err.response?.data
+    ? JSON.stringify(err.response.data)
+    : err.message;
+  return `HTTP ${err.response?.status ?? '?'}: ${body}`;
+}
+
+/** Drops a map's oldest (first inserted) entries until it holds at most `max`. */
+function dropOldest<V>(map: Map<string, V>, max: number): void {
+  while (map.size > max) {
+    const first = map.keys().next();
+    if (first.done) return;
+    map.delete(first.value);
+  }
+}
 
 @Injectable()
 export class SmartApiService implements OnModuleInit {
@@ -72,14 +128,23 @@ export class SmartApiService implements OnModuleInit {
   // In-memory mirror of the Redis session so the hot path doesn't do a Redis
   // round-trip on every SmartAPI call.
   private sessionCache: { data: LoginData; at: number } | null = null;
-  // Response micro-cache + in-flight coalescing map (see `cached`).
+  // Response micro-cache + in-flight coalescing map (see `cached`). The cache
+  // is kept in the order answers came in, so the cap drops the oldest.
   private readonly cache = new Map<
     string,
     { at: number; ttlMs: number; value: unknown }
   >();
+  private sweptAt = 0;
   private readonly inflight = new Map<string, Promise<unknown>>();
+  /** Last good answers of the calls that may fall back to one (see `cached`). */
+  private readonly lastGood = new Map<string, { at: number; value: unknown }>();
+  /** Fallback answers served since the last log line (written at most once a minute). */
+  private staleServed = 0;
+  private staleLoggedAt = 0;
   /** When each "EX:token INTERVAL" last logged a candle answer with no rows. */
   private readonly emptyCandleLog = new Map<string, number>();
+  /** Pauses a lane after the broker refuses it (see BrokerBreaker). */
+  private readonly breaker = new BrokerBreaker(this.logger);
 
   constructor(
     config: ConfigService<AppConfig, true>,
@@ -138,12 +203,17 @@ export class SmartApiService implements OnModuleInit {
    *  keeping the shared SmartAPI account under its rate limit — shared reads
    *  (indices, movers, greeks, a chart everyone opens) collapse to one call
    *  instead of one-per-user, so the limiter almost never has to queue.
-   *  `keepMs` may shorten the TTL for a given answer (empty candles). */
+   *  `keepMs` may shorten the TTL for a given answer (empty candles).
+   *  With `stale`, a failed call falls back to the last good answer kept
+   *  under `stale.key` (up to `stale.maxAgeMs` old), except when the
+   *  website's share refused it: that answer must stay a refusal (B3). The
+   *  fallback is returned, never cached as fresh, so the broker is asked
+   *  again next time (a paused lane says no without calling it). */
   private async cached<T>(
     key: string,
     ttlMs: number,
     fn: () => Promise<T>,
-    keepMs?: (value: T) => number,
+    opts: { keepMs?: (value: T) => number; stale?: StaleFallback } = {},
   ): Promise<T> {
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < hit.ttlMs) return hit.value as T;
@@ -157,26 +227,74 @@ export class SmartApiService implements OnModuleInit {
       return (website ? shareRefusal(pending) : pending) as Promise<T>;
     }
     const slot = website ? `web:${key}` : key;
+    const { keepMs, stale } = opts;
     const p = fn()
-      .then((value) => {
-        this.cache.set(key, {
-          at: Date.now(),
-          ttlMs: keepMs ? keepMs(value) : ttlMs,
-          value,
-        });
-        if (this.cache.size > 5000) this.pruneCache();
-        return value;
-      })
+      .then(
+        (value) => {
+          this.remember(key, {
+            at: Date.now(),
+            ttlMs: keepMs ? keepMs(value) : ttlMs,
+            value,
+          });
+          if (stale && hasRows(value)) this.rememberGood(stale.key, value);
+          return value;
+        },
+        (err: unknown) => {
+          const good =
+            stale && !(err instanceof WebsiteShareFull)
+              ? this.lastGood.get(stale.key)
+              : undefined;
+          if (stale && good && Date.now() - good.at <= stale.maxAgeMs) {
+            this.noteStale(err);
+            return good.value as T;
+          }
+          throw err;
+        },
+      )
       .finally(() => this.inflight.delete(slot));
     this.inflight.set(slot, p);
-    return p as Promise<T>;
+    return p;
   }
 
-  private pruneCache(): void {
-    const cutoff = Date.now() - 60_000;
-    for (const [k, v] of this.cache) {
-      if (v.at < cutoff) this.cache.delete(k);
+  /** Caches an answer: expired answers are swept every 30 s, and the oldest dropped past the cap. */
+  private remember(
+    key: string,
+    entry: { at: number; ttlMs: number; value: unknown },
+  ): void {
+    // Re-inserted, so the map stays in the order answers came in.
+    this.cache.delete(key);
+    this.cache.set(key, entry);
+    const now = entry.at;
+    if (now - this.sweptAt >= CACHE_SWEEP_MS) {
+      this.sweptAt = now;
+      for (const [k, v] of this.cache) {
+        if (now - v.at >= v.ttlMs) this.cache.delete(k);
+      }
+      const oldest = now - Math.max(CANDLE_STALE_MS, MARKETDATA_STALE_MS);
+      for (const [k, v] of this.lastGood) {
+        if (v.at < oldest) this.lastGood.delete(k);
+      }
     }
+    dropOldest(this.cache, CACHE_MAX_ENTRIES);
+  }
+
+  private rememberGood(key: string, value: unknown): void {
+    this.lastGood.delete(key);
+    this.lastGood.set(key, { at: Date.now(), value });
+    dropOldest(this.lastGood, LAST_GOOD_MAX_ENTRIES);
+  }
+
+  /** Counts a fallback answer; logs the count at most once a minute. */
+  private noteStale(err: unknown): void {
+    this.staleServed += 1;
+    const now = Date.now();
+    if (now - this.staleLoggedAt < 60_000) return;
+    this.logger.warn(
+      `Served ${this.staleServed} last good chart/F&O answer(s) since the ` +
+        `last report, as the broker couldn't answer (${(err as Error)?.message ?? String(err)}).`,
+    );
+    this.staleServed = 0;
+    this.staleLoggedAt = now;
   }
 
   private login(): Promise<LoginData> {
@@ -192,37 +310,43 @@ export class SmartApiService implements OnModuleInit {
 
   private async doLogin(): Promise<LoginData> {
     const totp = this.generateTotp();
-    await this.limiter.acquire('login');
+    const call = await this.brokerSlot('login');
+    let data: SmartApiResponse<LoginData>;
     try {
-      const { data } = await this.client.http.post<SmartApiResponse<LoginData>>(
+      ({ data } = await this.client.http.post<SmartApiResponse<LoginData>>(
         '/rest/auth/angelbroking/user/v1/loginByPassword',
         {
           clientcode: this.cfg.clientCode,
           password: this.cfg.pin,
           totp,
         },
-      );
+      ));
       if (!data.status) {
         throw new Error(
           `SmartAPI login rejected: ${data.message} (${data.errorcode})`,
         );
       }
-      await this.redis.client.set(
-        SESSION_KEY,
-        JSON.stringify(data.data),
-        'EX',
-        SESSION_TTL_SECONDS,
-      );
-      this.sessionCache = { data: data.data, at: Date.now() };
-      this.logger.log('SmartAPI login succeeded');
-      return data.data;
     } catch (err) {
-      if (err instanceof AxiosError) {
-        const body = err.response?.data ? JSON.stringify(err.response.data) : err.message;
-        throw new Error(`SmartAPI login HTTP ${err.response?.status ?? '?'}: ${body}`);
-      }
-      throw err;
+      const failure =
+        err instanceof AxiosError
+          ? new Error(`SmartAPI login ${httpFailure(err)}`, { cause: err })
+          : (err as Error);
+      // Never tried again at once: every API call would retry it, and a run
+      // of failed logins can get the account locked. The login lane pauses
+      // (30 s, then longer) and one trial login then checks again.
+      this.breaker.refused(call, `the login failed (${failure.message})`);
+      throw failure;
     }
+    this.breaker.succeeded(call);
+    await this.redis.client.set(
+      SESSION_KEY,
+      JSON.stringify(data.data),
+      'EX',
+      SESSION_TTL_SECONDS,
+    );
+    this.sessionCache = { data: data.data, at: Date.now() };
+    this.logger.log('SmartAPI login succeeded');
+    return data.data;
   }
 
   async getLtp(req: LtpRequest): Promise<LtpData> {
@@ -233,7 +357,9 @@ export class SmartApiService implements OnModuleInit {
         { headers: { Authorization: `Bearer ${jwt}` } },
       );
       if (!data.status) {
-        throw new Error(`SmartAPI LTP error: ${data.message} (${data.errorcode})`);
+        throw new Error(
+          `SmartAPI LTP error: ${data.message} (${data.errorcode})`,
+        );
       }
       return data.data;
     });
@@ -250,11 +376,9 @@ export class SmartApiService implements OnModuleInit {
         this.callAuthed('candles', async (jwt) => {
           const { data } = await this.client.http.post<
             SmartApiResponse<CandleRow[] | null>
-          >(
-            '/rest/secure/angelbroking/historical/v1/getCandleData',
-            req,
-            { headers: { Authorization: `Bearer ${jwt}` } },
-          );
+          >('/rest/secure/angelbroking/historical/v1/getCandleData', req, {
+            headers: { Authorization: `Bearer ${jwt}` },
+          });
           if (!data.status) {
             throw new Error(
               `SmartAPI candles error: ${data.message} (${data.errorcode})`,
@@ -262,7 +386,7 @@ export class SmartApiService implements OnModuleInit {
           }
           return this.candleRows(req, data.data);
         }),
-      candleKeepMs,
+      { keepMs: candleKeepMs, stale: candleFallback('c', req) },
     );
   }
 
@@ -272,10 +396,7 @@ export class SmartApiService implements OnModuleInit {
    * 10 minutes, since nothing else would show it: the chart just comes back
    * empty.
    */
-  private candleRows<T>(
-    req: CandleRequest,
-    rows: T[] | null | undefined,
-  ): T[] {
+  private candleRows<T>(req: CandleRequest, rows: T[] | null | undefined): T[] {
     if (Array.isArray(rows) && rows.length > 0) return rows;
     const key = `${req.exchange}:${req.symboltoken} ${req.interval}`;
     const now = Date.now();
@@ -356,7 +477,7 @@ export class SmartApiService implements OnModuleInit {
           }
           return this.candleRows(req, data.data);
         }),
-      candleKeepMs,
+      { keepMs: candleKeepMs, stale: candleFallback('coi', req) },
     );
   }
 
@@ -365,22 +486,27 @@ export class SmartApiService implements OnModuleInit {
     datatype: GainersLosersType,
     expirytype: ExpiryBucket = 'NEAR',
   ): Promise<GainersLosersRow[]> {
-    return this.cached(`gl:${datatype}:${expirytype}`, MARKETDATA_CACHE_MS, () =>
-      this.callAuthed('marketData', async (jwt) => {
-        const { data } = await this.client.http.post<
-          SmartApiResponse<GainersLosersRow[]>
-        >(
-          '/rest/secure/angelbroking/marketData/v1/gainersLosers',
-          { datatype, expirytype },
-          { headers: { Authorization: `Bearer ${jwt}` } },
-        );
-        if (!data.status) {
-          throw new Error(
-            `SmartAPI gainers-losers error: ${data.message} (${data.errorcode})`,
+    const key = `gl:${datatype}:${expirytype}`;
+    return this.cached(
+      key,
+      MARKETDATA_CACHE_MS,
+      () =>
+        this.callAuthed('marketData', async (jwt) => {
+          const { data } = await this.client.http.post<
+            SmartApiResponse<GainersLosersRow[]>
+          >(
+            '/rest/secure/angelbroking/marketData/v1/gainersLosers',
+            { datatype, expirytype },
+            { headers: { Authorization: `Bearer ${jwt}` } },
           );
-        }
-        return data.data ?? [];
-      }),
+          if (!data.status) {
+            throw new Error(
+              `SmartAPI gainers-losers error: ${data.message} (${data.errorcode})`,
+            );
+          }
+          return data.data ?? [];
+        }),
+      { stale: { key, maxAgeMs: MARKETDATA_STALE_MS } },
     );
   }
 
@@ -389,8 +515,9 @@ export class SmartApiService implements OnModuleInit {
     datatype: OIBuildupType,
     expirytype: ExpiryBucket = 'NEAR',
   ): Promise<OIBuildupRow[]> {
+    const key = `oib:${datatype}:${expirytype}`;
     return this.cached(
-      `oib:${datatype}:${expirytype}`,
+      key,
       MARKETDATA_CACHE_MS,
       () =>
         this.callAuthed('marketData', async (jwt) => {
@@ -408,26 +535,30 @@ export class SmartApiService implements OnModuleInit {
           }
           return data.data ?? [];
         }),
+      { stale: { key, maxAgeMs: MARKETDATA_STALE_MS } },
     );
   }
 
   /** Put-Call Ratio across F&O underlyings. */
   async getPutCallRatio(): Promise<PutCallRatioRow[]> {
-    return this.cached('pcr', PCR_CACHE_MS, () =>
-      this.callAuthed('marketData', async (jwt) => {
-        const { data } = await this.client.http.get<
-          SmartApiResponse<PutCallRatioRow[]>
-        >(
-          '/rest/secure/angelbroking/marketData/v1/putCallRatio',
-          { headers: { Authorization: `Bearer ${jwt}` } },
-        );
-        if (!data.status) {
-          throw new Error(
-            `SmartAPI PCR error: ${data.message} (${data.errorcode})`,
-          );
-        }
-        return data.data ?? [];
-      }),
+    return this.cached(
+      'pcr',
+      PCR_CACHE_MS,
+      () =>
+        this.callAuthed('marketData', async (jwt) => {
+          const { data } = await this.client.http.get<
+            SmartApiResponse<PutCallRatioRow[]>
+          >('/rest/secure/angelbroking/marketData/v1/putCallRatio', {
+            headers: { Authorization: `Bearer ${jwt}` },
+          });
+          if (!data.status) {
+            throw new Error(
+              `SmartAPI PCR error: ${data.message} (${data.errorcode})`,
+            );
+          }
+          return data.data ?? [];
+        }),
+      { stale: { key: 'pcr', maxAgeMs: MARKETDATA_STALE_MS } },
     );
   }
 
@@ -437,8 +568,9 @@ export class SmartApiService implements OnModuleInit {
     name: string,
     expirydate: string,
   ): Promise<OptionGreekRow[]> {
+    const key = `greek:${name}:${expirydate}`;
     return this.cached(
-      `greek:${name}:${expirydate}`,
+      key,
       MARKETDATA_CACHE_MS,
       () =>
         this.callAuthed('marketData', async (jwt) => {
@@ -456,6 +588,7 @@ export class SmartApiService implements OnModuleInit {
           }
           return data.data ?? [];
         }),
+      { stale: { key, maxAgeMs: MARKETDATA_STALE_MS } },
     );
   }
 
@@ -482,22 +615,42 @@ export class SmartApiService implements OnModuleInit {
     bucket: RateBucket,
     fn: (jwt: string) => Promise<T>,
   ): Promise<T> {
-    // Up to 4 tries: one 401 session-refresh + up to 3 rate-limit backoffs.
-    let refreshed401 = false;
-    for (let attempt = 0; ; attempt++) {
+    // One retry, after a fresh login, when the session has expired (401).
+    // None when the broker refuses us for the rate: retrying (three times a
+    // call, as we used to) only kept its block going. The lane pauses
+    // instead, and its calls fail at once until a trial call gets through
+    // (BrokerBreaker).
+    for (let relogged = false; ; relogged = true) {
       const session = await this.getValidSession();
-      // Proactively pace to stay under SmartAPI's per-account limits.
-      await this.limiter.acquire(bucket);
+      const call = await this.brokerSlot(bucket);
       try {
-        return await fn(session.jwtToken);
+        const value = await fn(session.jwtToken);
+        this.breaker.succeeded(call);
+        return value;
       } catch (err) {
+        if (this.isRateLimitError(err)) {
+          // Logged once by the breaker, not once per call.
+          this.breaker.refused(
+            call,
+            'Angel One refused them for exceeding its rate limit',
+          );
+          throw err instanceof AxiosError
+            ? new Error(`SmartAPI ${httpFailure(err)}`, { cause: err })
+            : err;
+        }
+        // Any other answer shows the lane isn't blocked; no answer at all
+        // (a timeout, a dropped connection) says nothing either way.
+        if (err instanceof AxiosError && !err.response) {
+          this.breaker.ended(call);
+        } else {
+          this.breaker.succeeded(call);
+        }
         // Expired session — drop the cache, re-login, retry once.
         if (
+          !relogged &&
           err instanceof AxiosError &&
-          err.response?.status === 401 &&
-          !refreshed401
+          err.response?.status === 401
         ) {
-          refreshed401 = true;
           this.logger.warn(
             'SmartAPI 401 — clearing cached session and retrying',
           );
@@ -506,31 +659,32 @@ export class SmartApiService implements OnModuleInit {
           await this.login();
           continue;
         }
-        // Rate limited despite pacing (e.g. a transient burst) — the limiter
-        // already prevents this in the common case; back off and retry so a
-        // rare overrun degrades to slower, not failed.
-        if (this.isRateLimitError(err) && attempt < 3) {
-          const backoff = 500 * 2 ** attempt; // 0.5s, 1s, 2s
-          this.logger.warn(
-            `SmartAPI rate-limited on ${bucket}; retrying in ${backoff}ms`,
-          );
-          await sleep(backoff);
-          continue;
-        }
         if (err instanceof AxiosError) {
-          const body = err.response?.data
-            ? JSON.stringify(err.response.data)
-            : err.message;
-          this.logger.error(
-            `SmartAPI HTTP ${err.response?.status ?? '?'}: ${body}`,
-          );
-          throw new Error(
-            `SmartAPI HTTP ${err.response?.status ?? '?'}: ${body}`,
-          );
+          const message = `SmartAPI ${httpFailure(err)}`;
+          this.logger.error(message);
+          throw new Error(message, { cause: err });
         }
         throw err;
       }
     }
+  }
+
+  /**
+   * A slot for one broker call on `bucket`: cleared by the breaker (throws
+   * BrokerPaused while the lane is paused), then paced by the limiter
+   * (throws BrokerBusy, or WebsiteShareFull for the website, when full).
+   */
+  private async brokerSlot(bucket: RateBucket): Promise<BrokerCall> {
+    const call = this.breaker.enter(bucket);
+    try {
+      await this.limiter.acquire(bucket);
+      // The lane may have been paused while this call waited for its slot.
+      this.breaker.recheck(call);
+    } catch (err) {
+      this.breaker.ended(call);
+      throw err;
+    }
+    return call;
   }
 
   /** SmartAPI signals "access rate exceeded" via HTTP 429, or 403 / a

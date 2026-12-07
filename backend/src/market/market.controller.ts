@@ -413,8 +413,9 @@ export class MarketController {
   /// cache — which is keyed on the derived from/to timestamps. A free-varying
   /// `hours` therefore produced a distinct key per request, missing the cache
   /// every time and spending the shared broker's historical-data budget. The
-  /// rate limiter SLEEPS rather than rejecting, so that excess became an
-  /// unbounded queue and real users' charts stalled behind it.
+  /// rate limiter queued every call rather than rejecting it (it now refuses
+  /// one that would wait over 10 s), so that excess became an unbounded queue
+  /// and real users' charts stalled behind it.
   ///
   /// Quantising caps the number of distinct upstream calls at the ladder size,
   /// while still honouring what the client asked for (rounded up).

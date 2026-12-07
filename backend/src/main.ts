@@ -14,6 +14,7 @@ import compression from 'compression';
 import { AppModule } from './app.module';
 import { AppConfig } from './config/configuration';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
+import { logUnhandledRejections } from './common/process-guards';
 import { mediaFiles } from './storage/media-files';
 import { StorageService } from './storage/storage.service';
 
@@ -24,6 +25,10 @@ import { StorageService } from './storage/storage.service';
 // computes IST via explicit offsets (see common/market-hours.ts), so this only
 // affects display + logging. An explicit TZ from the environment still wins.
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';
+
+// One missed .catch() anywhere must not take every user's connection down:
+// log it and keep serving (see process-guards.ts).
+logUnhandledRejections('Process');
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
