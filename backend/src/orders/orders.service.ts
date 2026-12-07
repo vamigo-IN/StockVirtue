@@ -12,7 +12,9 @@ import {
   OrderSide,
   OrderStatus,
   OrderType,
+  Position,
   Prisma,
+  Wallet,
 } from '@prisma/client';
 import { Exchange } from '../common/exchange';
 import { computeFees, feeSegmentFor } from '../common/fees';
@@ -25,7 +27,7 @@ import {
   isMarginTraded,
   requiredMarginP,
 } from '../common/margin';
-import { rupeesToPaise } from '../common/money';
+import { paiseToRupees, rupeesToPaise } from '../common/money';
 import { ScripMasterService } from '../market/scrip-master.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AchievementsService } from '../achievements/achievements.service';
@@ -55,6 +57,10 @@ interface PlaceOrderInput {
    *  pending after-market order. */
   forceFill?: boolean;
 }
+
+/** "₹1,234.50" for a log line. */
+const rupeesOf = (paise: bigint) =>
+  `₹${paiseToRupees(paise).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 
 @Injectable()
 export class OrdersService {
@@ -175,6 +181,120 @@ export class OrdersService {
     if (order.cashReservedP > 0n) return order.cashReservedP;
     const thresholdP = this.thresholdOf(order);
     return thresholdP === null ? 0n : thresholdP * BigInt(order.quantity);
+  }
+
+  // ─── holds that fell short ────────────────────────────────────────────
+  //
+  // A wallet's cash on hold (reservedP) is the sum of its pending BUY
+  // orders' holds, its blocked margin (marginReservedP) its positions'
+  // margin plus its pending orders' margin holds, and a position's held
+  // quantity (reservedQty) the quantity of its pending SELL orders. Each is
+  // kept up to date as orders are placed, edited, filled and cancelled.
+  // Until 2026-12-07 two ticks could fill one order at once, or a trailing
+  // stop release its hold twice, which left some accounts holding less than
+  // their pending orders need. Releasing such an order's hold then broke the
+  // table's check constraint (the figure would go below zero), so every fill
+  // or cancel of it failed, again and again. These re-count a figure from
+  // the orders when it can't cover what is about to come off it, save it,
+  // and log the correction. They run with the wallet locked, and every
+  // change to a pending order's hold takes that lock first, so the count
+  // can't change under them.
+
+  /**
+   * `wallet` (locked by this transaction) with its cash on hold and its
+   * blocked margin re-counted where they can't cover `release`, the amounts
+   * this transaction is about to take off them.
+   */
+  private async coverHolds(
+    tx: Prisma.TransactionClient,
+    wallet: Wallet,
+    release: { cashP?: bigint; marginP?: bigint },
+  ): Promise<Wallet> {
+    const cashShort = (release.cashP ?? 0n) > wallet.reservedP;
+    const marginShort = (release.marginP ?? 0n) > wallet.marginReservedP;
+    if (!cashShort && !marginShort) return wallet;
+    const fixed = { ...wallet };
+    const changes: string[] = [];
+    if (cashShort) {
+      const pending = await tx.order.findMany({
+        where: {
+          userId: wallet.userId,
+          status: OrderStatus.PENDING,
+          side: OrderSide.BUY,
+        },
+      });
+      fixed.reservedP = pending.reduce(
+        (sum, o) => sum + this.buyReservationOf(o),
+        0n,
+      );
+      changes.push(
+        `cash on hold ${rupeesOf(wallet.reservedP)} → ${rupeesOf(fixed.reservedP)}`,
+      );
+    }
+    if (marginShort) {
+      const positions = await tx.position.aggregate({
+        where: { userId: wallet.userId },
+        _sum: { marginP: true },
+      });
+      const pending = await tx.order.aggregate({
+        where: { userId: wallet.userId, status: OrderStatus.PENDING },
+        _sum: { reservedMarginP: true },
+      });
+      fixed.marginReservedP =
+        (positions._sum.marginP ?? 0n) + (pending._sum.reservedMarginP ?? 0n);
+      changes.push(
+        `blocked margin ${rupeesOf(wallet.marginReservedP)} → ` +
+          rupeesOf(fixed.marginReservedP),
+      );
+    }
+    await tx.wallet.update({
+      where: { userId: wallet.userId },
+      data: {
+        reservedP: fixed.reservedP,
+        marginReservedP: fixed.marginReservedP,
+      },
+    });
+    this.logger.warn(
+      `Re-counted user ${wallet.userId}'s holds from their orders, as they ` +
+        `couldn't cover an order's release: ${changes.join('; ')}.`,
+    );
+    return fixed;
+  }
+
+  /**
+   * `position` with its held quantity re-counted from its pending SELL
+   * orders when it can't cover `qty`, the quantity this transaction is about
+   * to release. The caller holds the wallet lock (see coverHolds).
+   */
+  private async coverHeldQty(
+    tx: Prisma.TransactionClient,
+    position: Position,
+    qty: number,
+  ): Promise<Position> {
+    if (position.reservedQty >= qty) return position;
+    const pending = await tx.order.aggregate({
+      where: {
+        userId: position.userId,
+        symboltoken: position.symboltoken,
+        exchange: position.exchange,
+        product: position.product,
+        status: OrderStatus.PENDING,
+        side: OrderSide.SELL,
+        shortIntent: false,
+      },
+      _sum: { quantity: true },
+    });
+    const reservedQty = pending._sum.quantity ?? 0;
+    await tx.position.update({
+      where: { id: position.id },
+      data: { reservedQty },
+    });
+    this.logger.warn(
+      `Re-counted the held quantity of user ${position.userId}'s ` +
+        `${position.tradingsymbol} position from their SELL orders, as it ` +
+        `couldn't cover an order's release: ${position.reservedQty} → ${reservedQty}.`,
+    );
+    return { ...position, reservedQty };
   }
 
   /// Settles closing `qty` of a leveraged (margined) long at `fillPriceP`:
@@ -411,7 +531,7 @@ export class OrdersService {
     );
 
     return this.prisma.$transaction(async (tx) => {
-      const wallet = await this.wallet.getForUpdate(input.userId, tx);
+      const locked = await this.wallet.getForUpdate(input.userId, tx);
       const positionKey = {
         userId_symboltoken_exchange_product: {
           userId: input.userId,
@@ -421,6 +541,13 @@ export class OrdersService {
         },
       };
       const position = await tx.position.findUnique({ where: positionKey });
+      // A cover releases (part of) the short's blocked margin.
+      const wallet = await this.coverHolds(tx, locked, {
+        marginP:
+          input.side === OrderSide.BUY && position && position.quantity < 0
+            ? position.marginP
+            : 0n,
+      });
 
       const currentQty = position?.quantity ?? 0;
       const qty = input.quantity;
@@ -1001,11 +1128,17 @@ export class OrdersService {
         // Legacy order reserved threshold × qty.
         release = (order.triggerPriceP - newTriggerP) * BigInt(order.quantity);
       }
+      // The wallet before the order: a re-count (coverHolds) must still see
+      // this order's old hold, the one `release` comes off.
+      const wallet = await this.coverHolds(
+        tx,
+        await this.wallet.getForUpdate(order.userId, tx),
+        { cashP: release },
+      );
       await tx.order.update({
         where: { id: orderId },
         data: { triggerPriceP: newTriggerP, cashReservedP },
       });
-      const wallet = await this.wallet.getForUpdate(order.userId, tx);
       await tx.wallet.update({
         where: { userId: order.userId },
         data: { reservedP: wallet.reservedP - release },
@@ -1086,7 +1219,7 @@ export class OrdersService {
           ? order.limitPriceP
           : order.triggerPriceP;
       if (thresholdP === null) return null;
-      const wallet = await this.wallet.getForUpdate(order.userId, tx);
+      const locked = await this.wallet.getForUpdate(order.userId, tx);
       const positionKey = {
         userId_symboltoken_exchange_product: {
           userId: order.userId,
@@ -1095,9 +1228,16 @@ export class OrdersService {
           product: order.product,
         },
       };
-      const position = await tx.position.findUnique({ where: positionKey });
+      let position = await tx.position.findUnique({ where: positionKey });
       const reservedP =
         order.side === OrderSide.BUY ? this.buyReservationOf(order) : 0n;
+      // The most this fill can take off the wallet's holds: this BUY's cash
+      // hold, and this order's margin hold plus the position's margin (a
+      // cover or a short add can release up to both).
+      const wallet = await this.coverHolds(tx, locked, {
+        cashP: reservedP,
+        marginP: order.reservedMarginP + (position?.marginP ?? 0n),
+      });
       const notionalP = fillPriceP * BigInt(order.quantity);
       const feesP = this.feesFor(
         order.side,
@@ -1280,8 +1420,33 @@ export class OrdersService {
           });
         }
       } else {
-        if (!position || position.reservedQty < order.quantity) {
-          throw new Error('SELL fill missing reserved qty');
+        if (position) {
+          position = await this.coverHeldQty(tx, position, order.quantity);
+        }
+        if (
+          !position ||
+          position.reservedQty < order.quantity ||
+          position.quantity < order.quantity
+        ) {
+          // The position no longer holds what this SELL needs (an earlier
+          // double fill sold it down), so it can never fill: rejected, with
+          // its held quantity freed, rather than tried again on every tick.
+          if (position) {
+            await tx.position.update({
+              where: positionKey,
+              data: {
+                reservedQty: Math.max(0, position.reservedQty - order.quantity),
+              },
+            });
+          }
+          return tx.order.update({
+            where: { id: orderId },
+            data: {
+              status: OrderStatus.REJECTED,
+              rejectReason:
+                'The position no longer holds enough quantity to fill this order',
+            },
+          });
         }
         if (position.leveraged) {
           // Close margined futures long: settle P&L, unblock margin.
@@ -1452,7 +1617,11 @@ export class OrdersService {
           leveraged: order.leveraged,
         });
         const deltaP = newReservedP - oldReservedP;
-        const wallet = await this.wallet.getForUpdate(userId, tx);
+        const wallet = await this.coverHolds(
+          tx,
+          await this.wallet.getForUpdate(userId, tx),
+          { cashP: deltaP < 0n ? -deltaP : 0n },
+        );
         if (deltaP > 0n && this.available(wallet) < deltaP) {
           throw new BadRequestException(
             'Insufficient cash to cover the modified reservation',
@@ -1479,9 +1648,11 @@ export class OrdersService {
         // behind any fill on the same position, so neither overwrites the
         // other's reservedQty.
         await this.wallet.getForUpdate(userId, tx);
-        const position = await tx.position.findUniqueOrThrow({
-          where: positionKey,
-        });
+        const position = await this.coverHeldQty(
+          tx,
+          await tx.position.findUniqueOrThrow({ where: positionKey }),
+          deltaQty < 0 ? -deltaQty : 0,
+        );
         if (deltaQty > 0) {
           const available = position.quantity - position.reservedQty;
           if (available < deltaQty) {
@@ -1530,7 +1701,11 @@ export class OrdersService {
       }
       if (order.shortIntent) {
         // Release the place-time margin reservation.
-        const wallet = await this.wallet.getForUpdate(userId, tx);
+        const wallet = await this.coverHolds(
+          tx,
+          await this.wallet.getForUpdate(userId, tx),
+          { marginP: order.reservedMarginP },
+        );
         await tx.wallet.update({
           where: { userId },
           data: {
@@ -1551,7 +1726,11 @@ export class OrdersService {
 
       if (order.side === OrderSide.BUY) {
         const reservedP = this.buyReservationOf(order);
-        const wallet = await this.wallet.getForUpdate(userId, tx);
+        const wallet = await this.coverHolds(
+          tx,
+          await this.wallet.getForUpdate(userId, tx),
+          { cashP: reservedP },
+        );
         await tx.wallet.update({
           where: { userId },
           data: { reservedP: wallet.reservedP - reservedP },
@@ -1568,13 +1747,15 @@ export class OrdersService {
         // The account's lock (see modify): serialises with fills on this
         // position so the reservedQty write can't overwrite theirs.
         await this.wallet.getForUpdate(userId, tx);
-        const position = await tx.position.findUniqueOrThrow({
-          where: positionKey,
-        });
-        await tx.position.update({
-          where: positionKey,
-          data: { reservedQty: position.reservedQty - order.quantity },
-        });
+        const found = await tx.position.findUnique({ where: positionKey });
+        // No position left (an earlier double fill sold it): nothing is held.
+        if (found) {
+          const position = await this.coverHeldQty(tx, found, order.quantity);
+          await tx.position.update({
+            where: positionKey,
+            data: { reservedQty: position.reservedQty - order.quantity },
+          });
+        }
       }
 
       const updated = await tx.order.update({

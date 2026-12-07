@@ -62,6 +62,18 @@ export const MAX_CONCURRENT_ATTEMPTS = 4;
  */
 export const TRAIL_SAVE_EVERY_MS = 5_000;
 
+/**
+ * An error's message on one line. Prisma's quote the failing call over a
+ * dozen lines, source excerpt included; their last line says what failed.
+ */
+export function errorLine(err: unknown): string {
+  const lines = (err instanceof Error ? err.message : String(err))
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines[lines.length - 1] ?? 'unknown error';
+}
+
 interface Failure {
   count: number;
   retryAt: number;
@@ -262,9 +274,7 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
         await this.onTick(tick);
       }
     } catch (err) {
-      this.logger.error(
-        `Limit watcher failed on ${key}: ${(err as Error).message}`,
-      );
+      this.logger.error(`Limit watcher failed on ${key}: ${errorLine(err)}`);
     } finally {
       this.draining.delete(key);
       // A tick that came in while this one failed still gets handled.
@@ -400,7 +410,7 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
       }
       this.logger.error(
         `Failed to ${what} order ${id} (failure ${count}, next try in ` +
-          `${waitMs / 1000} s): ${(err as Error).message}`,
+          `${waitMs / 1000} s): ${errorLine(err)}`,
       );
     } finally {
       this.release();
@@ -457,7 +467,7 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
             this.trailDirty.set(id, t);
           }
           this.logger.warn(
-            `trailing trigger save failed for ${id}: ${(err as Error).message}`,
+            `trailing trigger save failed for ${id}: ${errorLine(err)}`,
           );
         }
       }

@@ -231,6 +231,19 @@ export function limitsFromEnv(raw: string | undefined): {
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
+ * One lane's pacing, carried across a restart: its starts that still count
+ * (the last minute's), and its hourly budget's state (null without one).
+ */
+export interface LanePacing {
+  starts: number[];
+  tat: number | null;
+}
+export type Pacing = Record<RateBucket, LanePacing>;
+
+/** Restored starts may be this far ahead: calls waiting for their slot. */
+const MAX_RESTORED_AHEAD_MS = BACKGROUND_MAX_WAIT_MS;
+
+/**
  * A rolling-window limiter (per second, and per minute when set) that books
  * each call's start time as it asks. Booking is synchronous, so concurrent
  * callers can't slip through the check together, and no caller ever waits
@@ -265,6 +278,27 @@ class BookingWindow {
 
   book(start: number): void {
     this.starts.push(start);
+  }
+
+  /** The starts that still count for a call booked at `now` or later. */
+  recent(now: number): number[] {
+    this.prune(now);
+    return [...this.starts];
+  }
+
+  /**
+   * Adds the recent starts a previous process booked (see `recent`): those
+   * still inside the window, and none more than MAX_RESTORED_AHEAD_MS ahead.
+   */
+  restore(starts: number[], now: number): void {
+    const cutoff = now - (this.perMinute ? 60_000 : 1000);
+    const kept = starts.filter(
+      (t) =>
+        Number.isFinite(t) && t > cutoff && t <= now + MAX_RESTORED_AHEAD_MS,
+    );
+    if (kept.length === 0) return;
+    this.starts.push(...kept);
+    this.starts.sort((a, b) => a - b);
   }
 
   /** Calls started in the minute up to `now`. */
@@ -312,6 +346,21 @@ class HourBudget {
     this.tat = Math.max(this.tat, start) + this.intervalMs;
   }
 
+  /** When the steady rate would next allow a call (ms): the budget's state. */
+  get state(): number {
+    return this.tat;
+  }
+
+  /**
+   * Takes up a previous process's budget (its `state`), unless this one's is
+   * already further spent. Never ahead of a whole budget spent at `now`.
+   */
+  restore(tat: number, now: number): void {
+    if (!Number.isFinite(tat)) return;
+    const whole = now + this.toleranceMs + this.intervalMs;
+    this.tat = Math.max(this.tat, Math.min(tat, whole));
+  }
+
   /** Calls the budget would let start at once at `now`. */
   available(now: number): number {
     const ahead = Math.max(0, this.tat - now);
@@ -354,6 +403,15 @@ class Lane {
       lastMinute: this.window.lastMinute(now),
       hourBudgetLeft: this.hour?.available(now) ?? null,
     };
+  }
+
+  snapshot(now: number): LanePacing {
+    return { starts: this.window.recent(now), tat: this.hour?.state ?? null };
+  }
+
+  restore(saved: LanePacing, now: number): void {
+    this.window.restore(saved.starts, now);
+    if (this.hour && saved.tat !== null) this.hour.restore(saved.tat, now);
   }
 }
 
@@ -422,6 +480,40 @@ export class SmartApiRateLimiter {
       throw new BrokerBusy(bucket);
     }
     if (wait > 0) await sleep(wait);
+  }
+
+  /**
+   * Each lane's pacing (its starts in the last minute and its hourly
+   * budget), to carry across a restart: see `restore`.
+   */
+  pacing(now = Date.now()): Pacing {
+    return Object.fromEntries(
+      RATE_BUCKETS.map((b) => [b, this.lanes[b].snapshot(now)]),
+    ) as Pacing;
+  }
+
+  /**
+   * Takes up the pacing a previous process saved (`pacing`), so a restart
+   * carries on where it left off. Without it each restart began a fresh
+   * hour, and a few restarts within one could take the account over the
+   * broker's hourly limit. Anything malformed is skipped.
+   */
+  restore(saved: unknown, now = Date.now()): void {
+    if (!saved || typeof saved !== 'object') return;
+    for (const b of RATE_BUCKETS) {
+      const lane = (saved as Record<string, unknown>)[b];
+      if (!lane || typeof lane !== 'object') continue;
+      const { starts, tat } = lane as { starts?: unknown; tat?: unknown };
+      this.lanes[b].restore(
+        {
+          starts: Array.isArray(starts)
+            ? starts.filter((t): t is number => typeof t === 'number')
+            : [],
+          tat: typeof tat === 'number' ? tat : null,
+        },
+        now,
+      );
+    }
   }
 
   /** Each lane's limits and use, for diagnostics. */

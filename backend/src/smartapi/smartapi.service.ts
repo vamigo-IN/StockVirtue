@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  OnModuleDestroy,
   OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -8,7 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { AppConfig, SmartApiConfig } from '../config/configuration';
 import { RedisService } from '../redis/redis.service';
-import { BrokerBreaker, BrokerCall } from './smartapi.breaker';
+import { BrokerBreaker, BrokerCall, BrokerRefused } from './smartapi.breaker';
 import { SmartApiClient } from './smartapi.client';
 import { totp } from './totp';
 import {
@@ -120,8 +121,14 @@ function dropOldest<V>(map: Map<string, V>, max: number): void {
   }
 }
 
+/** Where the broker pacing is kept across restarts (see `restorePacing`). */
+const PACING_KEY = 'smartapi:pacing';
+const PACING_SAVE_MS = 5_000;
+/** A little over an hour: older pacing no longer limits anything. */
+const PACING_TTL_SECONDS = 3_700;
+
 @Injectable()
-export class SmartApiService implements OnModuleInit {
+export class SmartApiService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SmartApiService.name);
   private readonly cfg: SmartApiConfig;
   private loginInFlight: Promise<LoginData> | null = null;
@@ -145,6 +152,7 @@ export class SmartApiService implements OnModuleInit {
   private readonly emptyCandleLog = new Map<string, number>();
   /** Pauses a lane after the broker refuses it (see BrokerBreaker). */
   private readonly breaker = new BrokerBreaker(this.logger);
+  private pacingTimer: NodeJS.Timeout | null = null;
 
   constructor(
     config: ConfigService<AppConfig, true>,
@@ -156,6 +164,13 @@ export class SmartApiService implements OnModuleInit {
   }
 
   async onModuleInit() {
+    // Before any broker call, the login included.
+    await this.restorePacing();
+    this.pacingTimer = setInterval(
+      () => void this.savePacing(),
+      PACING_SAVE_MS,
+    );
+    this.pacingTimer.unref?.();
     if (!this.cfg.pin) {
       this.logger.warn('SMARTAPI_PIN not set — skipping auto-login');
       return;
@@ -167,6 +182,52 @@ export class SmartApiService implements OnModuleInit {
       this.logger.error(
         `SmartAPI auto-login failed: ${(err as Error).message}`,
       );
+    }
+  }
+
+  async onModuleDestroy() {
+    if (this.pacingTimer) clearInterval(this.pacingTimer);
+    this.pacingTimer = null;
+    await this.savePacing();
+  }
+
+  /**
+   * Takes up the broker pacing the previous process saved: each lane's last
+   * minute and hourly budget, and any pause after a refusal. In memory only,
+   * every restart (a deploy, a crash) began a fresh hour, so a few restarts
+   * within one could take the account over Angel One's hourly limit, and a
+   * restart during a block called the broker straight away.
+   */
+  private async restorePacing(): Promise<void> {
+    try {
+      const raw = await this.redis.client.get(PACING_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { lanes?: unknown; pauses?: unknown };
+      this.limiter.restore(saved.lanes);
+      this.breaker.restore(saved.pauses);
+      this.logger.log('Broker pacing taken up from before the restart');
+    } catch (err) {
+      this.logger.warn(
+        `Couldn't take up the broker pacing from before the restart: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /** Saves the pacing for the next process (every few seconds, and at shutdown). */
+  private async savePacing(): Promise<void> {
+    try {
+      await this.redis.client.set(
+        PACING_KEY,
+        JSON.stringify({
+          lanes: this.limiter.pacing(),
+          pauses: this.breaker.snapshot(),
+        }),
+        'EX',
+        PACING_TTL_SECONDS,
+      );
+    } catch {
+      // Redis unreachable: the next save tries again. Pacing in memory is
+      // unaffected; only a restart meanwhile would lose it.
     }
   }
 
@@ -334,8 +395,13 @@ export class SmartApiService implements OnModuleInit {
       // Never tried again at once: every API call would retry it, and a run
       // of failed logins can get the account locked. The login lane pauses
       // (30 s, then longer) and one trial login then checks again.
-      this.breaker.refused(call, `the login failed (${failure.message})`);
-      throw failure;
+      const retryInMs = this.breaker.refused(
+        call,
+        `the login failed (${failure.message})`,
+      );
+      throw new BrokerRefused('login', failure.message, retryInMs, {
+        cause: err,
+      });
     }
     this.breaker.succeeded(call);
     await this.redis.client.set(
@@ -630,13 +696,18 @@ export class SmartApiService implements OnModuleInit {
       } catch (err) {
         if (this.isRateLimitError(err)) {
           // Logged once by the breaker, not once per call.
-          this.breaker.refused(
+          const retryInMs = this.breaker.refused(
             call,
             'Angel One refused them for exceeding its rate limit',
           );
-          throw err instanceof AxiosError
-            ? new Error(`SmartAPI ${httpFailure(err)}`, { cause: err })
-            : err;
+          throw new BrokerRefused(
+            bucket,
+            err instanceof AxiosError
+              ? `SmartAPI ${httpFailure(err)}`
+              : (err as Error).message,
+            retryInMs,
+            { cause: err },
+          );
         }
         // Any other answer shows the lane isn't blocked; no answer at all
         // (a timeout, a dropped connection) says nothing either way.

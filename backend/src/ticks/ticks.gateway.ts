@@ -110,8 +110,10 @@ export class TicksGateway
 
   async handleConnection(client: Socket) {
     const token = this.extractToken(client);
+    // Per-connection lines are debug: one each for every phone, every
+    // reconnect, would bury the rest of the log (LOG_LEVEL=debug shows them).
     if (!token) {
-      this.logger.warn(`reject ${client.id}: missing token`);
+      this.logger.debug(`reject ${client.id}: missing token`);
       client.disconnect(true);
       return;
     }
@@ -143,14 +145,14 @@ export class TicksGateway
       // sockets by id (see RealtimeBusService relay in onModuleInit).
       await client.join(`user:${payload.sub}`);
     } catch (err) {
-      this.logger.warn(
+      this.logger.debug(
         `reject ${client.id}: invalid token (${(err as Error).message})`,
       );
       client.disconnect(true);
       return;
     }
     this.clientSubs.set(client.id, new Set());
-    this.logger.log(
+    this.logger.debug(
       `client connected ${client.id} (user ${client.data.userId})`,
     );
   }
@@ -207,7 +209,7 @@ export class TicksGateway
       if (entry) await this.upstream.removeRef(entry.exchange, entry.token);
     }
     this.clientSubs.delete(client.id);
-    this.logger.log(`client disconnected ${client.id}`);
+    this.logger.debug(`client disconnected ${client.id}`);
   }
 
   @SubscribeMessage('subscribe')
