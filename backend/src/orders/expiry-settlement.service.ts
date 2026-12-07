@@ -1,17 +1,10 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  forwardRef,
-} from '@nestjs/common';
+import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { OrderOrigin, OrderSide, OrderStatus } from '@prisma/client';
 import { Exchange, isExchange } from '../common/exchange';
-import { commodityCloseMinutes, istNow } from '../common/market-hours';
 import { ScripMasterService } from '../market/scrip-master.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { inBackgroundJob } from '../smartapi/smartapi.rate-limiter';
+import { RunSegment } from './fills-plan';
 import { LimitWatcherService } from './limit-watcher.service';
 import { OrdersService } from './orders.service';
 
@@ -24,36 +17,15 @@ const MONTHS: Record<string, number> = {
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 
 /// Which derivatives book a run settles. Equity derivatives (NFO/BFO/CDS)
-/// settle at 15:35 IST, five minutes after the regulated close; commodity
-/// derivatives (MCX/NCO) trade into the evening and settle just after the
-/// MCX close (23:30, or 23:55 while the US is on daylight saving).
-type Segment = 'equity' | 'commodity';
+/// settle five minutes after the F&O close; commodity derivatives (MCX/NCO)
+/// trade into the evening and settle just after the MCX close (23:30, or
+/// 23:55 while the US is on daylight saving). The times are in fills-plan.ts.
+type Segment = RunSegment;
 
 const SEGMENT_EXCHANGES: Record<Segment, string[]> = {
   equity: ['NFO', 'BFO', 'CDS'],
   commodity: ['MCX', 'NCO'],
 };
-
-/// Minutes after IST midnight of the next run for a segment, on the IST
-/// day containing `dayAt`.
-function runMinutes(segment: Segment, dayAt: Date): number {
-  return segment === 'equity'
-    ? 15 * 60 + 35
-    : commodityCloseMinutes(dayAt) + 2;
-}
-
-function nextRunAt(segment: Segment, now = new Date()): Date {
-  for (let dayOffset = 0; dayOffset < 3; dayOffset++) {
-    const ist = istNow(new Date(now.getTime() + dayOffset * 86_400_000));
-    const istMidnightUtcMs =
-      Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) -
-      IST_OFFSET_MS;
-    const noon = new Date(istMidnightUtcMs + 12 * 3_600_000);
-    const at = new Date(istMidnightUtcMs + runMinutes(segment, noon) * 60_000);
-    if (at > now) return at;
-  }
-  return new Date(now.getTime() + 86_400_000);
-}
 
 function todayInIst(): string {
   // YYYY-MM-DD in IST (the date that an expiry like "30JAN2025" denotes).
@@ -79,14 +51,21 @@ export interface SettlementResult {
   closed: number;
   failed: number;
   scanned: number;
+  /**
+   * Why nothing was tried: the scrip master isn't loaded yet (every contract
+   * would look expired), or another run is in progress. Try again later.
+   */
+  skipped?: 'not-ready' | 'busy';
 }
 
+/**
+ * Settles expiring derivatives. The timed runs are jobs on the fills queue,
+ * planned and retried there (fills.processor.ts), so a restart at the wrong
+ * minute can't drop one.
+ */
 @Injectable()
-export class ExpirySettlementService
-  implements OnModuleInit, OnModuleDestroy
-{
+export class ExpirySettlementService {
   private readonly logger = new Logger(ExpirySettlementService.name);
-  private readonly timers: Partial<Record<Segment, NodeJS.Timeout>> = {};
   private running = false;
 
   constructor(
@@ -96,26 +75,6 @@ export class ExpirySettlementService
     private readonly orders: OrdersService,
     private readonly limitWatcher: LimitWatcherService,
   ) {}
-
-  onModuleInit() {
-    this.scheduleNext('equity');
-    this.scheduleNext('commodity');
-  }
-
-  onModuleDestroy() {
-    for (const t of Object.values(this.timers)) if (t) clearTimeout(t);
-  }
-
-  private scheduleNext(segment: Segment) {
-    const at = nextRunAt(segment);
-    const delay = at.getTime() - Date.now();
-    this.timers[segment] = setTimeout(() => {
-      void this.run(segment)
-        .catch((err: unknown) => this.runFailed(segment, err))
-        .finally(() => this.scheduleNext(segment));
-    }, delay);
-    this.logger.log(`Next ${segment} expiry settlement at ${at.toISOString()}`);
-  }
 
   /// Whether a contract is due for settlement: it expires today (IST) or has
   /// already expired. A contract that no longer appears in the scrip master
@@ -143,28 +102,16 @@ export class ExpirySettlementService
   }
 
   /**
-   * A timed run that failed outright (the database unreachable, say). Logged,
-   * never rethrown: an unhandled rejection would end the whole API process.
-   */
-  private runFailed(segment: Segment, err: unknown): void {
-    this.logger.error(
-      `Expiry settlement (${segment}) run failed: ${(err as Error).message}`,
-    );
-  }
-
-  /**
    * Settles every open derivative in `segment` that expires today or earlier.
    * The server's own job: its broker calls wait their turn (up to 2 minutes)
-   * rather than being refused when the lane is busy.
+   * rather than being refused when the lane is busy. Safe to repeat: a
+   * second run finds only what is still open.
    */
-  async run(segment: Segment = 'equity', attempt = 1): Promise<SettlementResult> {
-    return inBackgroundJob(() => this.settle(segment, attempt));
+  async run(segment: Segment = 'equity'): Promise<SettlementResult> {
+    return inBackgroundJob(() => this.settle(segment));
   }
 
-  private async settle(
-    segment: Segment,
-    attempt: number,
-  ): Promise<SettlementResult> {
+  private async settle(segment: Segment): Promise<SettlementResult> {
     const result: SettlementResult = {
       cancelled: 0,
       closed: 0,
@@ -173,7 +120,8 @@ export class ExpirySettlementService
     };
     // Without a loaded scrip master every contract would look "missing" —
     // i.e. expired — so never settle blind.
-    if (this.running || !this.scripMaster.isReady()) return result;
+    if (!this.scripMaster.isReady()) return { ...result, skipped: 'not-ready' };
+    if (this.running) return { ...result, skipped: 'busy' };
     this.running = true;
     const today = todayInIst();
     const exchanges = SEGMENT_EXCHANGES[segment];
@@ -255,16 +203,6 @@ export class ExpirySettlementService
       this.logger.log(
         `Expiry settlement (${segment}) ${today}: scanned ${result.scanned}, closed ${result.closed}, cancelled ${result.cancelled}, failed ${result.failed}`,
       );
-      if (result.failed > 0 && attempt < 3) {
-        const retry = setTimeout(
-          () =>
-            void this.run(segment, attempt + 1).catch((err: unknown) =>
-              this.runFailed(segment, err),
-            ),
-          5 * 60 * 1000,
-        );
-        retry.unref?.();
-      }
       return result;
     } finally {
       this.running = false;

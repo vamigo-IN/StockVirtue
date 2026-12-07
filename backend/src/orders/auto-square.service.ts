@@ -1,11 +1,4 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  OnModuleDestroy,
-  OnModuleInit,
-  forwardRef,
-} from '@nestjs/common';
+import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import {
   OrderOrigin,
   OrderProduct,
@@ -16,53 +9,18 @@ import {
 } from '@prisma/client';
 import { isCommodityExchange } from '../common/contract-specs';
 import { isExchange } from '../common/exchange';
-import {
-  addDays,
-  calendarOf,
-  DayPlan,
-  istDate,
-  istInstant,
-  MarketCalendar,
-  mcxCloseMinutes,
-} from '../common/market-calendar';
-import { HolidaysService } from '../market/holidays.service';
+import { addDays, istDate, MarketCalendar } from '../common/market-calendar';
 import { PrismaService } from '../prisma/prisma.service';
 import { inBackgroundJob } from '../smartapi/smartapi.rate-limiter';
+import {
+  EQUITY_REGULAR_CLOSE_MIN,
+  EQUITY_SQUARE_LEAD_MIN,
+  EQUITY_SQUARE_MIN,
+  RunSegment,
+  squareOffTimes,
+} from './fills-plan';
 import { LimitWatcherService } from './limit-watcher.service';
 import { OrdersService } from './orders.service';
-
-// 15:20 IST, 10 minutes before the 15:30 close: Indian intraday squares off
-// around this time at most retail brokers. It runs every day; on a day whose
-// NSE and BSE session ends at another time (a special session, e.g. Muhurat
-// trading) it also runs EQUITY_SQUARE_LEAD_MIN before that close.
-const EQUITY_REGULAR_CLOSE_MIN = 15 * 60 + 30;
-const EQUITY_SQUARE_LEAD_MIN = 10;
-const EQUITY_SQUARE_MIN = EQUITY_REGULAR_CLOSE_MIN - EQUITY_SQUARE_LEAD_MIN;
-// MCX intraday (MIS) is squared off this long before the evening close
-// (23:30 / 23:55 IST, depending on US daylight saving), or before an earlier
-// close (a morning-only holiday, a special session).
-const MCX_SQUARE_LEAD_MIN = 15;
-/** The timers wake at least this often to re-plan from the calendar. */
-const RE_PLAN_MS = 60 * 60 * 1000;
-/**
- * A timed square-off that left positions open (the broker paused or busy,
- * say) runs again this long after, up to this many runs in all, so intraday
- * positions aren't carried overnight. A forced square-off fills at the last
- * price, so a run after the close still works.
- */
-const RETRY_RUN_MS = 2 * 60 * 1000;
-const MAX_TIMED_RUNS = 6;
-
-/** The square-off before a close other than the regular one, or null. */
-function earlySquareOff(
-  plan: DayPlan,
-  regularCloseMin: number,
-  leadMin: number,
-): number | null {
-  const last = plan.windows[plan.windows.length - 1];
-  if (!last || last.close === regularCloseMin) return null;
-  return istInstant(plan.date, Math.max(last.open, last.close - leadMin));
-}
 
 /**
  * When NSE/BSE intraday positions are squared off on an IST date (minutes
@@ -81,33 +39,30 @@ export function equitySquareOffMinutes(
     : Math.max(last.open, last.close - EQUITY_SQUARE_LEAD_MIN);
 }
 
-/** The next equity square-off after `now` (ms). */
-export function nextEquitySquareOff(cal: MarketCalendar, now: number): number {
+/** A book's next square-off after `now` (ms). */
+function nextSquareOff(
+  cal: MarketCalendar,
+  segment: Segment,
+  now: number,
+): number {
   const today = istDate(now);
   for (let i = 0; i < 3; i++) {
-    const ymd = addDays(today, i);
-    const candidates = [
-      istInstant(ymd, EQUITY_SQUARE_MIN),
-      earlySquareOff(cal.plan(ymd, 'EQ'), EQUITY_REGULAR_CLOSE_MIN, EQUITY_SQUARE_LEAD_MIN),
-    ].filter((t): t is number => t !== null && t > now);
-    if (candidates.length > 0) return Math.min(...candidates);
+    const next = squareOffTimes(cal, segment, addDays(today, i)).find(
+      (t) => t > now,
+    );
+    if (next !== undefined) return next;
   }
   return now + 86_400_000;
 }
 
+/** The next equity square-off after `now` (ms). */
+export function nextEquitySquareOff(cal: MarketCalendar, now: number): number {
+  return nextSquareOff(cal, 'equity', now);
+}
+
 /** The next MCX square-off after `now` (ms). */
 export function nextCommoditySquareOff(cal: MarketCalendar, now: number): number {
-  const today = istDate(now);
-  for (let i = 0; i < 3; i++) {
-    const ymd = addDays(today, i);
-    const close = mcxCloseMinutes(ymd);
-    const candidates = [
-      istInstant(ymd, close - MCX_SQUARE_LEAD_MIN),
-      earlySquareOff(cal.plan(ymd, 'MCX'), close, MCX_SQUARE_LEAD_MIN),
-    ].filter((t): t is number => t !== null && t > now);
-    if (candidates.length > 0) return Math.min(...candidates);
-  }
-  return now + 86_400_000;
+  return nextSquareOff(cal, 'commodity', now);
 }
 
 export interface SquareResult {
@@ -119,7 +74,7 @@ export interface SquareResult {
 /// Which market's intraday book a run squares off. Equity covers NSE/BSE
 /// cash and NFO/BFO/CDS derivatives (15:20 IST); commodity covers MCX/NCO,
 /// which trade until late evening and are squared off just before close.
-type Segment = 'equity' | 'commodity';
+type Segment = RunSegment;
 
 const COMMODITY_EXCHANGES = ['MCX', 'NCO'];
 
@@ -129,14 +84,15 @@ function exchangeFilter(segment: Segment): Prisma.StringFilter {
     : { notIn: COMMODITY_EXCHANGES };
 }
 
+/**
+ * Squares off intraday positions. The timed runs (15:20 IST for equity, just
+ * before the MCX close for commodities) are jobs on the fills queue, planned
+ * and retried there (fills.processor.ts), so a restart at the wrong minute
+ * can't drop one; a user's own square-off (runForUser) runs here directly.
+ */
 @Injectable()
-export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
+export class AutoSquareService {
   private readonly logger = new Logger(AutoSquareService.name);
-  private timer: NodeJS.Timeout | null = null;
-  private mcxTimer: NodeJS.Timeout | null = null;
-  private equityTarget: number | null = null;
-  private mcxTarget: number | null = null;
-  private readonly retries = new Set<NodeJS.Timeout>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -144,101 +100,13 @@ export class AutoSquareService implements OnModuleInit, OnModuleDestroy {
     private readonly orders: OrdersService,
     @Inject(forwardRef(() => LimitWatcherService))
     private readonly limitWatcher: LimitWatcherService,
-    private readonly holidays: HolidaysService,
   ) {}
-
-  private calendar(): MarketCalendar {
-    return calendarOf(this.holidays.getCachedHolidayDates());
-  }
-
-  onModuleInit() {
-    this.scheduleNext();
-    this.scheduleNextCommodity();
-  }
-
-  onModuleDestroy() {
-    if (this.timer) clearTimeout(this.timer);
-    if (this.mcxTimer) clearTimeout(this.mcxTimer);
-    for (const t of this.retries) clearTimeout(t);
-    this.retries.clear();
-  }
-
-  /// The timers wake at least hourly to re-plan, so a special session the
-  /// owner enters on the day still gets its square-off.
-  private scheduleNext() {
-    const now = Date.now();
-    const target = nextEquitySquareOff(this.calendar(), now);
-    if (target !== this.equityTarget) {
-      this.equityTarget = target;
-      this.logger.log(
-        `Next intraday auto-square at ${new Date(target).toISOString()} (in ${Math.round((target - now) / 60_000)} min)`,
-      );
-    }
-    this.timer = setTimeout(
-      () => {
-        if (Date.now() < target - 1000) return this.scheduleNext();
-        void this.runTimed('equity').finally(() => this.scheduleNext());
-      },
-      Math.max(1000, Math.min(target, now + RE_PLAN_MS) - now),
-    );
-  }
-
-  /// Next MCX square-off instant: (evening close − lead) IST, which moves with
-  /// US daylight saving, or (an earlier close − lead) on a day MCX ends early.
-  private scheduleNextCommodity() {
-    const now = Date.now();
-    const target = nextCommoditySquareOff(this.calendar(), now);
-    if (target !== this.mcxTarget) {
-      this.mcxTarget = target;
-      this.logger.log(
-        `Next MCX intraday auto-square at ${new Date(target).toISOString()} (in ${Math.round((target - now) / 60_000)} min)`,
-      );
-    }
-    this.mcxTimer = setTimeout(
-      () => {
-        if (Date.now() < target - 1000) return this.scheduleNextCommodity();
-        void this.runTimed('commodity').finally(() =>
-          this.scheduleNextCommodity(),
-        );
-      },
-      Math.max(1000, Math.min(target, now + RE_PLAN_MS) - now),
-    );
-  }
-
-  /**
-   * The scheduled square-off. Never rejects: a run that fails outright (the
-   * database unreachable, say) is logged, since an unhandled rejection would
-   * end the whole API process, taking every user's connection down with it
-   * at the busiest minute. A run that leaves positions open is tried again
-   * (RETRY_RUN_MS, up to MAX_TIMED_RUNS runs).
-   */
-  private async runTimed(segment: Segment, attempt = 1): Promise<void> {
-    let failed: number;
-    try {
-      failed = (await this.run(segment)).failed;
-    } catch (err) {
-      this.logger.error(
-        `Auto-square (${segment}) run failed: ${(err as Error).message}`,
-      );
-      failed = 1;
-    }
-    if (failed === 0 || attempt >= MAX_TIMED_RUNS) return;
-    this.logger.warn(
-      `Auto-square (${segment}): positions left open; trying again in ` +
-        `${RETRY_RUN_MS / 60_000} min (run ${attempt + 1} of ${MAX_TIMED_RUNS}).`,
-    );
-    const retry = setTimeout(() => {
-      this.retries.delete(retry);
-      void this.runTimed(segment, attempt + 1);
-    }, RETRY_RUN_MS);
-    retry.unref?.();
-    this.retries.add(retry);
-  }
 
   /**
    * Square off intraday positions for all users in one market segment. The
    * server's own job: its broker calls wait their turn (up to 2 minutes)
-   * rather than being refused when the lane is busy.
+   * rather than being refused when the lane is busy. Safe to repeat: a
+   * second run finds only what is still open.
    */
   async run(segment: Segment = 'equity'): Promise<SquareResult> {
     return inBackgroundJob(() => this.squareOff(segment));
