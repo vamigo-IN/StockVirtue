@@ -5,6 +5,7 @@ import {
   IsArray,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
@@ -77,4 +78,14 @@ export class CalendarEntryDto {
   @MaxLength(500)
   @IsUrl({ protocols: ['https', 'http'], require_protocol: true })
   sourceUrl?: string | null;
+}
+
+/**
+ * NSE's holiday list as the owner saved it from NSE's site (the JSON its
+ * holiday link opens), for when NSE refuses the server's own request. The
+ * service checks it with the same parser as a fetched list.
+ */
+export class HolidayListImportDto {
+  @IsObject()
+  list!: Record<string, unknown>;
 }

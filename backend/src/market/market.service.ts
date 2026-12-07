@@ -2,9 +2,11 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Exchange } from '../common/exchange';
+import { LivePrice, LivePricesService } from '../smartapi/live-prices.service';
 import { isBrokerUnavailable } from '../smartapi/smartapi.breaker';
 import { SmartApiService } from '../smartapi/smartapi.service';
 import {
@@ -67,6 +69,30 @@ function nseSeriesOf(inst: Instrument): string | null {
 export type MoverType = 'gainers' | 'losers' | 'intraday';
 
 type MultiQuoteFetchedLike = MultiQuoteFetched;
+
+/** A last price and the day's range; close is the previous session's. */
+interface DayQuote {
+  ltp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+/** A feed price as a DayQuote, when its packet carried the whole range. */
+function dayQuote(p: LivePrice | null): DayQuote | null {
+  if (!p || !(p.ltp > 0)) return null;
+  const { ltp, open, high, low, close } = p;
+  if (
+    open === undefined ||
+    high === undefined ||
+    low === undefined ||
+    close === undefined
+  ) {
+    return null;
+  }
+  return { ltp, open, high, low, close };
+}
 
 const QUOTE_NOT_AVAILABLE =
   'Live data for this symbol is unavailable right now. Please try again in a moment.';
@@ -153,7 +179,21 @@ export class MarketService {
     private readonly smartapi: SmartApiService,
     private readonly scripMaster: ScripMasterService,
     private readonly directory: CompanyDirectoryService,
+    @Optional() private readonly live?: LivePricesService,
   ) {}
+
+  /**
+   * [exchange]:[token]'s price from the broker's live feed
+   * (LivePricesService), or null to ask the broker's REST quote. The request
+   * is noted either way: the price feed streams the most-asked instruments
+   * (PriceFeedService), so the lists everyone opens (indices, movers,
+   * commodities) stop spending the REST quote limit, which all users share.
+   */
+  private fromFeed(exchange: string, token: string): LivePrice | null {
+    if (!this.live) return null;
+    this.live.noteAsked(exchange, token);
+    return this.live.price(exchange, token);
+  }
 
   /// Full company name for a cash-equity ticker ("KOTAKBANK" → "Kotak
   /// Mahindra Bank"); the display name for an index ("Nifty 50"); else null.
@@ -387,13 +427,19 @@ export class MarketService {
         if (missing) unavailable.push(missing);
       }
     }
+    // The live feed's prices first; one REST quote per exchange for the rest.
+    const byKey = new Map<string, DayQuote>();
     const tokensByExchange: Record<string, string[]> = {};
+    const seen = new Set<string>();
     for (const { inst } of resolved) {
-      const tokens = (tokensByExchange[inst.exchange] ??= []);
+      const key = `${inst.exchange}:${inst.token}`;
       // Two names can be one index ("BSE100" and "S&P BSE 100").
-      if (!tokens.includes(inst.token)) tokens.push(inst.token);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const live = dayQuote(this.fromFeed(inst.exchange, inst.token));
+      if (live) byKey.set(key, live);
+      else (tokensByExchange[inst.exchange] ??= []).push(inst.token);
     }
-    const byKey = new Map<string, MultiQuoteFetchedLike>();
     for (const [ex, tokens] of Object.entries(tokensByExchange)) {
       try {
         const fetched = await this.smartapi.getMultiQuote(
@@ -795,16 +841,29 @@ export class MarketService {
     }
     const entries: { meta: (typeof COMMODITIES)[number]; inst: Instrument }[] =
       [];
-    const tokens: string[] = [];
     for (const meta of COMMODITIES) {
       // Roll off a contract in its last 2 days so nobody buys into a series
       // that's about to be cash-settled at the next close.
       const inst = this.scripMaster.getNearestFuture(meta.name, 'MCX', 2);
       if (!inst) continue;
       entries.push({ meta, inst });
-      tokens.push(inst.token);
     }
+    // The live feed's prices first (no netChange / percentChange: they're
+    // worked out from the close below); FULL quotes for the rest.
     const quoteByToken = new Map<string, MultiQuoteFetchedLike>();
+    const tokens: string[] = [];
+    for (const { inst } of entries) {
+      const live = dayQuote(this.fromFeed(inst.exchange, inst.token));
+      if (!live) tokens.push(inst.token);
+      else {
+        quoteByToken.set(inst.token, {
+          exchange: inst.exchange,
+          tradingSymbol: inst.symbol,
+          symbolToken: inst.token,
+          ...live,
+        });
+      }
+    }
     const BATCH = 50;
     for (let i = 0; i < tokens.length; i += BATCH) {
       try {
@@ -996,12 +1055,16 @@ export class MarketService {
       }
     }
     // Fetch the underlying spot in parallel so the client can derive the
-    // ATM strike. Best-effort — chain still renders without it.
+    // ATM strike: the live feed's price, else the broker's. Best-effort —
+    // chain still renders without it.
     let spot: number | null = null;
     try {
       const inst = this.scripMaster.getInstrument(underlying, 'NSE') ??
         this.scripMaster.getInstrument(underlying, 'BSE');
       if (inst) {
+        spot = this.fromFeed(inst.exchange, inst.token)?.ltp ?? null;
+      }
+      if (inst && spot === null) {
         const ltp = await this.smartapi.getLtp({
           exchange: inst.exchange,
           tradingsymbol: inst.symbol,
@@ -1049,9 +1112,10 @@ export class MarketService {
    * The website's small option chain: the at-the-money strike for `spot`
    * and `each` strikes either side of it, at the nearest expiry still
    * trading at `now` (option-chain-near.ts), each leg's last price and
-   * previous close from ONE OHLC multi-quote (about ten contracts). Null
-   * when the master has no live series for the underlying. Throws when the
-   * quote call fails, so the caller can tell a failure from a quiet chain.
+   * previous close from the live feed, or else ONE OHLC multi-quote (about
+   * ten contracts). Null when the master has no live series for the
+   * underlying. Throws when the quote call fails, so the caller can tell a
+   * failure from a quiet chain.
    */
   async getOptionChainNear(
     underlying: string,
@@ -1071,16 +1135,20 @@ export class MarketService {
       each,
     );
     if (rows.length === 0) return null;
+    // The live feed's prices first; one OHLC quote for the rest (none when
+    // the feed had them all).
+    const byKey = new Map<string, DayQuote>();
     const tokens: Record<string, string[]> = {};
     for (const r of rows) {
       for (const leg of [r.call, r.put]) {
-        if (leg) (tokens[leg.exchange] ??= []).push(leg.token);
+        if (!leg) continue;
+        const live = dayQuote(this.fromFeed(leg.exchange, leg.token));
+        if (live) byKey.set(`${leg.exchange}:${leg.token}`, live);
+        else (tokens[leg.exchange] ??= []).push(leg.token);
       }
     }
     const fetched = await this.smartapi.getMultiQuote(tokens, 'OHLC');
-    const byKey = new Map(
-      fetched.map((q) => [`${q.exchange}:${q.symbolToken}`, q]),
-    );
+    for (const q of fetched) byKey.set(`${q.exchange}:${q.symbolToken}`, q);
     const leg = (inst: Instrument | null) => {
       if (!inst) return null;
       const q = byKey.get(`${inst.exchange}:${inst.token}`);

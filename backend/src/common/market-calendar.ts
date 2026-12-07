@@ -12,16 +12,20 @@
  *      follow in a circular, so such a session starts as "timings to be
  *      announced");
  *   3. the exchanges' trading holidays per segment (NSE's holiday master,
- *      synced daily, else the bundled list), then weekends and the regular
- *      weekly sessions below.
+ *      fetched once a year and saved, else the bundled list), then weekends
+ *      and the regular weekly sessions below.
  *
  * Regular sessions (IST, Monday to Friday):
  *   - EQ, NSE and BSE equity: pre-open 09:00–09:15, normal market 09:15–15:30.
- *     (Since 3 Aug 2026, F&O stocks end continuous trading at 15:15 and close
- *     in an auction to 15:35; NSE/CMTR/74466. The simulator keeps 15:30, the
- *     close of every other stock.)
+ *     (From 3 Aug 2026 F&O stocks ended continuous trading at 15:15 and closed
+ *     in an auction to 15:35, NSE/CMTR/74466; from 7 Dec 2026 every stock
+ *     trades to 15:30 and the closing auction runs 15:30–15:40. The simulator
+ *     keeps 15:30.)
  *   - FO, equity derivatives (NFO, BFO): pre-open 09:00–09:15, normal market
- *     09:15–15:40 since 3 Aug 2026 (NSE/FAOP/74467, 29 May 2026); 15:30 before.
+ *     09:15–15:45 from 7 Dec 2026 (SEBI circular of 15 Oct 2026, NSE's and
+ *     BSE's of Nov 2026), 15:40 from 3 Aug 2026 (NSE/FAOP/74467), 15:30
+ *     before. From 7 Dec 2026 an expiring index future or option stops at
+ *     15:30 on its expiry day (orders/contract-hours.ts).
  *   - CDS, currency derivatives: 09:00–17:00.
  *   - MCX, commodities: morning session 09:00–17:00 and evening session
  *     17:00–23:30, or 23:55 while the US is on daylight saving time. On many
@@ -167,15 +171,25 @@ export interface SessionWindow {
 const PRE_OPEN = 9 * 60;
 const EQ_OPEN = 9 * 60 + 15;
 const EQ_CLOSE = 15 * 60 + 30;
-/** NSE/FAOP/74467: equity derivatives trade to 15:40 from 3 Aug 2026. */
-const FO_CLOSE_FROM = '2026-08-03';
+/**
+ * When equity derivatives (NSE and BSE) close, latest change first:
+ * - 15:45 from 7 Dec 2026: SEBI's circular of 15 Oct 2026 on market timings,
+ *   carried out by NSE's and BSE's circulars of Nov 2026;
+ * - 15:40 from 3 Aug 2026: NSE/FAOP/74467 (29 May 2026).
+ * Before both, 15:30 (EQ_CLOSE).
+ */
+const FO_CLOSES: readonly { from: string; close: number }[] = [
+  { from: '2026-12-07', close: 15 * 60 + 45 },
+  { from: '2026-08-03', close: 15 * 60 + 40 },
+];
 const MCX_OPEN = 9 * 60;
 const MCX_EVENING = 17 * 60;
 const CDS_OPEN = 9 * 60;
 const CDS_CLOSE = 17 * 60;
 
+/** Minutes after IST midnight when equity derivatives close on `ymd`. */
 export function foCloseMinutes(ymd: string): number {
-  return ymd >= FO_CLOSE_FROM ? 15 * 60 + 40 : EQ_CLOSE;
+  return FO_CLOSES.find((c) => ymd >= c.from)?.close ?? EQ_CLOSE;
 }
 
 export interface RegularHours {
@@ -810,7 +824,7 @@ export interface CalendarView {
 }
 
 export const NSE_HOLIDAYS_PAGE =
-  'https://www.nseindia.com/resources/exchange-communication-holidays';
+  'https://www.nseindia.in/resources/exchange-communication-holidays';
 
 /** The calendar for the next `months` months: regular hours plus every event. */
 export function calendarView(cal: MarketCalendar, at: number, months: number): CalendarView {

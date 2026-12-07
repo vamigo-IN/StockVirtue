@@ -692,9 +692,19 @@ export interface MarketCalendarOverview {
   /** The exchanges' holidays (NSE's list, else the bundled copy). */
   synced: {
     source: 'nse' | 'curated';
+    /** When NSE's list was last read or imported. */
     fetchedAt: string | null;
+    /** When a fetch was last tried. */
     checkedAt: string | null;
     url: string;
+    /** NSE's holiday data (JSON), to save from a browser and import. */
+    dataUrl: string;
+    /** Why the last fetch failed; null after a good one. */
+    lastError: string | null;
+    /** The years NSE's list has been read for. */
+    years: number[];
+    /** The year the server will ask NSE for, or null if none is due. */
+    missingYear: number | null;
     /** This year and next. */
     holidays: SyncedHoliday[];
     /** Special sessions the exchange's data announces (Muhurat trading). */

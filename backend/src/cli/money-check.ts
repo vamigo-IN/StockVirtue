@@ -24,6 +24,11 @@
  *      BUY quantity minus its FILLED SELL quantity in that instrument. Too
  *      much or too little points to a double fill (or to a position changed
  *      outside the order flow, such as seeded test data).
+ *   5. Currency fills in the wrong units: until the currency fix, a resting
+ *      currency (CDS) order filled at the socket's price, which came in other
+ *      units than every other segment's and read about 100,000 times too
+ *      high. A FILLED currency order above ₹10,000 a unit filled that way
+ *      (no currency contract trades anywhere near it).
  *
  * Prints user ids only: no names, emails or phone numbers. Exit code 0 when
  * everything matches, 1 when a check finds a gap (or the check fails).
@@ -45,12 +50,28 @@ export interface Gap {
   orders: number;
 }
 
+/** A filled order whose price can't be right (check 5). */
+export interface BadFill {
+  orderId: string;
+  userId: string;
+  /** "CDS:USDINR26DECFUT DELIVERY" */
+  instrument: string;
+  side: string;
+  quantity: number;
+  fillPriceP: bigint;
+  filledAt: Date | null;
+}
+
 export interface MoneyCheckReport {
   cash: Gap[];
   margin: Gap[];
   sellShares: Gap[];
   positions: Gap[];
+  currencyFills: BadFill[];
 }
+
+/** No currency contract trades anywhere near ₹10,000 a unit. */
+export const CURRENCY_FILL_MAX_P = 10_000n * 100n;
 
 interface UserRow {
   userId: string;
@@ -159,6 +180,18 @@ const POSITIONS_SQL = Prisma.sql`
    WHERE COALESCE(p."quantity", 0) <> COALESCE(f.qty, 0)
    ORDER BY ABS(COALESCE(p."quantity", 0) - COALESCE(f.qty, 0)) DESC`;
 
+const CURRENCY_FILLS_SQL = Prisma.sql`
+  SELECT "id" AS "orderId", "userId",
+         "exchange" || ':' || "tradingsymbol" || ' ' || "product"::text AS instrument,
+         "side"::text AS side,
+         "quantity",
+         "fillPriceP",
+         "filledAt"
+    FROM "orders"
+   WHERE "status" = 'FILLED' AND "exchange" = 'CDS'
+     AND "fillPriceP" > ${Prisma.raw(String(CURRENCY_FILL_MAX_P))}
+   ORDER BY "filledAt" DESC NULLS LAST`;
+
 const positionGap = (r: PositionRow): Gap => ({
   userId: r.userId,
   instrument: `${r.exchange}:${r.tradingsymbol} ${r.product}`,
@@ -167,24 +200,27 @@ const positionGap = (r: PositionRow): Gap => ({
   orders: r.orders,
 });
 
-/** Runs the four checks in one consistent, read-only snapshot. */
+/** Runs the five checks in one consistent, read-only snapshot. */
 export async function moneyCheck(
   prisma: PrismaClient,
 ): Promise<MoneyCheckReport> {
-  const [cash, margin, sellShares, positions] = await prisma.$transaction(
-    [
-      prisma.$queryRaw<UserRow[]>(CASH_SQL),
-      prisma.$queryRaw<UserRow[]>(MARGIN_SQL),
-      prisma.$queryRaw<PositionRow[]>(SELL_SHARES_SQL),
-      prisma.$queryRaw<PositionRow[]>(POSITIONS_SQL),
-    ],
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-  );
+  const [cash, margin, sellShares, positions, currencyFills] =
+    await prisma.$transaction(
+      [
+        prisma.$queryRaw<UserRow[]>(CASH_SQL),
+        prisma.$queryRaw<UserRow[]>(MARGIN_SQL),
+        prisma.$queryRaw<PositionRow[]>(SELL_SHARES_SQL),
+        prisma.$queryRaw<PositionRow[]>(POSITIONS_SQL),
+        prisma.$queryRaw<BadFill[]>(CURRENCY_FILLS_SQL),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   return {
     cash,
     margin,
     sellShares: sellShares.map(positionGap),
     positions: positions.map(positionGap),
+    currencyFills,
   };
 }
 
@@ -225,6 +261,23 @@ function section(
 
 const shares = (v: bigint) => `${v} shares`;
 
+function badFills(title: string, fills: BadFill[], limit: number): string[] {
+  if (fills.length === 0) return [`${title}: none.`, ''];
+  const lines = [`${title}: ${fills.length} order(s).`];
+  for (const f of fills.slice(0, limit)) {
+    lines.push(
+      `  order ${f.orderId}, user ${f.userId}, ${f.instrument}: ${f.side} ` +
+        `${f.quantity} at ${rupees(f.fillPriceP)}` +
+        (f.filledAt ? ` on ${f.filledAt.toISOString()}` : ''),
+    );
+  }
+  if (fills.length > limit) {
+    lines.push(`  … and ${fills.length - limit} more (run with --all).`);
+  }
+  lines.push('');
+  return lines;
+}
+
 /** The report as text lines. */
 export function formatReport(r: MoneyCheckReport, limit: number): string[] {
   return [
@@ -235,6 +288,11 @@ export function formatReport(r: MoneyCheckReport, limit: number): string[] {
       '4. Position sizes vs filled orders',
       r.positions,
       shares,
+      limit,
+    ),
+    ...badFills(
+      '5. Currency orders filled in the wrong units',
+      r.currencyFills,
       limit,
     ),
   ];
@@ -253,7 +311,8 @@ async function main(): Promise<void> {
       report.cash.length +
       report.margin.length +
       report.sellShares.length +
-      report.positions.length;
+      report.positions.length +
+      report.currencyFills.length;
     console.log(gaps === 0 ? 'Everything matches.' : `${gaps} gap(s) found.`);
     process.exitCode = gaps === 0 ? 0 : 1;
   } catch (err) {

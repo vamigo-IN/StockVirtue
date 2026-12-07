@@ -19,6 +19,11 @@ const INDEX_UNDERLYINGS: ReadonlySet<string> = new Set([
   'SENSEX50',
 ]);
 
+/** An index underlying (NIFTY, BANKNIFTY, SENSEX, …), not a single stock. */
+export function isIndexUnderlying(underlying: string): boolean {
+  return INDEX_UNDERLYINGS.has(underlying.toUpperCase());
+}
+
 export function isFnoInstrumentType(instrumentType: string): boolean {
   return instrumentType.startsWith('OPT') || instrumentType.startsWith('FUT');
 }

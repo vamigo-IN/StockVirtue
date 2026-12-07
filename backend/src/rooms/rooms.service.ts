@@ -12,6 +12,22 @@ import { paiseToRupees } from '../common/money';
 import { PortfolioService } from '../portfolio/portfolio.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+/// How long a room's member valuations are shared between its viewers. The
+/// app refreshes a room every 30 s per viewer, and each valuation prices
+/// every member's holdings; a busy room is valued once per window instead.
+export const ROOM_VALUATION_TTL_MS = 15_000;
+/// Rooms whose valuations are kept at once (oldest dropped first).
+const ROOM_VALUATION_CAP = 500;
+
+/** A room's member equities and bonus credits, shared between viewers. */
+interface RoomValuation {
+  at: number;
+  /** The members and baselines it was made for (see valuationKey). */
+  key: string;
+  totals: Map<string, { totalEquityP: bigint }>;
+  credits: Map<string, { amountP: bigint; createdAt: Date }[]>;
+}
+
 interface CreateRoomInput {
   name: string;
   description?: string | null;
@@ -24,6 +40,11 @@ interface CreateRoomInput {
 
 @Injectable()
 export class RoomsService {
+  /// Recent valuations by room id, and the ones being made right now (so
+  /// viewers arriving together share one).
+  private readonly valuations = new Map<string, RoomValuation>();
+  private readonly valuing = new Map<string, Promise<RoomValuation>>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly portfolio: PortfolioService,
@@ -174,6 +195,19 @@ export class RoomsService {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "rooms" WHERE id = ${room.id} FOR UPDATE`;
 
+      // The baseline above can take a while at peak: a join that reaches the
+      // lock after the start bell would enter the race with a baseline from
+      // after the bell, and miss the bell's re-baseline.
+      if (
+        room.isTournament &&
+        room.startsAt &&
+        Date.now() >= room.startsAt.getTime()
+      ) {
+        throw new BadRequestException(
+          'Tournament has already started — join window closed',
+        );
+      }
+
       if (room.maxMembers > 0) {
         const count = await tx.roomMember.count({ where: { roomId: room.id } });
         if (count >= room.maxMembers) {
@@ -216,28 +250,59 @@ export class RoomsService {
     });
   }
 
-  /// Drops a member from a room. Owners can't leave their own room — they
-  /// must close it instead (DELETE /rooms/:id, not yet wired). Anyone
-  /// else can leave at any time, even mid-tournament.
+  /// Drops a member from a room. The owner can't leave their own room: they
+  /// hand it to another member first (transferOwnership), or close it.
+  /// Anyone else can leave at any time, even mid-tournament. The room row is
+  /// locked, as a handover locks it: a member can't leave while the room is
+  /// being handed to them, and end up hosting a room they're not in.
   async leave(userId: string, roomId: string) {
-    const room = await this.prisma.room.findUnique({
-      where: { id: roomId },
-      select: { id: true, ownerId: true },
-    });
-    if (!room) throw new NotFoundException('Room not found');
-    if (room.ownerId === userId) {
-      throw new BadRequestException(
-        'Owners cannot leave their own room — close it instead',
-      );
-    }
-    await this.prisma.roomMember
-      .delete({
-        where: { roomId_userId: { roomId, userId } },
-      })
-      .catch(() => {
-        throw new NotFoundException('You are not a member of this room');
+    await this.prisma.$transaction(async (tx) => {
+      const [room] = await tx.$queryRaw<{ ownerId: string }[]>`
+        SELECT "ownerId" FROM "rooms" WHERE id = ${roomId} FOR UPDATE`;
+      if (!room) throw new NotFoundException('Room not found');
+      if (room.ownerId === userId) {
+        throw new BadRequestException(
+          'Hand the room to another member before you leave, or close it.',
+        );
+      }
+      const left = await tx.roomMember.deleteMany({
+        where: { roomId, userId },
       });
+      if (left.count === 0) {
+        throw new NotFoundException('You are not a member of this room');
+      }
+    });
     return { ok: true };
+  }
+
+  /// Hands the room to another member (owner only). The old owner stays in
+  /// the room as a member and can then leave; before, the only way out for
+  /// an owner was closing the room for everyone.
+  async transferOwnership(userId: string, roomId: string, toRaw: unknown) {
+    const to = typeof toRaw === 'string' ? toRaw.trim() : '';
+    if (!to) {
+      throw new BadRequestException('Choose the member to hand the room to.');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      const [room] = await tx.$queryRaw<{ ownerId: string }[]>`
+        SELECT "ownerId" FROM "rooms" WHERE id = ${roomId} FOR UPDATE`;
+      if (!room) throw new NotFoundException('Room not found');
+      if (room.ownerId !== userId) {
+        throw new ForbiddenException('Only the host can hand over this room.');
+      }
+      if (to === userId) {
+        throw new BadRequestException('You already host this room.');
+      }
+      const member = await tx.roomMember.findUnique({
+        where: { roomId_userId: { roomId, userId: to } },
+        select: { id: true },
+      });
+      if (!member) {
+        throw new BadRequestException('That person is no longer in this room.');
+      }
+      await tx.room.update({ where: { id: roomId }, data: { ownerId: to } });
+    });
+    return { ok: true, ownerId: to };
   }
 
   /// Lists rooms the caller is a member of, plus rooms they own (which
@@ -449,25 +514,24 @@ export class RoomsService {
     const now = new Date();
     const phase = this.phaseOf(room, now);
     // Tournament freeze: once finalized, every member's equity at the final
-    // bell is stored and the ranking can no longer move.
-    const frozen = phase === 'ended';
-    const allFinal =
-      frozen && room.members.every((m) => m.finalEquityP !== null);
+    // bell is stored and the ranking can no longer move. Between the bell
+    // and the capture (seconds; minutes if the broker's quote is failing)
+    // the standings are still live, so the app shows no "final" banner yet.
+    const frozen =
+      phase === 'ended' &&
+      room.finalizedAt !== null &&
+      room.members.every((m) => m.finalEquityP !== null);
 
-    // ONE batched equity computation for the whole room (skipped entirely
-    // when the tournament is finalized — the stored figures are the truth).
+    // ONE batched valuation for the whole room, shared with the room's other
+    // viewers for a few seconds (skipped entirely when the tournament is
+    // finalized — the stored figures are the truth).
     const memberIds = room.members.map((m) => m.userId);
-    const totalsMap = allFinal
-      ? new Map<string, { totalEquityP: bigint }>()
-      : await this.portfolio.computeTotalsForUsersP(memberIds);
-    const earliest = room.members.reduce<Date | null>(
-      (min, m) => (min === null || m.baselineAt < min ? m.baselineAt : min),
-      null,
-    );
+    const valued = frozen ? null : await this.valuation(room.id, room.members);
+    const totalsMap =
+      valued?.totals ?? new Map<string, { totalEquityP: bigint }>();
     const credits =
-      allFinal || earliest === null
-        ? new Map<string, { amountP: bigint; createdAt: Date }[]>()
-        : await this.creditsSince(memberIds, earliest);
+      valued?.credits ??
+      new Map<string, { amountP: bigint; createdAt: Date }[]>();
 
     // Named rank per member (achievements unlocked + academy progress).
     const badgeTags = await this.achievements.badgeTagsFor(memberIds);
@@ -514,6 +578,69 @@ export class RoomsService {
       iAmMember: isMember,
       leaderboard,
     };
+  }
+
+  /// The room's member equities and bonus credits: the room's last valuation
+  /// while it's under ROOM_VALUATION_TTL_MS old and made for the same members
+  /// and baselines (a join, a leave or the start bell makes a new one).
+  private async valuation(
+    roomId: string,
+    members: { userId: string; baselineAt: Date }[],
+  ): Promise<RoomValuation> {
+    const key = valuationKey(members);
+    const last = this.valuations.get(roomId);
+    if (
+      last &&
+      last.key === key &&
+      Date.now() - last.at < ROOM_VALUATION_TTL_MS
+    ) {
+      return last;
+    }
+    const running = this.valuing.get(roomId);
+    if (running) {
+      const shared = await running;
+      if (shared.key === key) return shared;
+    }
+    const made = this.valueRoom(key, members);
+    this.valuing.set(roomId, made);
+    try {
+      const v = await made;
+      this.keepValuation(roomId, v);
+      return v;
+    } finally {
+      if (this.valuing.get(roomId) === made) this.valuing.delete(roomId);
+    }
+  }
+
+  private async valueRoom(
+    key: string,
+    members: { userId: string; baselineAt: Date }[],
+  ): Promise<RoomValuation> {
+    const memberIds = members.map((m) => m.userId);
+    const earliest = members.reduce<Date | null>(
+      (min, m) => (min === null || m.baselineAt < min ? m.baselineAt : min),
+      null,
+    );
+    const [totals, credits] = await Promise.all([
+      this.portfolio.computeTotalsForUsersP(memberIds),
+      earliest === null
+        ? new Map<string, { amountP: bigint; createdAt: Date }[]>()
+        : this.creditsSince(memberIds, earliest),
+    ]);
+    return { at: Date.now(), key, totals, credits };
+  }
+
+  /// Keeps a valuation, newest last, dropping the expired ones (oldest
+  /// first) and any beyond ROOM_VALUATION_CAP.
+  private keepValuation(roomId: string, v: RoomValuation): void {
+    this.valuations.delete(roomId);
+    this.valuations.set(roomId, v);
+    const now = Date.now();
+    for (const [id, kept] of this.valuations) {
+      const expired = now - kept.at >= ROOM_VALUATION_TTL_MS;
+      if (!expired && this.valuations.size <= ROOM_VALUATION_CAP) break;
+      this.valuations.delete(id);
+    }
   }
 
   /// Owner-only room deletion. CASCADE handles RoomMember rows so we
@@ -578,4 +705,12 @@ export class RoomsService {
   private isUniqueViolation(err: unknown, target: string): boolean {
     return uniqueViolationTargets(err).includes(target);
   }
+}
+
+/** Which members, from which baselines, a room valuation is for. */
+function valuationKey(members: { userId: string; baselineAt: Date }[]): string {
+  return members
+    .map((m) => `${m.userId}@${m.baselineAt.getTime()}`)
+    .sort()
+    .join(',');
 }

@@ -17,8 +17,9 @@ import {
   Prisma,
   Wallet,
 } from '@prisma/client';
-import { Exchange } from '../common/exchange';
+import { Exchange, isExchange } from '../common/exchange';
 import { computeFees, feeSegmentFor } from '../common/fees';
+import { calendarOf } from '../common/market-calendar';
 import { isMarketOpen } from '../common/market-hours';
 import { HolidaysService } from '../market/holidays.service';
 import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
@@ -36,6 +37,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LivePricesService } from '../smartapi/live-prices.service';
 import { SmartApiService } from '../smartapi/smartapi.service';
 import { WalletService } from '../wallet/wallet.service';
+import { stoppedForExpiry } from './contract-hours';
+import { intradayClosedAt } from './fills-plan';
 
 interface PlaceOrderInput {
   userId: string;
@@ -93,6 +96,54 @@ export class OrdersService {
       this.holidays.getCachedHolidayDates(),
       exchange,
     );
+  }
+
+  /// After the day's intraday square-off (15:20 IST for equity, F&O and
+  /// currency; 15 minutes before the MCX close for commodities) the market
+  /// can still be open (F&O to 15:45, currency to 17:00), but an intraday
+  /// position opened then would outlive the square-off and be force-filled
+  /// on a later day, a weekend or holiday included. So an intraday order is
+  /// refused then unless it only reduces an open intraday position. While the
+  /// market is shut an intraday order queues for the next session as usual.
+  private async assertIntradayOpen(
+    input: PlaceOrderInput,
+    inst: Instrument,
+  ): Promise<void> {
+    if (input.product !== OrderProduct.INTRADAY || input.forceFill) return;
+    if (!this.isTradingOpen(inst.exchange)) return;
+    const closedAt = intradayClosedAt(
+      calendarOf(this.holidays.getCachedHolidayDates()),
+      inst.exchange,
+      Date.now(),
+    );
+    if (!closedAt) return;
+    const position = await this.prisma.position.findUnique({
+      where: {
+        userId_symboltoken_exchange_product: {
+          userId: input.userId,
+          symboltoken: inst.token,
+          exchange: inst.exchange,
+          product: OrderProduct.INTRADAY,
+        },
+      },
+      select: { quantity: true },
+    });
+    const held = position?.quantity ?? 0;
+    const reduces =
+      (input.side === OrderSide.SELL ? held > 0 : held < 0) &&
+      input.quantity <= Math.abs(held);
+    if (reduces) return;
+    throw new BadRequestException(
+      `Intraday positions were squared off at ${closedAt} IST, so no new intraday position can be opened today. You can still exit an open intraday position, or trade with Delivery.`,
+    );
+  }
+
+  /// Whether the contract behind an order has stopped for its expiry day
+  /// (an expiring index future or option after 15:30; contract-hours.ts).
+  private contractStopped(exchange: string, tradingsymbol: string): boolean {
+    if (!isExchange(exchange)) return false;
+    const inst = this.scripMaster.getInstrument(tradingsymbol, exchange);
+    return !!inst && stoppedForExpiry(inst, Date.now()) !== null;
   }
 
   // ─── money helpers ────────────────────────────────────────────────────
@@ -370,6 +421,18 @@ export class OrdersService {
         `Symbol "${input.symbol}" not found on ${input.exchange}`,
       );
     }
+    // An expiring index contract stops at 15:30 on its expiry day and has no
+    // later session, so an order for it then is refused rather than queued
+    // for an open that never comes. (Expiry settlement itself force-fills.)
+    const stoppedAt = input.forceFill
+      ? null
+      : stoppedForExpiry(inst, Date.now());
+    if (stoppedAt) {
+      throw new BadRequestException(
+        `${inst.symbol} stopped trading at ${stoppedAt} IST: expiring index contracts close at 15:30 on their expiry day. Open positions in it are settled after the market closes.`,
+      );
+    }
+    await this.assertIntradayOpen(input, inst);
     // F&O orders must be in multiples of the contract's lot size (commodities
     // trade by the unit, lot 1, so they're never constrained). One exception:
     // squaring off a whole existing position that is an odd size.
@@ -1218,6 +1281,11 @@ export class OrdersService {
       // session check. Gated per exchange so MCX orders fill in the evening
       // session (to 23:30/23:55) while equity orders stay bound to 15:30.
       if (!this.isTradingOpen(order.exchange)) return null;
+      // Nor once an expiring index contract has stopped for its expiry day
+      // (15:30): its last price then is no longer a trade anyone could get.
+      if (this.contractStopped(order.exchange, order.tradingsymbol)) {
+        return null;
+      }
       // For a queued after-market MARKET order the reservation reference is its
       // limitPriceP (the last-known price captured at placement); it still fills
       // at the live tick price below.

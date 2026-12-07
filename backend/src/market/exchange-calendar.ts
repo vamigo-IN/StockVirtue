@@ -9,9 +9,11 @@ import {
  * The exchanges' published trading holidays, per market segment.
  *
  * Source: NSE's public holiday master (the JSON behind
- * nseindia.com/resources/exchange-communication-holidays):
- *   GET https://www.nseindia.com/api/holiday-master?type=trading
- * It lists each NSE segment's holidays for the year. The segments used here:
+ * nseindia.in/resources/exchange-communication-holidays):
+ *   GET https://www.nseindia.in/api/holiday-master?type=trading
+ * (nseindia.com answers 301 to nseindia.in since late 2026; seen 7 Dec 2026.)
+ * It lists each NSE segment's holidays for the year: NSE publishes the next
+ * year's list in mid-December. The segments used here:
  *   CM  → EQ  (NSE and BSE equity: the exchanges share the calendar)
  *   FO  → FO  (equity derivatives)
  *   CD  → CDS (currency derivatives, which also close for bank holidays)
@@ -31,8 +33,15 @@ import {
  * the owner enters them from the exchange's circular.
  */
 
-export const NSE_HOLIDAY_MASTER_URL =
-  'https://www.nseindia.com/api/holiday-master?type=trading';
+/** NSE's site, current address first; the old one still redirects. */
+export const NSE_ORIGINS = [
+  'https://www.nseindia.in',
+  'https://www.nseindia.com',
+] as const;
+export const NSE_HOLIDAY_MASTER_PATH = '/api/holiday-master?type=trading';
+export const NSE_HOLIDAYS_PAGE_PATH =
+  '/resources/exchange-communication-holidays';
+export const NSE_HOLIDAY_MASTER_URL = `${NSE_ORIGINS[0]}${NSE_HOLIDAY_MASTER_PATH}`;
 
 export const MUHURAT_NAME = 'Muhurat trading';
 

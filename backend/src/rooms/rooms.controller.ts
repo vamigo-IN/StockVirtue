@@ -59,10 +59,21 @@ export class RoomsController {
     return this.rooms.joinPublic(user.id, id);
   }
 
-  /// Leave a room you've joined. Owners can't leave — they close instead.
+  /// Leave a room you've joined. Owners hand the room over first, or close it.
   @Delete(':id/leave')
   leave(@CurrentUser() user: User, @Param('id') id: string) {
     return this.rooms.leave(user.id, id);
+  }
+
+  /// Hand the room to another member (owner only). `userId` is the member
+  /// who becomes the host; the old host stays in the room as a member.
+  @Post(':id/owner')
+  transfer(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: { userId?: string } | undefined,
+  ) {
+    return this.rooms.transferOwnership(user.id, id, body?.userId);
   }
 
   /// Permanently close (owner only). Cascades all member rows.

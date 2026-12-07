@@ -1,4 +1,5 @@
 import { JobsOptions } from 'bullmq';
+import { isCommodityExchange } from '../common/contract-specs';
 import {
   addDays,
   DayPlan,
@@ -21,7 +22,9 @@ import {
  *    (NSE/BSE cash, NFO/BFO, CDS) at 15:20 IST, commodity (MCX/NCO) 15
  *    minutes before the MCX close; on a day a book closes at another time (a
  *    special session such as Muhurat trading, a half day) also that long
- *    before that close.
+ *    before that close. Only while the book trades: never on a weekend or a
+ *    holiday (see squareOffTimes). After the day's square-off no new
+ *    intraday position can be opened (intradayClosedAt).
  *  - expiry-settle closes the derivatives that expire that day at the last
  *    price: equity derivatives 5 minutes after the F&O close, commodity
  *    derivatives 2 minutes after the MCX close.
@@ -50,9 +53,9 @@ export interface FillRun {
 }
 
 // 15:20 IST, 10 minutes before the 15:30 close: Indian intraday squares off
-// around this time at most retail brokers. It runs every day; on a day whose
-// NSE and BSE session ends at another time it also runs EQUITY_SQUARE_LEAD_MIN
-// before that close.
+// around this time at most retail brokers. It runs on a day the book trades
+// at that time; on a day whose NSE and BSE session ends at another time it
+// also runs EQUITY_SQUARE_LEAD_MIN before that close.
 export const EQUITY_REGULAR_CLOSE_MIN = 15 * 60 + 30;
 export const EQUITY_SQUARE_LEAD_MIN = 10;
 export const EQUITY_SQUARE_MIN =
@@ -64,9 +67,9 @@ export const EQUITY_SQUARE_MIN =
  */
 export const MCX_SQUARE_LEAD_MIN = 15;
 /**
- * Equity derivatives settle this long after the F&O close (15:45 since F&O
- * moved to 15:40 on 3 Aug 2026; 15:35 before), so a contract can't be
- * traded after its settlement.
+ * Equity derivatives settle this long after the F&O close (15:50 since F&O
+ * moved to 15:45 on 7 Dec 2026; 15:45 from 3 Aug 2026, 15:35 before), so a
+ * contract can't be traded after its settlement.
  */
 export const EQUITY_SETTLE_AFTER_MIN = 5;
 /** Commodity derivatives settle this long after the MCX close. */
@@ -94,6 +97,38 @@ export const KEEP_RUNS_SECONDS = (CATCH_UP_DAYS + 1) * 86_400;
 
 const DAY_MS = 86_400_000;
 
+/** The markets whose trading a book's runs close. */
+const BOOK_MARKETS: Record<RunSegment, readonly MarketSegment[]> = {
+  equity: ['EQ', 'FO', 'CDS'],
+  commodity: ['MCX'],
+};
+
+/** The book whose runs close intraday positions on `exchange`. */
+export function bookOf(exchange: string): RunSegment {
+  return isCommodityExchange(exchange) ? 'commodity' : 'equity';
+}
+
+/**
+ * The regular square-off instant on `ymd`, if one of the book's markets is
+ * trading at that minute; else null. A run while none is (a weekend, a
+ * holiday, before an evening-only special session, after a morning-only half
+ * day) would force-fill, at the last price, positions left from the last
+ * session, and cancel intraday orders queued for the next one.
+ */
+function whileTrading(
+  cal: MarketCalendar,
+  segment: RunSegment,
+  ymd: string,
+  minutes: number,
+): number | null {
+  const trading = BOOK_MARKETS[segment].some((market) =>
+    cal
+      .plan(ymd, market)
+      .windows.some((w) => w.open <= minutes && minutes < w.close),
+  );
+  return trading ? istInstant(ymd, minutes) : null;
+}
+
 /** The square-off before a close other than the regular one, or null. */
 function earlySquareOff(
   plan: DayPlan,
@@ -119,7 +154,7 @@ export function squareOffTimes(
 ): number[] {
   if (segment === 'equity') {
     return sortedDistinct([
-      istInstant(ymd, EQUITY_SQUARE_MIN),
+      whileTrading(cal, segment, ymd, EQUITY_SQUARE_MIN),
       earlySquareOff(
         cal.plan(ymd, 'EQ'),
         EQUITY_REGULAR_CLOSE_MIN,
@@ -129,9 +164,26 @@ export function squareOffTimes(
   }
   const close = mcxCloseMinutes(ymd);
   return sortedDistinct([
-    istInstant(ymd, close - MCX_SQUARE_LEAD_MIN),
+    whileTrading(cal, segment, ymd, close - MCX_SQUARE_LEAD_MIN),
     earlySquareOff(cal.plan(ymd, 'MCX'), close, MCX_SQUARE_LEAD_MIN),
   ]);
+}
+
+/**
+ * When today's last intraday square-off for `exchange`'s book has passed:
+ * the time it ran ("15:20"), else null. An intraday position opened after it
+ * would outlive the day's square-off (F&O trades to 15:45, currency to 17:00),
+ * to be force-filled on a later day, so the order engine refuses new ones
+ * while the market is still open. Exits stay allowed.
+ */
+export function intradayClosedAt(
+  cal: MarketCalendar,
+  exchange: string,
+  now: number,
+): string | null {
+  const times = squareOffTimes(cal, bookOf(exchange), istDate(now));
+  if (times.length === 0 || times.some((t) => t > now)) return null;
+  return hhmm(istMinutes(times[times.length - 1]));
 }
 
 /** A book's expiry settlement instant on an IST date (one a day). */
@@ -190,12 +242,6 @@ export function previousRunAt(
   }
   return null;
 }
-
-/** The markets whose trading a book's runs close. */
-const BOOK_MARKETS: Record<RunSegment, readonly MarketSegment[]> = {
-  equity: ['EQ', 'FO', 'CDS'],
-  commodity: ['MCX'],
-};
 
 /**
  * When trading next opens (a session or a pre-open) in any of a book's

@@ -17,7 +17,7 @@ import {
  *
  * A summary day is one where NSE/BSE equity or F&O trades, regular hours or a
  * special session (Muhurat trading on a Sunday counts). The day is cut at
- * 16:00 IST, after equity (15:30) and F&O (15:40) close; on a special session
+ * 16:00 IST, after equity (15:30) and F&O (15:45) close; on a special session
  * that ends later, 20 minutes after it ends. Each summary covers the trades
  * since the previous summary day's cut, so trades after a cut (MCX's evening
  * session) appear in the next day's summary and none is counted twice.
