@@ -17,7 +17,8 @@ import 'package:flutter/foundation.dart';
 ///      below, which follow the backend's own rules:
 ///        EQ   NSE & BSE equity: pre-open 09:00–09:15, trading 09:15–15:30;
 ///        FO   NFO & BFO derivatives: pre-open 09:00–09:15, trading
-///             09:15–15:40 (15:30 before 3 Aug 2026, NSE/FAOP/74467);
+///             09:15–15:45 from 7 Dec 2026 (15:40 from 3 Aug 2026,
+///             NSE/FAOP/74467; 15:30 before);
 ///        CDS  currency derivatives: 09:00–17:00;
 ///        MCX  commodities: morning 09:00–17:00 and evening 17:00–23:30, or
 ///             23:55 while the US is on daylight saving time;
@@ -193,9 +194,14 @@ int mcxCloseOn(String ymd) {
       : 23 * 60 + 30;
 }
 
-/// Equity derivatives trade to 15:40 from 3 Aug 2026 (NSE/FAOP/74467).
-int foCloseOn(String ymd) =>
-    ymd.compareTo('2026-08-03') >= 0 ? 15 * 60 + 40 : 15 * 60 + 30;
+/// When equity derivatives close on [ymd]: 15:45 from 7 Dec 2026 (SEBI's
+/// circular of 15 Oct 2026), 15:40 from 3 Aug 2026 (NSE/FAOP/74467), 15:30
+/// before.
+int foCloseOn(String ymd) {
+  if (ymd.compareTo('2026-12-07') >= 0) return 15 * 60 + 45;
+  if (ymd.compareTo('2026-08-03') >= 0) return 15 * 60 + 40;
+  return 15 * 60 + 30;
+}
 
 // ─── Sessions and regular hours ───────────────────────────────────────────
 
