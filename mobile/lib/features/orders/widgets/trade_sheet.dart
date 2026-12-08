@@ -387,7 +387,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
   String get _title {
     if (widget.displayName != null) return widget.displayName!;
     return _isDerivative
-        ? prettyContract(_tradingsymbol)
+        ? prettyContract(_tradingsymbol, exchange: widget.exchange)
         : companyNameFor(widget.symbol);
   }
 

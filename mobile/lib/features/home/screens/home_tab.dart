@@ -20,6 +20,7 @@ import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
 import '../../watchlists/watchlists_providers.dart';
 import '../home_providers.dart';
+import '../recently_viewed_storage.dart';
 import '../widgets/home_app_bar.dart';
 import '../widgets/indices_strip.dart';
 import '../widgets/market_status_card.dart';
@@ -110,6 +111,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     ref.invalidate(ipoBoardProvider);
     ref.invalidate(moversProvider);
     ref.invalidate(marketsNewsProvider);
+    ref.invalidate(recentQuotesProvider);
     await Future.wait([
       ref.read(homeIndicesProvider.future),
       ref.read(homeTrendingProvider.future),

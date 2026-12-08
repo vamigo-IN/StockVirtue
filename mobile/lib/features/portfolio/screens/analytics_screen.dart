@@ -126,7 +126,9 @@ class _SymbolPnLTile extends StatelessWidget {
     // are told apart by product.
     final ts = row.tradingsymbol;
     final title =
-        ts != null && isFnoExchange(row.exchange) ? prettyContract(ts) : row.symbol;
+        ts != null && isFnoExchange(row.exchange)
+            ? prettyContract(ts, exchange: row.exchange)
+            : row.symbol;
     final product = switch (row.product) {
       'INTRADAY' => ' · MIS',
       'DELIVERY' => ' · CNC',

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/company_names.dart';
 import '../../../core/error_mapper.dart';
+import '../../../widgets/fno_badge.dart';
 import '../../../widgets/ui/skeletons.dart';
 import '../../../widgets/ui/stock_logo.dart';
 import '../../home/home_providers.dart';
@@ -205,6 +206,9 @@ class _StockSearchScreenState extends ConsumerState<StockSearchScreen> {
   /// stocks and sector shortcuts so the page is never blank.
   Widget _buildSuggestions() {
     final recent = ref.watch(recentlyViewedProvider).value ?? const <RecentSymbol>[];
+    final recentQuotes = recent.isEmpty
+        ? const <String, FeedQuote>{}
+        : ref.watch(recentQuotesProvider).value ?? const <String, FeedQuote>{};
     final trending = ref.watch(homeTrendingProvider);
 
     return ListView(
@@ -216,7 +220,13 @@ class _StockSearchScreenState extends ConsumerState<StockSearchScreen> {
             _SuggestionTile(
               symbol: r.symbol,
               sub: r.tradingsymbol,
+              // A contract reads as "SENSEX 10 Dec 84400 CE", not the bare
+              // underlying's company name.
+              title: isFnoExchange(r.exchange)
+                  ? prettyContract(r.tradingsymbol, exchange: r.exchange)
+                  : null,
               exchange: r.exchange,
+              ltp: recentQuotes[r.key]?.ltp,
               busy: _adding.contains(r.symboltoken),
               addMode: _addMode,
               onTap: () => _select(
@@ -312,12 +322,16 @@ class _SuggestionTile extends StatelessWidget {
     required this.busy,
     required this.addMode,
     this.ltp,
+    this.title,
   });
 
   final String symbol;
   final String sub;
   final String exchange;
   final double? ltp;
+
+  /// Overrides the company name, e.g. for an F&O contract.
+  final String? title;
   final bool busy;
   final bool addMode;
   final VoidCallback onTap;
@@ -329,7 +343,7 @@ class _SuggestionTile extends StatelessWidget {
       dense: true,
       leading: StockLogo(symbol: symbol, exchange: exchange, size: 38),
       title: Text(
-        companyNameFor(symbol),
+        title ?? companyNameFor(symbol),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),

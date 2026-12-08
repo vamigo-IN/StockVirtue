@@ -54,6 +54,14 @@ extension ChartRangeX on ChartRange {
         ChartRange.y5 => 24 * 365 * 5,
         ChartRange.all => 24 * 365 * 10, // backend clamps to ~5.5y ceiling
       };
+
+  /// One intraday candle's span; null for the daily ranges.
+  Duration? get candleStep => switch (this) {
+        ChartRange.d1 => const Duration(minutes: 5),
+        ChartRange.w1 => const Duration(minutes: 15),
+        ChartRange.m1 => const Duration(hours: 1),
+        _ => null,
+      };
 }
 
 class PriceChartArgs {
@@ -137,10 +145,23 @@ class _PriceChartState extends ConsumerState<PriceChart> {
   // Index of the candle under the user's pointer when they're scrubbing.
   // Drives the crosshair + tooltip in the chart overlay.
   int? _hoverIndex;
-  // Polls the candle provider every 30s while the market is open so the
-  // last visible bar tracks live price action. Cancelled on dispose and
-  // when the market closes (we don't waste polls overnight or weekends).
+  // While this symbol's market trades, the candles are asked for again only
+  // when a new candle is due (every 5 min on 1D, 15 on 1W, an hour on 1M;
+  // never on the daily ranges, whose last candle the live price moves), or
+  // a minute after a failed or empty answer. Each ask is a broker call from
+  // a budget every user shares (75 a minute): asking every 30 s for every
+  // open chart used it all up at busy times, and then every chart came
+  // back empty. Between asks the live price draws the forming candle.
   Timer? _autoRefresh;
+
+  /// When the current range's candles were last asked for.
+  DateTime _askedAt = DateTime.now();
+
+  PriceChartArgs get _args => PriceChartArgs(
+        symbol: widget.symbol,
+        exchange: widget.exchange,
+        range: _range,
+      );
 
   @override
   void initState() {
@@ -150,18 +171,21 @@ class _PriceChartState extends ConsumerState<PriceChart> {
     _range = widget.initialRange ??
         (isMarketOpen(null, widget.exchange) ? ChartRange.d1 : ChartRange.m1);
     _autoRefresh = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!mounted) return;
-      if (!isMarketOpen(null, widget.exchange)) return;
-      ref.invalidate(
-        priceChartCandlesProvider(
-          PriceChartArgs(
-            symbol: widget.symbol,
-            exchange: widget.exchange,
-            range: _range,
-          ),
-        ),
-      );
+      if (!mounted || !isMarketOpen(null, widget.exchange)) return;
+      final current = ref.read(priceChartCandlesProvider(_args));
+      if (current.isLoading) return;
+      final failed = current.hasError || (current.value?.length ?? 0) < 2;
+      final every = failed ? const Duration(minutes: 1) : _range.candleStep;
+      if (every == null || DateTime.now().difference(_askedAt) < every) {
+        return;
+      }
+      _reload();
     });
+  }
+
+  void _reload() {
+    _askedAt = DateTime.now();
+    ref.invalidate(priceChartCandlesProvider(_args));
   }
 
   @override
@@ -171,7 +195,8 @@ class _PriceChartState extends ConsumerState<PriceChart> {
   }
 
   /// Folds the live LTP into the last (still-forming) candle so the chart's
-  /// right edge tracks the live price between reconcile polls. Only while the
+  /// right edge tracks the live price between asks, and starts the next
+  /// intraday candle from it once that one's time has come. Only while the
   /// market is open — a lingering last tick after close must not mutate the
   /// settled candle. Returns the list unchanged when there's nothing live.
   List<Candle> _withLiveTick(List<Candle> candles, double? liveLtp) {
@@ -181,6 +206,27 @@ class _PriceChartState extends ConsumerState<PriceChart> {
       return candles;
     }
     final last = candles.last;
+    final step = _range.candleStep;
+    if (step != null) {
+      final since = DateTime.now().difference(last.time);
+      // The last candle's time is up: a new one, from the live price, in
+      // the slot the clock is in now. Only within twelve candles of the
+      // last (never across a night or a holiday: the next ask settles that).
+      if (since >= step && since < step * 12) {
+        final start = last.time.add(step * (since.inSeconds ~/ step.inSeconds));
+        return [
+          ...candles,
+          Candle(
+            time: start,
+            open: last.close,
+            high: math.max(last.close, liveLtp),
+            low: math.min(last.close, liveLtp),
+            close: liveLtp,
+            volume: 0,
+          ),
+        ];
+      }
+    }
     final live = Candle(
       time: last.time,
       open: last.open,
@@ -256,11 +302,20 @@ class _PriceChartState extends ConsumerState<PriceChart> {
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Center(
-                child: Text(
-                  'Chart unavailable',
-                  style: TextStyle(
-                    color: scheme.onSurface.withValues(alpha: 0.6),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Chart unavailable',
+                      style: TextStyle(
+                        color: scheme.onSurface.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _reload,
+                      child: const Text('Try again'),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -329,7 +384,10 @@ class _PriceChartState extends ConsumerState<PriceChart> {
             Expanded(
               child: _RangeChips(
                 selected: _range,
-                onChanged: (r) => setState(() => _range = r),
+                onChanged: (r) => setState(() {
+                  _range = r;
+                  _askedAt = DateTime.now();
+                }),
               ),
             ),
             const SizedBox(width: 8),

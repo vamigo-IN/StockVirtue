@@ -7,6 +7,7 @@ import '../../../core/money_format.dart';
 import '../../../core/pnl.dart';
 import '../../../data/models/order.dart';
 import '../../../widgets/error_retry_view.dart';
+import '../../../widgets/fno_badge.dart';
 import '../../orders/orders_repository.dart';
 import '../../settings/screens/settings_screen.dart';
 import '../trade_summary.dart';
@@ -230,7 +231,12 @@ class _TradeRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  cash ? order.symbol : order.tradingsymbol,
+                  cash
+                      ? order.symbol
+                      : prettyContract(
+                          order.tradingsymbol,
+                          exchange: order.exchange,
+                        ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

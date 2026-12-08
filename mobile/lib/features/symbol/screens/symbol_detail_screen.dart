@@ -102,7 +102,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
   String get _displayName {
     if (_isEquityExchange) return companyNameFor(widget.symbol);
     final label = commodityLabelFor(widget.symbol);
-    final contract = prettyContract(_tradingsymbol);
+    final contract = prettyContract(_tradingsymbol, exchange: _exchange);
     return label != null ? '$label · ${contract.replaceFirst(widget.symbol.toUpperCase(), '').trim()}' : contract;
   }
 

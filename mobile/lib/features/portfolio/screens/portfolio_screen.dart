@@ -836,7 +836,7 @@ class _PositionTile extends ConsumerWidget {
     // "GOLDM 04 Dec FUT") instead of the bare underlying, so a Call/Put/
     // future holding reads clearly at a glance.
     final name = isFno
-        ? prettyContract(position.tradingsymbol)
+        ? prettyContract(position.tradingsymbol, exchange: position.exchange)
         : (position.companyName ?? companyNameFor(position.symbol));
     final kind = isFno ? fnoKind(position.tradingsymbol) : null;
     final ltp = live.ltp;

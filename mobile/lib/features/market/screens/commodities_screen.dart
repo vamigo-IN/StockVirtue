@@ -351,7 +351,7 @@ class _CommodityTile extends ConsumerWidget {
                     Text(c.label, style: t.titleMedium),
                     const SizedBox(height: 2),
                     Text(
-                      prettyContract(c.tradingsymbol),
+                      prettyContract(c.tradingsymbol, exchange: c.exchange),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.bodySmall,
