@@ -1,20 +1,30 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../privacy/privacy_repository.dart';
 import '../../privacy/widgets/consent_box.dart';
 import '../auth_controller.dart';
 import '../auth_errors.dart';
 import '../auth_repository.dart';
+import '../widgets/auth_ui.dart';
+import '../widgets/new_account_sheet.dart';
 import 'email_verify_screen.dart';
 import 'forgot_password_screen.dart';
 import 'phone_screen.dart';
 
-/// Entry auth screen. Email/password is server-managed (with email-OTP
-/// verification); Google and Phone go through Firebase. The phone option is
-/// gated on the admin-controlled `mobileOtpEnabled` flag from /auth/config.
+/// Where the sign-in screen is: choosing a way in, or the email form.
+enum _Stage { choose, signIn, signUp }
+
+/// The entry screen. Google first, then email, then phone (while the
+/// admin's `mobileOtpEnabled` switch is on). Email opens its form, to sign
+/// in, or, from "Don't have an account? Sign up", to create an account.
+///
+/// Consent is asked once, when an account is created: on the email sign-up
+/// form (the 18+ agreement, required; analytics, optional), or on the
+/// new-account sheet when a Google or phone sign-in turns out to be new
+/// ([SignUpConsentNeeded]). Signing in asks nothing. An existing account
+/// that never agreed meets the privacy notice after signing in.
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
@@ -27,15 +37,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _referral = TextEditingController();
-  bool _isSignUp = false;
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+  final _referralFocus = FocusNode();
+
+  /// The agreement panel, scrolled into view when it needs a tick.
+  final _consentKey = GlobalKey();
+
+  _Stage _stage = _Stage.choose;
   bool _busy = false;
   bool _googleBusy = false;
   bool _obscure = true;
+
+  /// Sign-up: the referral field, behind "Have a referral code?".
+  bool _showReferral = false;
+
+  /// A problem with the attempt as a whole (the server's answer, the
+  /// agreement). Field problems show under their field instead.
   String? _error;
-  /// "18 or older, and I agree": needed to create an account, by email,
-  /// Google or phone (DPDP Act 2023: consent before any processing).
+  String? _emailError;
+  String? _passwordError;
+
+  /// "Did you mean name@gmail.com?", after the email field is left.
+  String? _emailFix;
+
+  /// "18 or older, and I agree": needed to create an account (DPDP Act
+  /// 2023: consent before any processing). Asked on the sign-up form only.
   bool _consent = false;
   bool _consentNudge = false;
+  bool _analyticsConsent = false;
 
   // One-shot staggered entrance; one looping controller for the live
   // background (drifting glow + oscillating candles).
@@ -47,12 +77,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     super.initState();
     _entrance = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1150),
+      duration: const Duration(milliseconds: 1100),
     )..forward();
     _ambient = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 14),
-    )..repeat();
+    );
+    _emailFocus.addListener(_checkEmail);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // "Remove animations" in the phone's settings: a still backdrop and no
+    // entrance. Otherwise the backdrop drifts.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _ambient.stop();
+      _entrance.value = 1;
+    } else if (!_ambient.isAnimating) {
+      _ambient.repeat();
+    }
   }
 
   @override
@@ -62,7 +106,54 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     _email.dispose();
     _password.dispose();
     _referral.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
+    _referralFocus.dispose();
     super.dispose();
+  }
+
+  bool get _signingUp => _stage == _Stage.signUp;
+
+  /// Shows "Did you mean …?" when the address just left looks mistyped.
+  void _checkEmail() {
+    if (_emailFocus.hasFocus || !mounted) return;
+    final fix = emailTypoFix(_email.text.trim());
+    if (fix != _emailFix) setState(() => _emailFix = fix);
+  }
+
+  void _useEmailFix() {
+    final fix = _emailFix;
+    if (fix == null) return;
+    _email.value = TextEditingValue(
+      text: fix,
+      selection: TextSelection.collapsed(offset: fix.length),
+    );
+    setState(() {
+      _emailFix = null;
+      _emailError = null;
+    });
+  }
+
+  /// Moves between choosing a way in and the email form. Opening the form
+  /// goes straight to its first empty field.
+  void _go(_Stage stage) {
+    if (stage == _stage) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _stage = stage;
+      _error = null;
+      _emailError = null;
+      _passwordError = null;
+    });
+    if (stage == _Stage.choose) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _stage != stage) return;
+      (_email.text.trim().isEmpty ? _emailFocus : _passwordFocus)
+          .requestFocus();
+    });
   }
 
   void _setConsent(bool v) {
@@ -74,6 +165,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         if (_error == _consentMessage || _error == _refusal) _error = null;
       }
     });
+  }
+
+  void _setAnalyticsConsent(bool v) {
+    ref.read(authControllerProvider.notifier).analyticsConsent = v;
+    setState(() => _analyticsConsent = v);
   }
 
   /// The server's words when it refused the agreement (428 consent_required
@@ -92,6 +188,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       _refusal = refusal.message;
       _error = refusal.message;
     });
+    _revealConsent();
   }
 
   static const _consentMessage =
@@ -104,34 +201,72 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       _consentNudge = true;
       _error = _consentMessage;
     });
+    HapticFeedback.mediumImpact();
+    _revealConsent();
     return false;
   }
 
-  void _toVerify(String email) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => EmailVerifyScreen(email: email)),
-    );
+  /// Brings the agreement panel into view (it can be below the fold).
+  void _revealConsent() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _consentKey.currentContext;
+      if (ctx == null || !mounted) return;
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+        alignment: 0.4,
+      );
+    });
   }
+
+  void _openReferral() {
+    setState(() => _showReferral = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _referralFocus.requestFocus();
+    });
+  }
+
+  void _toVerify(String email) {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => EmailVerifyScreen(email: email)));
+  }
+
+  static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
   Future<void> _submitEmail() async {
     final email = _email.text.trim();
     final password = _password.text;
-    if (email.isEmpty || !email.contains('@')) {
-      setState(() => _error = 'Enter a valid email address.');
+    final emailError = email.isEmpty
+        ? 'Enter your email address.'
+        : _emailPattern.hasMatch(email)
+        ? null
+        : 'Enter a valid email address.';
+    final passwordError = password.isEmpty
+        ? 'Enter your password.'
+        : password.length < 6
+        ? 'Password must be at least 6 characters.'
+        : null;
+    if (emailError != null || passwordError != null) {
+      setState(() {
+        _emailError = emailError;
+        _passwordError = passwordError;
+        _error = null;
+      });
+      HapticFeedback.mediumImpact();
+      (emailError != null ? _emailFocus : _passwordFocus).requestFocus();
       return;
     }
-    if (password.length < 6) {
-      setState(() => _error = 'Password must be at least 6 characters.');
-      return;
-    }
-    if (_isSignUp && !_requireConsent()) return;
+    if (_signingUp && !_requireConsent()) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
       final controller = ref.read(authControllerProvider.notifier);
-      if (_isSignUp) {
+      if (_signingUp) {
         // Stash any referral code now; it's redeemed at profile-completion
         // once the account exists and is authenticated.
         final code = _referral.text.trim().toUpperCase();
@@ -141,13 +276,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         if (!mounted) return;
         _toVerify(email);
       } else {
-        final needsVerification =
-            await controller.loginWithEmail(email, password);
+        final needsVerification = await controller.loginWithEmail(
+          email,
+          password,
+        );
         if (!mounted) return;
         if (needsVerification) {
           _toVerify(email);
         }
-        // Otherwise we're signed in and the AuthGate routes us onward.
+        // Otherwise we're signed in and the AuthGate routes us onward (the
+        // AutofillGroup then offers to save the password).
       }
     } catch (e) {
       if (mounted) setState(() => _error = friendlyAuthError(e));
@@ -157,16 +295,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   }
 
   Future<void> _signInWithGoogle() async {
-    // Google sign-in creates the account the first time.
-    if (!_requireConsent()) return;
     setState(() {
       _googleBusy = true;
       _error = null;
     });
     try {
-      // Signed in: the AuthGate routes onward. Cancelled or failed: it
-      // throws, and the reason shows here.
+      // Signed in: the AuthGate routes onward.
       await ref.read(authControllerProvider.notifier).signInWithGoogle();
+    } on SignInCancelled {
+      // They closed Google's account picker: nothing to say.
+    } on SignUpConsentNeeded {
+      // A Google account new to StockVirtue: agree once, and it's created.
+      if (mounted) await askToCreateAccount(context, ref);
     } catch (e) {
       if (mounted) setState(() => _error = friendlyAuthError(e));
     } finally {
@@ -175,10 +315,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   }
 
   void _goToPhone() {
-    if (!_requireConsent()) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const PhoneScreen()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const PhoneScreen()));
   }
 
   void _goToForgotPassword() {
@@ -189,618 +328,688 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     );
   }
 
-  /// Staggered fade + rise for the card's children, keyed by [index].
+  /// Staggered fade + rise for the page's pieces, keyed by [index]. The curve
+  /// is applied by hand: a CurvedAnimation made here would add a listener to
+  /// [_entrance] on every rebuild (and the form rebuilds as people type).
   Widget _reveal(int index, Widget child) {
-    final start = (0.15 + index * 0.07).clamp(0.0, 0.75);
-    final anim = CurvedAnimation(
-      parent: _entrance,
-      curve: Interval(start, (start + 0.45).clamp(0.0, 1.0),
-          curve: Curves.easeOutCubic),
+    final start = (0.12 + index * 0.1).clamp(0.0, 0.7);
+    final curve = Interval(
+      start,
+      (start + 0.45).clamp(0.0, 1.0),
+      curve: Curves.easeOutCubic,
     );
     return AnimatedBuilder(
-      animation: anim,
-      builder: (_, c) => Opacity(
-        opacity: anim.value.clamp(0.0, 1.0),
-        child: Transform.translate(
-          offset: Offset(0, (1 - anim.value) * 22),
-          child: c,
-        ),
-      ),
+      animation: _entrance,
+      builder: (_, c) {
+        final v = curve.transform(_entrance.value);
+        return Opacity(
+          opacity: v.clamp(0.0, 1.0),
+          child: Transform.translate(offset: Offset(0, (1 - v) * 18), child: c),
+        );
+      },
       child: child,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    // Also for refusals met on the phone screens pushed above this one.
     ref.listen<ConsentRefusal?>(
       consentRefusalProvider,
       (_, refusal) => _onConsentRefused(refusal),
     );
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
+    final muted = scheme.onSurface.withValues(alpha: 0.65);
     final busy = _busy || _googleBusy;
-    final showPhone = ref.watch(authConfigProvider).maybeWhen(
-          data: (c) => c.mobileOtpEnabled,
-          orElse: () => false,
-        );
+    final showPhone = ref
+        .watch(authConfigProvider)
+        .maybeWhen(data: (c) => c.mobileOtpEnabled, orElse: () => false);
+    final last = ref.watch(lastSignInProvider).value;
+    final still = MediaQuery.disableAnimationsOf(context);
+    final size = MediaQuery.sizeOf(context);
+    // Room for a bigger logo (not on small phones), and for the highlights
+    // where they also fit on one line.
+    final roomy = size.height >= 780;
+    final choosing = _stage == _Stage.choose;
+    final showHighlights = choosing && roomy && size.width >= 380;
+    final motion = Duration(milliseconds: still ? 0 : 280);
 
-    final fields = <Widget>[
-      _Logo(entrance: _entrance, scheme: scheme),
-      const SizedBox(height: 20),
-      Text(
-        'StockVirtue',
-        textAlign: TextAlign.center,
-        style: theme.textTheme.headlineMedium?.copyWith(
-          fontWeight: FontWeight.w900,
-          letterSpacing: -0.5,
+    final hero = Column(
+      children: [
+        // The logo pops in, and shrinks while the email form is open.
+        AnimatedBuilder(
+          animation: _entrance,
+          builder: (_, c) => Transform.scale(
+            scale: 0.7 + 0.3 * _logoPop.transform(_entrance.value),
+            child: c,
+          ),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: choosing ? (roomy ? 96 : 80) : 60),
+            duration: motion,
+            curve: Curves.easeOutCubic,
+            builder: (_, s, _) => AuthLogo(size: s),
+          ),
         ),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        'Trade Indian markets with ₹10,00,000 of virtual money.',
-        textAlign: TextAlign.center,
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: scheme.onSurface.withValues(alpha: 0.6),
+        const SizedBox(height: 12),
+        Text(
+          'StockVirtue',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w900,
+            letterSpacing: -0.4,
+          ),
         ),
+        AnimatedSize(
+          duration: motion,
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: !choosing
+              ? const SizedBox(width: double.infinity)
+              : Column(
+                  children: [
+                    const SizedBox(height: 4),
+                    Text(
+                      // Two even lines rather than one long one and a
+                      // stray word.
+                      'Trade Indian markets with\n₹10,00,000 of virtual money.',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+                    ),
+                    if (showHighlights)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 14),
+                        child: _Highlights(),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+
+    final content = switch (_stage) {
+      _Stage.choose => _choose(theme, muted, busy, showPhone, last),
+      _Stage.signIn || _Stage.signUp => _emailForm(theme, muted, busy),
+    };
+
+    final card = AuthCard(
+      // The new step fades and rises in; it lays out at once, so nothing
+      // under a finger moves out of reach mid-animation.
+      child: TweenAnimationBuilder<double>(
+        key: ValueKey(_stage),
+        tween: Tween(begin: still ? 1 : 0, end: 1),
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        builder: (_, v, child) => Opacity(
+          opacity: v,
+          child: Transform.translate(
+            offset: Offset(0, (1 - v) * 10),
+            child: child,
+          ),
+        ),
+        child: content,
       ),
-      const SizedBox(height: 24),
-      _GlassCard(
-        dark: dark,
-        scheme: scheme,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    );
+
+    final pieces = <Widget>[
+      hero,
+      Padding(
+        padding: EdgeInsets.only(top: roomy ? 22 : 16),
+        child: card,
+      ),
+      const _Footer(),
+    ];
+
+    return PopScope(
+      // Back from the email form returns to the ways in.
+      canPop: choosing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !busy) _go(_Stage.choose);
+      },
+      child: Scaffold(
+        body: Stack(
           children: [
-            _ModeToggle(
-              isSignUp: _isSignUp,
-              onChanged: busy
-                  ? null
-                  : (v) => setState(() {
-                        _isSignUp = v;
-                        _error = null;
-                      }),
+            // Live, drifting glow + candlestick backdrop, on its own layer
+            // so its frames don't repaint the form.
+            Positioned.fill(
+              child: RepaintBoundary(child: AuthBackdrop(ambient: _ambient)),
             ),
-            const SizedBox(height: 20),
-            TextField(
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              textInputAction: TextInputAction.next,
-              enabled: !busy,
-              decoration: const InputDecoration(
-                labelText: 'Email',
-                prefixIcon: Icon(Icons.mail_outline),
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _password,
-              obscureText: _obscure,
-              autofillHints: const [AutofillHints.password],
-              textInputAction:
-                  _isSignUp ? TextInputAction.next : TextInputAction.done,
-              enabled: !busy,
-              onSubmitted: (_) => busy || _isSignUp ? null : _submitEmail(),
-              decoration: InputDecoration(
-                labelText: 'Password',
-                prefixIcon: const Icon(Icons.lock_outline),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    _obscure ? Icons.visibility_off : Icons.visibility,
-                  ),
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                ),
-              ),
-            ),
-            // Referral code — sign-up only; redeemed after the account is
-            // created (carried through to the complete-profile step).
-            if (_isSignUp) ...[
-              const SizedBox(height: 14),
-              TextField(
-                controller: _referral,
-                enabled: !busy,
-                textCapitalization: TextCapitalization.characters,
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(
-                    RegExp(r'[A-Za-z0-9\-]'),
-                  ),
-                  _UpperCaseFormatter(),
-                ],
-                decoration: const InputDecoration(
-                  labelText: 'Referral code (optional)',
-                  hintText: 'SV-XXXXXX',
-                  prefixIcon: Icon(Icons.card_giftcard_outlined),
-                  helperText: 'Got a friend’s code? Add it for a bonus.',
-                ),
-              ),
-            ],
-            if (!_isSignUp)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: busy ? null : _goToForgotPassword,
-                  child: const Text('Forgot password?'),
-                ),
-              ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
-              child: _error == null
-                  ? const SizedBox(width: double.infinity)
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 14),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.redAccent.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: Colors.redAccent.withValues(alpha: 0.3),
-                          ),
-                        ),
-                        child: Row(
+            // A tap outside the fields puts the keyboard away.
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+              child: SafeArea(
+                child: Center(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
+                      child: RepaintBoundary(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const Icon(
-                              Icons.error_outline,
-                              color: Colors.redAccent,
-                              size: 18,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _error!,
-                                style: const TextStyle(
-                                  color: Colors.redAccent,
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            ),
+                            for (var i = 0; i < pieces.length; i++)
+                              _reveal(i, pieces[i]),
                           ],
                         ),
                       ),
                     ),
-            ),
-            const SizedBox(height: 12),
-            ConsentBox(
-              value: _consent,
-              onChanged: _setConsent,
-              enabled: !busy,
-              highlight: _consentNudge,
-            ),
-            SizedBox(height: _isSignUp ? 12 : 8),
-            _PrimaryButton(
-              scheme: scheme,
-              busy: _busy,
-              label: _isSignUp ? 'Create account' : 'Sign in',
-              onPressed: busy ? null : _submitEmail,
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                const Expanded(child: Divider()),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Text(
-                    'or',
-                    style: TextStyle(
-                      color: scheme.onSurface.withValues(alpha: 0.5),
-                    ),
                   ),
                 ),
-                const Expanded(child: Divider()),
-              ],
-            ),
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              icon: _googleBusy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.account_circle_outlined, size: 20),
-              label: const Text('Continue with Google'),
-              onPressed: busy ? null : _signInWithGoogle,
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                side: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.6),
-                ),
-                textStyle: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
-            if (showPhone) ...[
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.phone_outlined, size: 20),
-                label: const Text('Continue with phone number'),
-                onPressed: busy ? null : _goToPhone,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  side: BorderSide(
-                    color: scheme.outlineVariant.withValues(alpha: 0.6),
-                  ),
-                  textStyle: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
           ],
         ),
       ),
-    ];
-
-    return Scaffold(
-      body: Stack(
-        children: [
-          // Live, drifting glow + candlestick backdrop.
-          Positioned.fill(
-            child: _AnimatedBackground(ambient: _ambient, scheme: scheme),
-          ),
-          SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 28, 24, 32),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < fields.length; i++)
-                        _reveal(i, fields[i]),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
-}
 
-/// Logo tile with a soft primary glow and a gentle looping breathe.
-class _Logo extends StatelessWidget {
-  const _Logo({required this.entrance, required this.scheme});
-  final AnimationController entrance;
-  final ColorScheme scheme;
+  static const _logoPop = Interval(0.0, 0.5, curve: Curves.easeOutBack);
 
-  @override
-  Widget build(BuildContext context) {
-    final pop = CurvedAnimation(
-      parent: entrance,
-      curve: const Interval(0.0, 0.5, curve: Curves.easeOutBack),
-    );
-    return Center(
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 0.7, end: 1.0).animate(pop),
-        // The SV tile carries its own rounded shape and neon glow (on a
-        // transparent canvas), so it isn't clipped — clipping would cut into
-        // the glow. A soft primary halo sits behind it.
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(32),
-            boxShadow: [
-              BoxShadow(
-                color: scheme.primary.withValues(alpha: 0.28),
-                blurRadius: 48,
-                spreadRadius: -14,
-              ),
-            ],
-          ),
-          child: Image.asset(
-            'assets/brand/logo.png',
-            width: 120,
-            height: 120,
-            filterQuality: FilterQuality.medium,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Translucent, softly-glowing card that floats the form above the backdrop.
-class _GlassCard extends StatelessWidget {
-  const _GlassCard({
-    required this.child,
-    required this.dark,
-    required this.scheme,
-  });
-  final Widget child;
-  final bool dark;
-  final ColorScheme scheme;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
-      decoration: BoxDecoration(
-        color: scheme.surface.withValues(alpha: dark ? 0.66 : 0.82),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.16),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.4 : 0.08),
-            blurRadius: 30,
-            spreadRadius: -6,
-            offset: const Offset(0, 14),
-          ),
-        ],
-      ),
-      child: child,
-    );
-  }
-}
-
-/// Filled primary CTA with a subtle brand gradient + glow.
-class _PrimaryButton extends StatelessWidget {
-  const _PrimaryButton({
-    required this.scheme,
-    required this.busy,
-    required this.label,
-    required this.onPressed,
-  });
-  final ColorScheme scheme;
-  final bool busy;
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: onPressed == null
-            ? null
-            : LinearGradient(
-                colors: [scheme.primary, scheme.tertiary],
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-              ),
-        boxShadow: onPressed == null
-            ? null
-            : [
-                BoxShadow(
-                  color: scheme.primary.withValues(alpha: 0.4),
-                  blurRadius: 22,
-                  spreadRadius: -6,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-      ),
-      child: FilledButton(
-        onPressed: onPressed,
-        style: FilledButton.styleFrom(
-          backgroundColor:
-              onPressed == null ? null : Colors.transparent,
-          foregroundColor: scheme.onPrimary,
-          shadowColor: Colors.transparent,
-          minimumSize: const Size.fromHeight(54),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          textStyle: const TextStyle(
+  /// The ways in: Google, email, phone; and the way to a new account.
+  Widget _choose(
+    ThemeData theme,
+    Color muted,
+    bool busy,
+    bool showPhone,
+    String? last,
+  ) {
+    String? lastUsed(String method) => last == method ? 'Last used' : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          last == null ? 'Welcome' : 'Welcome back',
+          style: theme.textTheme.titleLarge?.copyWith(
             fontWeight: FontWeight.w800,
-            fontSize: 15,
           ),
         ),
-        child: busy
-            ? const SizedBox(
-                height: 20,
-                width: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Text(label),
-      ),
+        const SizedBox(height: 2),
+        Text(
+          last == null
+              ? 'Sign in or create your account.'
+              : 'Sign in the way you did before.',
+          style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+        ),
+        const SizedBox(height: 18),
+        AuthPrimaryButton(
+          icon: Icons.account_circle_outlined,
+          label: 'Continue with Google',
+          loading: _googleBusy,
+          badge: lastUsed('google'),
+          onPressed: busy ? null : _signInWithGoogle,
+        ),
+        const SizedBox(height: 12),
+        AuthOptionButton(
+          icon: Icons.mail_outline_rounded,
+          label: 'Continue with email',
+          badge: lastUsed('email'),
+          onPressed: busy ? null : () => _go(_Stage.signIn),
+        ),
+        if (showPhone) ...[
+          const SizedBox(height: 12),
+          AuthOptionButton(
+            icon: Icons.phone_iphone_rounded,
+            label: 'Continue with phone number',
+            badge: lastUsed('phone'),
+            onPressed: busy ? null : _goToPhone,
+          ),
+        ],
+        _errorArea(),
+        const SizedBox(height: 10),
+        _SwitchLine(
+          question: 'Don’t have an account?',
+          action: 'Sign up',
+          onTap: busy ? null : () => _go(_Stage.signUp),
+        ),
+      ],
     );
   }
-}
 
-/// Full-screen animated backdrop: two drifting glow orbs over a soft gradient,
-/// with a faint oscillating candlestick strip along the bottom — a quiet nod
-/// to the live markets behind the sign-in.
-class _AnimatedBackground extends StatelessWidget {
-  const _AnimatedBackground({required this.ambient, required this.scheme});
-  final AnimationController ambient;
-  final ColorScheme scheme;
+  /// The email form: signing in, or creating an account.
+  Widget _emailForm(ThemeData theme, Color muted, bool busy) {
+    final signUp = _signingUp;
+    // The agreement's own messages show by the box, not up here.
+    final consentError =
+        _error != null && (_error == _consentMessage || _error == _refusal);
 
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: ambient,
-      builder: (context, _) {
-        final t = ambient.value * 2 * math.pi;
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                Color.alphaBlend(
-                  scheme.primary.withValues(alpha: 0.06),
-                  scheme.surface,
-                ),
-                scheme.surface,
-                Color.alphaBlend(
-                  scheme.tertiary.withValues(alpha: 0.06),
-                  scheme.surface,
-                ),
-              ],
-            ),
+    final emailField = TextField(
+      controller: _email,
+      focusNode: _emailFocus,
+      keyboardType: TextInputType.emailAddress,
+      autofillHints: const [AutofillHints.email],
+      autocorrect: false,
+      textInputAction: TextInputAction.next,
+      enabled: !busy,
+      onChanged: (_) {
+        if (_emailError != null || _emailFix != null) {
+          setState(() {
+            _emailError = null;
+            _emailFix = null;
+          });
+        }
+      },
+      onSubmitted: (_) => _passwordFocus.requestFocus(),
+      decoration: InputDecoration(
+        labelText: 'Email',
+        prefixIcon: const Icon(Icons.mail_outline_rounded),
+        errorText: _emailError,
+      ),
+    );
+
+    final passwordField = TextField(
+      controller: _password,
+      focusNode: _passwordFocus,
+      obscureText: _obscure,
+      autofillHints: [
+        signUp ? AutofillHints.newPassword : AutofillHints.password,
+      ],
+      textInputAction: TextInputAction.done,
+      enabled: !busy,
+      // Also redraws the strength meter.
+      onChanged: (_) => setState(() => _passwordError = null),
+      onSubmitted: (_) => busy ? null : _submitEmail(),
+      decoration: InputDecoration(
+        labelText: 'Password',
+        prefixIcon: const Icon(Icons.lock_outline_rounded),
+        errorText: _passwordError,
+        suffixIcon: IconButton(
+          tooltip: _obscure ? 'Show password' : 'Hide password',
+          icon: Icon(
+            _obscure
+                ? Icons.visibility_off_outlined
+                : Icons.visibility_outlined,
           ),
-          child: Stack(
+          onPressed: () => setState(() => _obscure = !_obscure),
+        ),
+      ),
+    );
+
+    final fix = _emailFix;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _FormHeader(
+          title: signUp ? 'Create your account' : 'Sign in with email',
+          onBack: busy ? null : () => _go(_Stage.choose),
+        ),
+        const SizedBox(height: 14),
+        AutofillGroup(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _orb(
-                align: Alignment(0.7 * math.sin(t), -0.75 + 0.12 * math.cos(t)),
-                color: scheme.primary,
-                size: 320,
-              ),
-              _orb(
-                align:
-                    Alignment(-0.7 * math.cos(t * 0.8), 0.5 + 0.15 * math.sin(t)),
-                color: scheme.tertiary,
-                size: 280,
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 150,
-                child: CustomPaint(
-                  painter: _CandlesPainter(
-                    phase: t,
-                    up: scheme.primary.withValues(alpha: 0.14),
-                    down: scheme.tertiary.withValues(alpha: 0.12),
+              emailField,
+              if (fix != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: busy ? null : _useEmailFix,
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                    label: Text.rich(
+                      TextSpan(
+                        children: [
+                          const TextSpan(text: 'Did you mean '),
+                          TextSpan(
+                            text: fix,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          const TextSpan(text: '?'),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              const SizedBox(height: 12),
+              passwordField,
             ],
           ),
-        );
-      },
-    );
-  }
-
-  Widget _orb({
-    required Alignment align,
-    required Color color,
-    required double size,
-  }) {
-    return Align(
-      alignment: align,
-      child: IgnorePointer(
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: RadialGradient(
-              colors: [
-                color.withValues(alpha: 0.20),
-                color.withValues(alpha: 0.0),
-              ],
+        ),
+        if (signUp) ...[
+          const SizedBox(height: 10),
+          PasswordStrengthMeter(password: _password.text),
+          const SizedBox(height: 4),
+          _referralPart(busy),
+        ] else
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: busy ? null : _goToForgotPassword,
+              child: const Text('Forgot password?'),
             ),
           ),
+        if (!consentError) _errorArea(),
+        if (signUp) ...[
+          const SizedBox(height: 12),
+          KeyedSubtree(
+            key: _consentKey,
+            child: _ConsentPanel(
+              error: consentError ? _error : null,
+              agreement: ConsentBox(
+                value: _consent,
+                onChanged: _setConsent,
+                enabled: !busy,
+                highlight: _consentNudge,
+              ),
+              optional: AnalyticsConsentBox(
+                value: _analyticsConsent,
+                onChanged: _setAnalyticsConsent,
+                enabled: !busy,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ] else
+          const SizedBox(height: 4),
+        AuthPrimaryButton(
+          label: signUp ? 'Create account' : 'Sign in',
+          loading: _busy,
+          onPressed: busy ? null : _submitEmail,
         ),
-      ),
+        const SizedBox(height: 10),
+        signUp
+            ? _SwitchLine(
+                question: 'Already have an account?',
+                action: 'Sign in',
+                onTap: busy ? null : () => _go(_Stage.signIn),
+              )
+            : _SwitchLine(
+                question: 'Don’t have an account?',
+                action: 'Sign up',
+                onTap: busy ? null : () => _go(_Stage.signUp),
+              ),
+      ],
     );
   }
-}
 
-/// A subtle row of candlesticks whose heights breathe with [phase].
-class _CandlesPainter extends CustomPainter {
-  _CandlesPainter({required this.phase, required this.up, required this.down});
-  final double phase;
-  final Color up;
-  final Color down;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const count = 16;
-    final slot = size.width / count;
-    final bodyW = slot * 0.38;
-    for (var i = 0; i < count; i++) {
-      final cx = slot * (i + 0.5);
-      // Deterministic per-candle oscillation.
-      final wave = math.sin(phase + i * 0.7);
-      final wave2 = math.cos(phase * 0.6 + i * 1.3);
-      final h = 26 + 34 * (0.5 + 0.5 * wave);
-      final mid = size.height - 30 - 18 * (0.5 + 0.5 * wave2);
-      final rising = wave >= 0;
-      final paint = Paint()..color = rising ? up : down;
-      final wickPaint = Paint()
-        ..color = (rising ? up : down)
-        ..strokeWidth = 1.4;
-      // Wick.
-      canvas.drawLine(
-        Offset(cx, mid - h / 2 - 8),
-        Offset(cx, mid + h / 2 + 8),
-        wickPaint,
-      );
-      // Body.
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(cx, mid), width: bodyW, height: h),
-          const Radius.circular(2),
+  /// Referral code: creating an account only; redeemed after the account
+  /// exists (carried through to the complete-profile step).
+  Widget _referralPart(bool busy) {
+    if (!_showReferral && _referral.text.isEmpty) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: busy ? null : _openReferral,
+          icon: const Icon(Icons.card_giftcard_outlined, size: 18),
+          label: const Text('Have a referral code?'),
         ),
-        paint,
       );
     }
-  }
-
-  @override
-  bool shouldRepaint(_CandlesPainter old) => old.phase != phase;
-}
-
-/// Segmented Sign in / Sign up switch. Two equal halves keep it within bounds
-/// even at large text scales.
-class _ModeToggle extends StatelessWidget {
-  const _ModeToggle({required this.isSignUp, required this.onChanged});
-  final bool isSignUp;
-  final ValueChanged<bool>? onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          _seg(context, 'Sign in', !isSignUp, () => onChanged?.call(false)),
-          _seg(context, 'Sign up', isSignUp, () => onChanged?.call(true)),
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: TextField(
+        controller: _referral,
+        focusNode: _referralFocus,
+        enabled: !busy,
+        textCapitalization: TextCapitalization.characters,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => busy ? null : _submitEmail(),
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\-]')),
+          _UpperCaseFormatter(),
         ],
+        decoration: const InputDecoration(
+          labelText: 'Referral code (optional)',
+          hintText: 'SV-XXXXXX',
+          prefixIcon: Icon(Icons.card_giftcard_outlined),
+          helperText: 'Got a friend’s code? Add it for a bonus.',
+        ),
       ),
     );
   }
 
-  Widget _seg(
-    BuildContext context,
-    String label,
-    bool selected,
-    VoidCallback onTap,
-  ) {
-    final scheme = Theme.of(context).colorScheme;
-    return Expanded(
-      child: GestureDetector(
-        onTap: onChanged == null ? null : onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? scheme.primary : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-          ),
+  Widget _errorArea() {
+    final error = _error;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+      alignment: Alignment.topCenter,
+      child: error == null
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 4),
+              child: AuthErrorNote(message: error),
+            ),
+    );
+  }
+}
+
+/// The email form's title, with the way back to the other ways in.
+class _FormHeader extends StatelessWidget {
+  const _FormHeader({required this.title, required this.onBack});
+  final String title;
+  final VoidCallback? onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        IconButton(
+          onPressed: onBack,
+          tooltip: 'Other ways to sign in',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        const SizedBox(width: 2),
+        Expanded(
           child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
+            title,
+            style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.w800,
-              fontSize: 14,
-              color: selected
-                  ? scheme.onPrimary
-                  : scheme.onSurface.withValues(alpha: 0.7),
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// "Don't have an account? Sign up", and the other way round.
+class _SwitchLine extends StatelessWidget {
+  const _SwitchLine({
+    required this.question,
+    required this.action,
+    required this.onTap,
+  });
+  final String question;
+  final String action;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          question,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+          ),
+        ),
+        TextButton(
+          onPressed: onTap,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            textStyle: theme.textTheme.labelLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          child: Text(action),
+        ),
+      ],
+    );
+  }
+}
+
+/// What's inside, a word or two each: under the tagline on roomy screens
+/// (the tagline already says the money is virtual).
+class _Highlights extends StatelessWidget {
+  const _Highlights();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        _Chip(icon: Icons.show_chart_rounded, label: 'Live prices'),
+        _Chip(icon: Icons.emoji_events_outlined, label: 'Leaderboards'),
+        _Chip(icon: Icons.school_outlined, label: 'Lessons'),
+      ],
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(
+          alpha: dark ? 0.45 : 0.75,
+        ),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.18)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: scheme.primary),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface.withValues(alpha: 0.8),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The agreement and the optional analytics box on a soft panel. The
+/// agreement's own message shows right under it, above the optional box.
+class _ConsentPanel extends StatelessWidget {
+  const _ConsentPanel({
+    required this.agreement,
+    required this.optional,
+    this.error,
+  });
+  final Widget agreement;
+  final Widget optional;
+  final String? error;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(
+          alpha: dark ? 0.28 : 0.5,
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          agreement,
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            alignment: Alignment.topCenter,
+            child: error == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 4, 2, 4),
+                    child: AuthErrorNote(message: error!),
+                  ),
+          ),
+          optional,
+        ],
+      ),
+    );
+  }
+}
+
+/// Under the card: what kind of app this is, and the papers.
+class _Footer extends StatelessWidget {
+  const _Footer();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurface.withValues(alpha: 0.55);
+    final link = TextButton.styleFrom(
+      foregroundColor: muted,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      textStyle: theme.textTheme.labelMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        children: [
+          // The icon rides in the text, so it stays by the first word when
+          // the line wraps.
+          Text.rich(
+            TextSpan(
+              children: [
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Icon(
+                      Icons.verified_user_outlined,
+                      size: 14,
+                      color: muted,
+                    ),
+                  ),
+                ),
+                const TextSpan(
+                  text: 'Practice only: orders are never sent to an exchange.',
+                ),
+              ],
+            ),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(color: muted),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton(
+                style: link,
+                onPressed: () => openWebPage(context, privacyNoticeUrl),
+                child: const Text('Privacy notice'),
+              ),
+              Text('·', style: TextStyle(color: muted)),
+              TextButton(
+                style: link,
+                onPressed: () => openWebPage(context, termsUrl),
+                child: const Text('Terms of use'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

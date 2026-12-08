@@ -138,3 +138,47 @@ class _ConsentBoxState extends State<ConsentBox> {
     );
   }
 }
+
+/// Optional app analytics consent checkbox, unticked by default (DPDP Act 2023).
+class AnalyticsConsentBox extends StatelessWidget {
+  const AnalyticsConsentBox({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Checkbox(
+          value: value,
+          onChanged: enabled ? (v) => onChanged(v ?? false) : null,
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 12, right: 4),
+            child: GestureDetector(
+              onTap: enabled ? () => onChanged(!value) : null,
+              child: Text(
+                'Help improve StockVirtue with anonymous app analytics (optional). No trade or personal data is shared.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.4,
+                  color: scheme.onSurface.withValues(alpha: 0.75),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -9,6 +10,7 @@ import '../../core/analytics.dart';
 import '../../core/firebase_init.dart';
 import '../../core/local_data.dart';
 import '../../core/notice_events.dart';
+import '../../core/secure_storage.dart';
 import '../../data/auth_storage.dart';
 import '../../data/models/user.dart';
 import '../bookmarks/bookmarks_storage.dart';
@@ -63,37 +65,141 @@ final consentRefusalProvider =
   ConsentRefusalNotifier.new,
 );
 
+/// 428 `consent_required`: the sign-in would create a new account, and no
+/// agreement came with it. The server created nothing.
+bool isConsentRequired(Object? error) =>
+    error is DioException && error.response?.statusCode == 428;
+
+/// The person closed Google's account picker. Not an error to show.
+class SignInCancelled implements Exception {
+  const SignInCancelled();
+
+  @override
+  String toString() => 'Sign-in cancelled.';
+}
+
+/// A Google or phone sign-in that would create a new account, held back
+/// until the person agrees (the server answered 428 `consent_required` and
+/// created nothing). The sign-in screens show the new-account sheet, which
+/// calls [AuthController.finishSignUp], or [AuthController.cancelSignUp]
+/// when the person backs out. Accounts that already exist never get here:
+/// they sign in, and meet the privacy notice after it if they still owe it.
+class SignUpConsentNeeded implements Exception {
+  const SignUpConsentNeeded(this.method);
+
+  /// 'google' or 'phone'.
+  final String method;
+
+  @override
+  String toString() =>
+      'Confirm you are 18 or older and agree to our privacy notice to '
+      'create your account.';
+}
+
+/// The method of the sign-in held for the agreement (see
+/// [SignUpConsentNeeded]), or null. The phone screens listen: Android can
+/// finish a phone sign-in by itself (it reads the SMS), with no screen
+/// waiting on a call to catch the exception.
+class PendingSignUpNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void hold(String method) => state = method;
+
+  void clear() => state = null;
+}
+
+final pendingSignUpProvider = NotifierProvider<PendingSignUpNotifier, String?>(
+  PendingSignUpNotifier.new,
+);
+
+/// How this phone last signed in: 'google', 'email' or 'phone' (null:
+/// never, or unreadable). The sign-in screen marks it "Last used", so a
+/// returning person takes the same way in, and so the same account. It
+/// names no one, so it stays after signing out.
+class LastSignInNotifier extends AsyncNotifier<String?> {
+  static const _key = 'stockvirtue.lastSignIn';
+
+  @override
+  Future<String?> build() async {
+    try {
+      return await appSecureStorage.read(key: _key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Never throws.
+  Future<void> remember(String method) async {
+    state = AsyncData<String?>(method);
+    try {
+      await appSecureStorage.write(key: _key, value: method);
+    } catch (_) {
+      // Storage unavailable: it only costs the hint.
+    }
+  }
+}
+
+final lastSignInProvider = AsyncNotifierProvider<LastSignInNotifier, String?>(
+  LastSignInNotifier.new,
+);
+
 class AuthController extends AsyncNotifier<AppUser?> {
   /// A referral code the user typed on the sign-up form. It can't be redeemed
   /// until they're authenticated, so we stash it here and the complete-profile
   /// step claims it once the account exists. Cleared after it's consumed.
   String? pendingReferralCode;
 
-  /// Ticked on the sign-in screen: "I'm 18 or older and I agree to the
+  /// Ticked on the sign-up form: "I'm 18 or older and I agree to the
   /// privacy notice and terms". Sent with sign-up so the server records the
   /// consent before the account exists (DPDP Act 2023 s.6).
   bool consentGiven = false;
 
-  /// The notice the person agreed to on the sign-in screen: the server's
-  /// current version, read afresh now (a version read earlier may be out of
-  /// date), trying twice. Null when the box isn't ticked or the notice can't
-  /// be read: never a version the app made up. An existing account signs in
-  /// anyway and meets the notice screen if it needs it; a new account gets
-  /// 428 `consent_required` in strict mode, and the sign-in screen asks again.
-  Future<Map<String, dynamic>?> _consent() async {
-    if (!consentGiven) return null;
+  /// Optional: app usage analytics (unticked by default). Sent with sign-up
+  /// alongside [consentGiven].
+  bool analyticsConsent = false;
+
+  /// The Google or phone sign-in held for the agreement, if any (see
+  /// [SignUpConsentNeeded]).
+  User? _pendingUser;
+  String? _pendingMethod;
+
+  /// The notice the person agreed to on the sign-up form: see
+  /// [_consentPayload]. Null when the box isn't ticked.
+  Future<Map<String, dynamic>?> _consent() async =>
+      consentGiven ? _consentPayload(analytics: analyticsConsent) : null;
+
+  /// The agreement to send: the server's current notice version, read
+  /// afresh now (a version read earlier may be out of date), trying twice.
+  /// Null when the notice can't be read: never a version the app made up.
+  /// An existing account signs in anyway and meets the notice screen if it
+  /// needs it; a new account gets 428 `consent_required` in strict mode, and
+  /// the sign-up form asks again.
+  Future<Map<String, dynamic>?> _consentPayload({
+    required bool analytics,
+  }) async {
     final privacy = ref.read(privacyRepositoryProvider);
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final version =
             (await privacy.info().timeout(kNoticeFetchTimeout)).noticeVersion;
-        return version == null ? null : {'noticeVersion': version, 'adult': true};
+        return version == null
+            ? null
+            : {
+                'noticeVersion': version,
+                'adult': true,
+                if (analytics) 'analytics': true,
+              };
       } catch (_) {
         // Slow or offline: one more try, then no consent payload.
       }
     }
     return null;
   }
+
+  /// Notes the way this phone signed in (the "Last used" hint).
+  void _remember(String method) =>
+      unawaited(ref.read(lastSignInProvider.notifier).remember(method));
 
   /// A sign-up refused over the notice: untick (the person ticks again,
   /// informed), let the notice be read afresh, and tell the sign-in screen.
@@ -147,6 +253,7 @@ class AuthController extends AsyncNotifier<AppUser?> {
       await ref.read(authStorageProvider).write(result.tokens);
       await Analytics.instance.setCollection(result.user.analyticsConsent);
       Analytics.instance.logSignUp('email');
+      _remember('email');
       return result.user;
     });
   }
@@ -161,6 +268,7 @@ class AuthController extends AsyncNotifier<AppUser?> {
     await ref.read(authStorageProvider).write(auth.tokens);
     await Analytics.instance.setCollection(auth.user.analyticsConsent);
     Analytics.instance.logLogin('password');
+    _remember('email');
     state = AsyncData<AppUser?>(auth.user);
     return false;
   }
@@ -184,6 +292,7 @@ class AuthController extends AsyncNotifier<AppUser?> {
       await ref.read(authStorageProvider).write(result.tokens);
       await Analytics.instance.setCollection(result.user.analyticsConsent);
       Analytics.instance.logLogin('password_reset');
+      _remember('email');
       return result.user;
     });
   }
@@ -198,13 +307,19 @@ class AuthController extends AsyncNotifier<AppUser?> {
       phoneNumber: phone,
       timeout: const Duration(seconds: 60),
       verificationCompleted: (PhoneAuthCredential credential) async {
-        // Android auto-retrieval: sign in immediately and exchange.
-        state = const AsyncLoading<AppUser?>();
-        state = await AsyncValue.guard(() async {
+        // Android read the SMS code itself: sign in as if it had been typed.
+        // The phone screens close themselves once signed in, and show the
+        // new-account sheet for a new number ([pendingSignUpProvider]).
+        // Auth state only changes on success (an error state here would
+        // replace the whole app with an error page).
+        try {
           final cred =
               await FirebaseAuth.instance.signInWithCredential(credential);
-          return _exchangeUserCredential(cred, method: 'phone');
-        });
+          await completeFirebaseSignIn(cred.user, method: 'phone');
+        } catch (_) {
+          // The code can still be typed on the OTP screen, which says why
+          // it fails.
+        }
       },
       verificationFailed: (FirebaseAuthException e) {
         if (!completer.isCompleted) completer.completeError(e);
@@ -217,25 +332,26 @@ class AuthController extends AsyncNotifier<AppUser?> {
     return completer.future;
   }
 
+  /// Signs in with the SMS code typed on the OTP screen. Throws when it
+  /// fails ([SignUpConsentNeeded] for a new number); auth state only changes
+  /// on success.
   Future<void> verifyFirebaseOtp(String verificationId, String code) async {
-    state = const AsyncLoading<AppUser?>();
-    state = await AsyncValue.guard(() async {
-      final credential = PhoneAuthProvider.credential(
-        verificationId: verificationId,
-        smsCode: code,
-      );
-      final cred =
-          await FirebaseAuth.instance.signInWithCredential(credential);
-      return _exchangeUserCredential(cred, method: 'phone');
-    });
+    final credential = PhoneAuthProvider.credential(
+      verificationId: verificationId,
+      smsCode: code,
+    );
+    final cred = await FirebaseAuth.instance.signInWithCredential(credential);
+    await completeFirebaseSignIn(cred.user, method: 'phone');
   }
 
   // ── Google sign-in ───────────────────────────────────────────────
 
-  /// Throws when cancelled or refused. Auth state only changes on success:
-  /// the login screen shows its own progress and the reason for a failure,
-  /// and a loading or error state here would replace it (a cancelled sign-in
-  /// used to land on a full-screen error).
+  /// Throws when cancelled ([SignInCancelled]) or refused, and
+  /// [SignUpConsentNeeded] when this Google account is new to StockVirtue.
+  /// Auth state only changes on success: the login screen shows its own
+  /// progress and the reason for a failure, and a loading or error state
+  /// here would replace it (a cancelled sign-in used to land on a
+  /// full-screen error).
   Future<void> signInWithGoogle() async {
     await _ensureGoogleInitialized();
     final GoogleSignInAccount googleUser;
@@ -244,7 +360,7 @@ class AuthController extends AsyncNotifier<AppUser?> {
       googleUser = await GoogleSignIn.instance.authenticate();
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) {
-        throw StateError('Google sign-in cancelled');
+        throw const SignInCancelled();
       }
       rethrow;
     }
@@ -254,35 +370,122 @@ class AuthController extends AsyncNotifier<AppUser?> {
       idToken: googleAuth.idToken,
     );
     final cred = await FirebaseAuth.instance.signInWithCredential(credential);
-    final user = await _exchangeUserCredential(cred, method: 'google');
-    state = AsyncData<AppUser?>(user);
+    await completeFirebaseSignIn(cred.user, method: 'google');
   }
 
   // ── Shared backend exchange ──────────────────────────────────────
 
-  /// Pulls the Firebase ID token off a freshly-signed-in user and trades it
-  /// with our backend for app JWTs. Used by every sign-in method.
-  Future<AppUser> _exchangeUserCredential(
-    UserCredential cred, {
+  /// The end of every Firebase sign-in (Google, phone): trades the user's ID
+  /// token with our backend for app tokens and signs in. With no agreement
+  /// to send (nobody ticked the sign-up form's box) a new account is either
+  /// made by the server (the notice screen then asks), or held back (strict
+  /// mode: 428): the sign-in is kept for [finishSignUp] and
+  /// [SignUpConsentNeeded] is thrown. Public for tests, which can't sign in
+  /// to Firebase.
+  @visibleForTesting
+  Future<void> completeFirebaseSignIn(
+    User? firebaseUser, {
     required String method,
   }) async {
-    final idToken = await cred.user?.getIdToken();
-    if (idToken == null) {
+    final user = await _exchangeFirebaseUser(
+      firebaseUser,
+      method: method,
+      consent: _consent(),
+    );
+    Analytics.instance.logLogin(method);
+    _remember(method);
+    state = AsyncData<AppUser?>(user);
+  }
+
+  /// Pulls the Firebase ID token off a signed-in user and trades it with our
+  /// backend for app tokens (see [completeFirebaseSignIn]).
+  Future<AppUser> _exchangeFirebaseUser(
+    User? firebaseUser, {
+    required String method,
+    required Future<Map<String, dynamic>?> consent,
+  }) async {
+    final idToken = await firebaseUser?.getIdToken();
+    if (firebaseUser == null || idToken == null) {
       throw StateError('Firebase did not return an ID token');
     }
+    final agreement = await consent;
     final AuthResult result;
     try {
       result = await ref
           .read(authRepositoryProvider)
-          .firebaseLogin(idToken, consent: await _consent());
+          .firebaseLogin(idToken, consent: agreement);
     } catch (e) {
-      _consentRefused(e);
+      if (agreement == null && isConsentRequired(e)) {
+        _pendingUser = firebaseUser;
+        _pendingMethod = method;
+        ref.read(pendingSignUpProvider.notifier).hold(method);
+        throw SignUpConsentNeeded(method);
+      }
       rethrow;
     }
+    _dropPending();
     await ref.read(authStorageProvider).write(result.tokens);
     await Analytics.instance.setCollection(result.user.analyticsConsent);
-    Analytics.instance.logLogin(method);
     return result.user;
+  }
+
+  void _dropPending() {
+    _pendingUser = null;
+    _pendingMethod = null;
+    if (ref.read(pendingSignUpProvider) != null) {
+      ref.read(pendingSignUpProvider.notifier).clear();
+    }
+  }
+
+  /// Creates the account a Google or phone sign-in held back for the
+  /// agreement ([SignUpConsentNeeded]): the person ticked it on the
+  /// new-account sheet, and chose about analytics ([analytics]). The sheet
+  /// is the sign-up's moment of consent, so the server records it as such.
+  /// Throws when it fails, the sign-in still held: a refusal over the notice
+  /// (409 `notice_outdated`, it changed meanwhile) means the person reads
+  /// it and ticks again.
+  Future<void> finishSignUp({required bool analytics}) async {
+    final firebaseUser = _pendingUser;
+    final method = _pendingMethod;
+    if (firebaseUser == null || method == null) {
+      throw StateError('That sign-in has expired. Please try again.');
+    }
+    final agreement = await _consentPayload(analytics: analytics);
+    if (agreement == null) {
+      throw StateError(
+        'We couldn’t load our privacy notice. Check your connection and '
+        'try again.',
+      );
+    }
+    final AppUser user;
+    try {
+      user = await _exchangeFirebaseUser(
+        firebaseUser,
+        method: method,
+        consent: Future.value(agreement),
+      );
+    } catch (e) {
+      // Read the notice afresh for the next try.
+      if (isConsentRefusal(e)) ref.invalidate(privacyInfoProvider);
+      rethrow;
+    }
+    Analytics.instance.logSignUp(method);
+    _remember(method);
+    state = AsyncData<AppUser?>(user);
+  }
+
+  /// The person backed out of creating an account: drop the held sign-in
+  /// and sign out of Firebase and Google, so the next try starts afresh
+  /// (Google shows its account picker again). Never throws.
+  Future<void> cancelSignUp() async {
+    _dropPending();
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (_) {}
+    try {
+      await _ensureGoogleInitialized();
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {}
   }
 
   // ── Preferences ──────────────────────────────────────────────────
@@ -443,6 +646,8 @@ class AuthController extends AsyncNotifier<AppUser?> {
       ..invalidate(tradeNotesProvider);
     await Analytics.instance.setCollection(false);
     consentGiven = false;
+    analyticsConsent = false;
+    _dropPending();
     state = const AsyncData<AppUser?>(null);
   }
 
@@ -489,3 +694,16 @@ Future<void> _ensureGoogleInitialized() {
 
 final authControllerProvider =
     AsyncNotifierProvider<AuthController, AppUser?>(AuthController.new);
+
+/// Someone is using the app: signed in, and past the privacy notice. The
+/// sign-in and notice screens show no market data, so the app-wide loaders
+/// (market calendar, company names) wait for this rather than calling the
+/// API for nobody.
+final appInUseProvider = Provider<bool>(
+  (ref) => ref.watch(
+    authControllerProvider.select((auth) {
+      final user = auth.value;
+      return user != null && !user.needsPrivacyNotice;
+    }),
+  ),
+);
