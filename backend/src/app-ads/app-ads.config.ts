@@ -90,6 +90,18 @@ export const AD_PLACES: readonly AdPlace[] = [
     'banner',
   ),
   inline('watchlist', 'Watchlist', 'After the watchlist’s stocks', 'banner'),
+  inline(
+    'story_inline',
+    'News story',
+    'Between the story’s paragraphs (spacing below)',
+    'native',
+  ),
+  inline(
+    'news_list',
+    'All news',
+    'Between the stories in the list (spacing below)',
+    'native',
+  ),
   bottom('story', 'News story'),
   bottom('news', 'All news'),
   bottom('ipo', 'IPOs'),
@@ -189,12 +201,29 @@ export interface AppAdsSettings {
   newsAfter: number;
   /** Orders: the list's ad goes after this many orders. */
   ordersAfter: number;
+  /**
+   * News story: an in-story ad (place story_inline) after every this many
+   * paragraphs. The app places them only between paragraphs and headings
+   * (never beside a picture, table or market widget), and never last.
+   */
+  storyEvery: number;
+  /** News story: the most in-story ads one story shows. */
+  storyMax: number;
+  /**
+   * All news: an ad (place news_list) after every this many stories. The
+   * app never puts one last in the list, and moves one that would sit
+   * against the Official updates block a story further down.
+   */
+  newsListEvery: number;
   rewards: RewardSettings;
 }
 
 export const LIMITS = {
   newsAfter: { min: 1, max: 10 },
   ordersAfter: { min: 1, max: 20 },
+  storyEvery: { min: 2, max: 10 },
+  storyMax: { min: 1, max: 3 },
+  newsListEvery: { min: 3, max: 20 },
   lessonBonus: { min: 0, max: 100_000 },
 } as const;
 
@@ -219,6 +248,13 @@ export function defaultSettings(): AppAdsSettings {
     places: Object.fromEntries(AD_PLACES.map((p) => [p.id, p.default])),
     newsAfter: 3,
     ordersAfter: 4,
+    // The owner asked for two or three ads in a story (8 Dec 2026): one in
+    // a story of 4–6 paragraphs, two in 7–9, three in 10 or more.
+    storyEvery: 3,
+    storyMax: 3,
+    // Native ads between the All news stories (owner, 8 Dec 2026): one after
+    // every five stories, so two in the first page of 12.
+    newsListEvery: 5,
     rewards: {
       lessonBonus: 10_000,
       rewardedAds: true,
@@ -290,6 +326,24 @@ export function parseSettings(raw: unknown): AppAdsSettings {
       d.ordersAfter,
       LIMITS.ordersAfter.min,
       LIMITS.ordersAfter.max,
+    ),
+    storyEvery: int(
+      r.storyEvery,
+      d.storyEvery,
+      LIMITS.storyEvery.min,
+      LIMITS.storyEvery.max,
+    ),
+    storyMax: int(
+      r.storyMax,
+      d.storyMax,
+      LIMITS.storyMax.min,
+      LIMITS.storyMax.max,
+    ),
+    newsListEvery: int(
+      r.newsListEvery,
+      d.newsListEvery,
+      LIMITS.newsListEvery.min,
+      LIMITS.newsListEvery.max,
     ),
     rewards: {
       lessonBonus: int(
@@ -423,6 +477,27 @@ export function settingsFromForm(form: Record<string, unknown>): {
       LIMITS.ordersAfter.max,
       d.ordersAfter,
     ),
+    storyEvery: number(
+      'storyEvery',
+      'Paragraphs between story ads',
+      LIMITS.storyEvery.min,
+      LIMITS.storyEvery.max,
+      d.storyEvery,
+    ),
+    storyMax: number(
+      'storyMax',
+      'Ads per story',
+      LIMITS.storyMax.min,
+      LIMITS.storyMax.max,
+      d.storyMax,
+    ),
+    newsListEvery: number(
+      'newsListEvery',
+      'Stories between All news ads',
+      LIMITS.newsListEvery.min,
+      LIMITS.newsListEvery.max,
+      d.newsListEvery,
+    ),
     rewards: {
       lessonBonus: number(
         'lessonBonus',
@@ -456,6 +531,9 @@ export function appView(s: AppAdsSettings) {
     places: s.places,
     newsAfter: s.newsAfter,
     ordersAfter: s.ordersAfter,
+    storyEvery: s.storyEvery,
+    storyMax: s.storyMax,
+    newsListEvery: s.newsListEvery,
     rewards: {
       lessonBonus: s.rewards.lessonBonus,
       needsAd: rewardNeedsAd(s),
@@ -498,6 +576,9 @@ export function settingsChanges(
   }
   diff('newsAfter', before.newsAfter, after.newsAfter);
   diff('ordersAfter', before.ordersAfter, after.ordersAfter);
+  diff('storyEvery', before.storyEvery, after.storyEvery);
+  diff('storyMax', before.storyMax, after.storyMax);
+  diff('newsListEvery', before.newsListEvery, after.newsListEvery);
   diff('lessonBonus', before.rewards.lessonBonus, after.rewards.lessonBonus);
   diff('rewardedAds', before.rewards.rewardedAds, after.rewards.rewardedAds);
   diff('verify', before.rewards.verify, after.rewards.verify);

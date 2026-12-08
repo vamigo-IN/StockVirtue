@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -273,60 +276,122 @@ class _ChainBody extends ConsumerStatefulWidget {
 }
 
 class _ChainBodyState extends ConsumerState<_ChainBody> {
+  /// Strikes either side of the one mid-screen whose contracts stream live:
+  /// 41 rows, at most 82 contracts. A whole chain is far more (SENSEX has
+  /// 500-odd contracts an expiry, NIFTY 200-odd), past what the server
+  /// streams to one phone (300), and every contract takes a place on the
+  /// broker's feed, shared by everyone. Rows further off show the price the
+  /// chain loaded with until the reader scrolls to them.
+  static const _liveRows = 20;
+
+  /// Every row's height (_LegCell); the ATM row's border adds a little.
+  static const _rowHeight = 56.0;
+
   /// Read once while mounted — `ref` is off-limits in dispose(), where
   /// the subscriptions are released.
   late final TicksService _ticks;
 
   final _scroll = ScrollController();
-  // Live-tick subscriptions for every contract in the loaded chain, so each
-  // row's LTP / day-change updates in real time instead of freezing at the
-  // value it had when the chain was fetched. Refcounted server-side.
-  List<TickSubscription> _legSubs = const [];
+
+  /// The live contracts, by "exchange:tradingsymbol" (refcounted by
+  /// TicksService, so another screen's share of one is untouched).
+  Map<String, TickSubscription> _legSubs = const {};
+
+  /// The row the live window is centred on.
+  int? _liveCentre;
+
+  /// Moves the window once scrolling settles.
+  Timer? _follow;
 
   @override
   void initState() {
     super.initState();
     _ticks = ref.read(ticksServiceProvider);
+    _scroll.addListener(_onScroll);
     // Auto-scroll to the ATM strike on first paint so the user lands on
     // the actionable rows instead of the deepest OTM tail; and open the
-    // live feed for this expiry's contracts.
+    // live feed for the contracts around it.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _scrollToAtm();
-      _syncLegSubs();
+      _syncLegSubs(centre: _atmRow(), force: true);
     });
   }
 
   @override
   void didUpdateWidget(covariant _ChainBody old) {
     super.didUpdateWidget(old);
-    if (old.chain.expiry != widget.chain.expiry) {
+    if (old.chain.expiry != widget.chain.expiry ||
+        old.chain.underlying != widget.chain.underlying) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _scrollToAtm();
-        _syncLegSubs();
+        _syncLegSubs(centre: _atmRow(), force: true);
       });
     }
   }
 
-  /// Subscribe every leg's contract (call + put, deduped) to the live feed
-  /// and drop the previous expiry's contracts. Server-side refcounting keeps
-  /// the churn cheap when switching expiries.
-  void _syncLegSubs() {
-    final next = <TickSubscription>[];
-    final seen = <String>{};
-    for (final row in widget.chain.strikes) {
-      for (final leg in [row.call, row.put]) {
+  void _onScroll() {
+    _follow?.cancel();
+    _follow = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _syncLegSubs(centre: _visibleRow());
+    });
+  }
+
+  /// The ATM row, else the middle one.
+  int _atmRow() {
+    final rows = widget.chain.strikes;
+    final atm = widget.chain.atmStrike;
+    final i = atm == null ? -1 : rows.indexWhere((r) => r.strike == atm);
+    return i >= 0 ? i : rows.length ~/ 2;
+  }
+
+  /// The row in the middle of the screen.
+  int _visibleRow() {
+    final rows = widget.chain.strikes.length;
+    if (!_scroll.hasClients || rows == 0) return _atmRow();
+    final p = _scroll.position;
+    final mid = p.pixels + p.viewportDimension / 2;
+    return (mid / _rowHeight).floor().clamp(0, rows - 1);
+  }
+
+  /// Streams the contracts of the rows around [centre] and drops the rest.
+  /// A small scroll keeps the window where it is ([force] moves it anyway,
+  /// for a new chain).
+  void _syncLegSubs({required int centre, bool force = false}) {
+    final rows = widget.chain.strikes;
+    final last = _liveCentre;
+    if (!force && last != null && (centre - last).abs() < _liveRows ~/ 2) {
+      return;
+    }
+    _liveCentre = centre;
+    final next = <String, TickSubscription>{};
+    final from = math.max(0, centre - _liveRows);
+    final to = math.min(rows.length, centre + _liveRows + 1);
+    for (var i = from; i < to; i++) {
+      for (final leg in [rows[i].call, rows[i].put]) {
         if (leg == null) continue;
-        if (!seen.add(leg.tradingsymbol)) continue;
-        next.add(
-          TickSubscription(symbol: leg.tradingsymbol, exchange: leg.exchange),
+        next.putIfAbsent(
+          '${leg.exchange}:${leg.tradingsymbol}',
+          () => TickSubscription(
+            symbol: leg.tradingsymbol,
+            exchange: leg.exchange,
+          ),
         );
       }
     }
-    final service = _ticks;
-    if (_legSubs.isNotEmpty) service.unsubscribe(_legSubs);
-    if (next.isNotEmpty) service.subscribe(next);
+    final old = _legSubs;
+    final fresh = [
+      for (final e in next.entries)
+        if (!old.containsKey(e.key)) e.value,
+    ];
+    final gone = [
+      for (final e in old.entries)
+        if (!next.containsKey(e.key)) e.value,
+    ];
+    _ticks
+      ..subscribe(fresh)
+      ..unsubscribe(gone);
     _legSubs = next;
   }
 
@@ -336,9 +401,8 @@ class _ChainBodyState extends ConsumerState<_ChainBody> {
     if (atm == null) return;
     final i = widget.chain.strikes.indexWhere((r) => r.strike == atm);
     if (i < 0) return;
-    const rowHeight = 56.0;
     final target =
-        (i * rowHeight) - (_scroll.position.viewportDimension / 2) + 28;
+        (i * _rowHeight) - (_scroll.position.viewportDimension / 2) + 28;
     _scroll.animateTo(
       target.clamp(0.0, _scroll.position.maxScrollExtent),
       duration: const Duration(milliseconds: 400),
@@ -348,8 +412,9 @@ class _ChainBodyState extends ConsumerState<_ChainBody> {
 
   @override
   void dispose() {
+    _follow?.cancel();
     if (_legSubs.isNotEmpty) {
-      _ticks.unsubscribe(_legSubs);
+      _ticks.unsubscribe(_legSubs.values.toList());
     }
     _scroll.dispose();
     super.dispose();

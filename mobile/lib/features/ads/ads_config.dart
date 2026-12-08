@@ -87,6 +87,9 @@ class AdsConfig {
     this.places = const {},
     this.newsAfter = 3,
     this.ordersAfter = 4,
+    this.storyEvery = 3,
+    this.storyMax = 3,
+    this.newsListEvery = 5,
     this.rewards = const LessonBonusRules(),
   });
 
@@ -114,6 +117,9 @@ class AdsConfig {
       places: places,
       newsAfter: _count(j['newsAfter'], 3),
       ordersAfter: _count(j['ordersAfter'], 4),
+      storyEvery: _count(j['storyEvery'], 3),
+      storyMax: _count(j['storyMax'], 3),
+      newsListEvery: _count(j['newsListEvery'], 5),
       rewards: LessonBonusRules.fromJson(j['rewards']),
     );
   }
@@ -138,6 +144,15 @@ class AdsConfig {
 
   /// Orders: the list's ad goes after this many orders.
   final int ordersAfter;
+
+  /// News story: an in-story ad after every this many paragraphs…
+  final int storyEvery;
+
+  /// …and at most this many in one story.
+  final int storyMax;
+
+  /// All news: an ad between the stories after every this many.
+  final int newsListEvery;
   final LessonBonusRules rewards;
 
   /// What [place] shows: off unless ads are on and the admin picked a format.

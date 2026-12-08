@@ -18,22 +18,71 @@ import 'story_widgets.dart';
 /// Node types this app doesn't know yet show a "View on stockvirtue.com"
 /// card; unknown text formatting is ignored. The document has already been
 /// checked against the newsroom's allowlist on the server.
+///
+/// [from] and [to] draw only some of the top-level blocks, so the reader can
+/// split a story around its in-story ads (see [storyAdBreaks]).
 class StoryDocView extends StatelessWidget {
-  const StoryDocView({super.key, required this.doc, required this.articleUrl});
+  const StoryDocView({
+    super.key,
+    required this.doc,
+    required this.articleUrl,
+    this.from = 0,
+    this.to,
+  });
 
   final Map<String, dynamic> doc;
   final String articleUrl;
 
+  /// The first top-level block drawn.
+  final int from;
+
+  /// The block after the last one drawn; null draws to the end.
+  final int? to;
+
   @override
   Widget build(BuildContext context) {
     final blocks = _children(doc);
+    final end = math.min(to ?? blocks.length, blocks.length);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final node in blocks) _Block(node: node, articleUrl: articleUrl),
+        for (var i = from; i < end; i++)
+          _Block(node: blocks[i], articleUrl: articleUrl),
       ],
     );
   }
+}
+
+/// Where a story's in-story ads go: the top-level blocks an ad follows, in
+/// order. One comes after every [every] paragraphs, [max] at most, and only
+/// between text: after a paragraph and before a paragraph or a heading. So
+/// an ad never sits beside a picture, video, table, list, quote, embedded
+/// story or market widget, and a paragraph always comes after it (an ad
+/// never ends a story). When the block after the paragraph that is due an
+/// ad isn't text, the ad moves to the next paragraph that qualifies.
+List<int> storyAdBreaks(
+  Map<String, dynamic> doc, {
+  required int every,
+  required int max,
+}) {
+  final blocks = _children(doc);
+  final breaks = <int>[];
+  if (every < 1 || max < 1) return breaks;
+  bool isText(Map<String, dynamic> b) =>
+      b['type'] == 'paragraph' && _children(b).isNotEmpty;
+  final lastText = blocks.lastIndexWhere(isText);
+  var since = 0;
+  // Up to the last paragraph only: something to read follows every ad.
+  for (var i = 0; i < lastText && breaks.length < max; i++) {
+    if (!isText(blocks[i])) continue;
+    since++;
+    final next = blocks[i + 1];
+    if (since >= every && (isText(next) || next['type'] == 'heading')) {
+      breaks.add(i);
+      since = 0;
+    }
+  }
+  return breaks;
 }
 
 List<Map<String, dynamic>> _children(Map<String, dynamic> node) {

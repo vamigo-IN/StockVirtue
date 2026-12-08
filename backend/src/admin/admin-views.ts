@@ -1,8 +1,9 @@
-import type {
-  AdPlace,
-  AppAdsSettings,
-  FormProblem,
-  MaxRating,
+import {
+  type AdPlace,
+  type AppAdsSettings,
+  type FormProblem,
+  LIMITS,
+  type MaxRating,
 } from '../app-ads/app-ads.config';
 import type { SignupStage, StageFilter } from '../users/signup-stage';
 import type { ReminderSend, UserRow } from './admin-users.service';
@@ -2260,7 +2261,7 @@ export function adsBody(o: AdsPageOpts): string {
 
     <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
       <h2 class="font-bold mb-1">Where ads show</h2>
-      <p class="text-xs text-zinc-500 mb-4">One ad place per screen. In-list places take a banner or a native ad; the others a banner along the bottom. “No ad” turns a place off.</p>
+      <p class="text-xs text-zinc-500 mb-4">In-list places take a banner or a native ad; the others a banner along the bottom. Banners are the standard 320×50 size. “No ad” turns a place off.</p>
       <table class="w-full">
         <thead><tr class="text-left text-[11px] uppercase tracking-widest text-zinc-500">
           <th class="pb-2 font-semibold">Screen</th><th class="pb-2 font-semibold">Place</th><th class="pb-2 font-semibold">Ad</th>
@@ -2272,7 +2273,14 @@ export function adsBody(o: AdsPageOpts): string {
           <input name="newsAfter" value="${esc(s.newsAfter)}" inputmode="numeric" class="${INPUT} mt-1${flag('newsAfter')}" /></label>
         <label class="block text-sm">Orders: the ad comes after order
           <input name="ordersAfter" value="${esc(s.ordersAfter)}" inputmode="numeric" class="${INPUT} mt-1${flag('ordersAfter')}" /></label>
+        <label class="block text-sm">News story: an ad after every … paragraphs (${LIMITS.storyEvery.min}–${LIMITS.storyEvery.max})
+          <input name="storyEvery" value="${esc(s.storyEvery)}" inputmode="numeric" class="${INPUT} mt-1${flag('storyEvery')}" /></label>
+        <label class="block text-sm">News story: at most … ads in a story (${LIMITS.storyMax.min}–${LIMITS.storyMax.max})
+          <input name="storyMax" value="${esc(s.storyMax)}" inputmode="numeric" class="${INPUT} mt-1${flag('storyMax')}" /></label>
+        <label class="block text-sm">All news: an ad after every … stories (${LIMITS.newsListEvery.min}–${LIMITS.newsListEvery.max})
+          <input name="newsListEvery" value="${esc(s.newsListEvery)}" inputmode="numeric" class="${INPUT} mt-1${flag('newsListEvery')}" /></label>
       </div>
+      <p class="text-xs text-zinc-500 mt-2">Story ads sit only between paragraphs and headings, never beside a picture, table or market widget, and never at the end of a story. All news ads sit only between stories: never last in the list, and never against the Official updates block.</p>
     </div>
 
     <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">

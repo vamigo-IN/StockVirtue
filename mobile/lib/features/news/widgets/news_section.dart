@@ -88,7 +88,7 @@ class NewsSection extends ConsumerWidget {
             if (feed.hasMore)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-                child: _LoadMoreButton(
+                child: NewsLoadMoreButton(
                   loading: feed.loadingMore,
                   failed: feed.loadMoreFailed,
                   onPressed: () =>
@@ -130,43 +130,6 @@ class _NewsShell extends StatelessWidget {
           child: child,
         ),
       ],
-    );
-  }
-}
-
-class _LoadMoreButton extends StatelessWidget {
-  const _LoadMoreButton({
-    required this.loading,
-    required this.failed,
-    required this.onPressed,
-  });
-
-  final bool loading;
-  final bool failed;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return OutlinedButton(
-      onPressed: loading ? null : onPressed,
-      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-      child: loading
-          ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  failed ? Icons.refresh_rounded : Icons.expand_more_rounded,
-                  size: 18,
-                ),
-                const SizedBox(width: 6),
-                Text(failed ? "Couldn't load — try again" : 'Load more news'),
-              ],
-            ),
     );
   }
 }

@@ -39,22 +39,94 @@ const _monthNames = {
   'NOV': 'Nov', 'DEC': 'Dec',
 };
 
-/// Human contract name: "GOLDM04DEC26FUT" → "GOLDM 04 Dec FUT",
-/// "NIFTY30DEC2526000CE" → "NIFTY 30 Dec 26000 CE". Anything it can't parse
-/// (weekly-coded symbols, cash scrips) comes back unchanged.
-String prettyContract(String tradingsymbol) {
+/// BSE's one-character month in a weekly contract: 1–9, then O, N, D.
+const _bseMonthCodes = {
+  '1': 'Jan', '2': 'Feb', '3': 'Mar', '4': 'Apr', '5': 'May', '6': 'Jun',
+  '7': 'Jul', '8': 'Aug', '9': 'Sep', 'O': 'Oct', 'N': 'Nov', 'D': 'Dec',
+};
+
+// An underlying may hold digits (NIFTYNXT50, SENSEX50, 360ONE), so the month
+// is spelt out in each pattern for the name to end at the right place.
+const _name = r'([A-Z0-9&\-]+?)';
+const _day = r'(0[1-9]|[12]\d|3[01])';
+const _month = r'(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)';
+const _strike = r'(\d+(?:\.\d+)?)';
+
+/// NSE, MCX and CDS: day, month, year. NIFTY15DEC2627400PE, GOLDM04DEC26FUT.
+final _dayFirstOption = RegExp('^$_name$_day$_month(\\d{2})$_strike(CE|PE)\$');
+final _dayFirstFuture = RegExp('^$_name$_day$_month(\\d{2})FUT\$');
+
+/// BSE weekly: year, month code, day. SENSEX26D1084400CE (10 Dec 2026).
+final _bseWeekly = RegExp('^$_name(\\d{2})([1-9OND])$_day$_strike(CE|PE)\$');
+
+/// BSE monthly: year and month only. SENSEX26DEC75200PE, HCLTECH26DECFUT.
+final _bseMonthlyOption = RegExp('^$_name(\\d{2})$_month$_strike(CE|PE)\$');
+final _bseMonthlyFuture = RegExp('^$_name(\\d{2})${_month}FUT\$');
+
+/// Human contract name from a broker tradingsymbol:
+///
+///   * NSE (NFO), MCX, CDS: "NIFTY30DEC2526000CE" → "NIFTY 30 Dec 26000 CE",
+///     "GOLDM04DEC26FUT" → "GOLDM 04 Dec FUT".
+///   * BSE (BFO) weekly: "SENSEX26D1084400CE" → "SENSEX 10 Dec 84400 CE".
+///   * BSE monthly, whose symbol has no day: "SENSEX26DEC75200PE" →
+///     "SENSEX Dec 75200 PE", "HCLTECH26DECFUT" → "HCLTECH Dec FUT".
+///
+/// [exchange] tells the two apart: a BSE monthly symbol also reads as an NSE
+/// one ("BANKEX26DEC56800PE" as the 26th, strike 800). Without it, an NSE
+/// reading whose year can't be a live contract's is passed over. Anything it
+/// can't read (cash scrips) comes back unchanged.
+String prettyContract(String tradingsymbol, {String? exchange}) {
   final s = tradingsymbol.toUpperCase();
-  final fut = RegExp(r'^([A-Z&\-]+?)(\d{2})([A-Z]{3})(\d{2})FUT$').firstMatch(s);
-  if (fut != null && _monthNames.containsKey(fut.group(3))) {
-    return '${fut.group(1)} ${fut.group(2)} ${_monthNames[fut.group(3)]} FUT';
+  final ex = exchange?.toUpperCase();
+  if (ex != 'BFO') {
+    final named = _dayFirst(s, checkYear: ex == null);
+    if (named != null) return named;
   }
-  final opt = RegExp(r'^([A-Z&\-]+?)(\d{2})([A-Z]{3})(\d{2})(\d+(?:\.\d+)?)(CE|PE)$')
-      .firstMatch(s);
-  if (opt != null && _monthNames.containsKey(opt.group(3))) {
+  if (ex == null || ex == 'BFO') {
+    final named = _bse(s);
+    if (named != null) return named;
+  }
+  return tradingsymbol;
+}
+
+String? _dayFirst(String s, {required bool checkYear}) {
+  // Guessing the exchange: a live contract expires within a few years.
+  bool plausible(String yy) {
+    if (!checkYear) return true;
+    final now = DateTime.now().year % 100;
+    final y = int.parse(yy);
+    return y >= now - 1 && y <= now + 6;
+  }
+
+  final opt = _dayFirstOption.firstMatch(s);
+  if (opt != null && plausible(opt.group(4)!)) {
     return '${opt.group(1)} ${opt.group(2)} ${_monthNames[opt.group(3)]} '
         '${opt.group(5)} ${opt.group(6)}';
   }
-  return tradingsymbol;
+  final fut = _dayFirstFuture.firstMatch(s);
+  if (fut != null && plausible(fut.group(4)!)) {
+    return '${fut.group(1)} ${fut.group(2)} ${_monthNames[fut.group(3)]} FUT';
+  }
+  return null;
+}
+
+String? _bse(String s) {
+  final weekly = _bseWeekly.firstMatch(s);
+  if (weekly != null) {
+    return '${weekly.group(1)} ${weekly.group(4)} '
+        '${_bseMonthCodes[weekly.group(3)]} ${weekly.group(5)} '
+        '${weekly.group(6)}';
+  }
+  final monthly = _bseMonthlyOption.firstMatch(s);
+  if (monthly != null) {
+    return '${monthly.group(1)} ${_monthNames[monthly.group(3)]} '
+        '${monthly.group(4)} ${monthly.group(5)}';
+  }
+  final fut = _bseMonthlyFuture.firstMatch(s);
+  if (fut != null) {
+    return '${fut.group(1)} ${_monthNames[fut.group(3)]} FUT';
+  }
+  return null;
 }
 
 /// Option/future kind parsed from an F&O tradingsymbol suffix, with the

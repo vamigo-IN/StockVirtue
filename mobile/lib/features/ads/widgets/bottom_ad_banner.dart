@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,10 +7,11 @@ import '../ads_providers.dart';
 import '../ads_sdk.dart';
 
 /// A banner anchored under a screen ([child], its Scaffold) when the admin
-/// puts one on [place]. Until a banner has loaded, with ads off, and while
-/// the keyboard is up (no ad beside the keys), the screen is laid out
-/// exactly as without it. With a banner, the screen ends above it and the
-/// banner takes the system bar's inset below.
+/// puts one on [place]: the standard 320×50 banner, centred (the owner found
+/// Google's large adaptive size too tall, 8 Dec 2026). Until a banner has
+/// loaded, with ads off, and while the keyboard is up (no ad beside the
+/// keys), the screen is laid out exactly as without it. With a banner, the
+/// screen ends above it and the banner takes the system bar's inset below.
 class BottomAdBanner extends ConsumerWidget {
   const BottomAdBanner({super.key, required this.place, required this.child});
 
@@ -38,8 +37,11 @@ class _BannerFrame extends ConsumerStatefulWidget {
 }
 
 class _BannerFrameState extends ConsumerState<_BannerFrame> {
+  /// The size every anchored banner is: 320×50.
+  static const _size = AdSize.banner;
+
   BannerAd? _ad;
-  AdSize? _size;
+  bool _loaded = false;
 
   /// A load has started (and, if it failed, isn't retried until the banner
   /// is dropped and wanted again).
@@ -56,22 +58,16 @@ class _BannerFrameState extends ConsumerState<_BannerFrame> {
   void _drop() {
     final old = _ad;
     _ad = null;
-    _size = null;
+    _loaded = false;
     _loading = false;
     if (old != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => disposeAd(old));
     }
   }
 
-  Future<void> _load(int width) async {
+  void _load() {
     final ads = ref.read(adsProvider);
     final unit = ads.unitFor(AdUnitKind.banner);
-    AdSize? size;
-    try {
-      size = await AdSize.getLargeAnchoredAdaptiveBannerAdSize(width);
-    } catch (_) {
-      size = null;
-    }
     if (!mounted || !widget.on || !_loading || unit == null) return;
     if (MediaQuery.viewInsetsOf(context).bottom > 0) {
       // The keyboard came up meanwhile: load once it's down.
@@ -81,13 +77,13 @@ class _BannerFrameState extends ConsumerState<_BannerFrame> {
     late final BannerAd banner;
     banner = BannerAd(
       adUnitId: unit,
-      size: size ?? AdSize.banner,
+      size: _size,
       request: ads.request(),
       listener: BannerAdListener(
-        onAdLoaded: (_) async {
-          final shown = await banner.getPlatformAdSize();
-          if (!mounted || !identical(_ad, banner)) return;
-          setState(() => _size = shown ?? size ?? AdSize.banner);
+        onAdLoaded: (_) {
+          if (mounted && identical(_ad, banner)) {
+            setState(() => _loaded = true);
+          }
         },
         onAdFailedToLoad: (ad, _) {
           disposeAd(ad);
@@ -115,16 +111,14 @@ class _BannerFrameState extends ConsumerState<_BannerFrame> {
     if (keyboardUp && _ad != null) _drop();
     if (widget.on && !keyboardUp && !_loading && _ad == null) {
       final width = mq.size.width - mq.padding.left - mq.padding.right;
-      if (width >= 50) {
+      // A screen narrower than the banner shows none.
+      if (width >= _size.width) {
         _loading = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_load(width.truncate()));
-        });
+        WidgetsBinding.instance.addPostFrameCallback((_) => _load());
       }
     }
     final ad = _ad;
-    final size = _size;
-    final showing = widget.on && !keyboardUp && ad != null && size != null;
+    final showing = widget.on && !keyboardUp && ad != null && _loaded;
     final scheme = Theme.of(context).colorScheme;
     // The same tree with or without a banner, so the screen never loses its
     // state (scroll position, loaded data) when one appears.
@@ -150,8 +144,8 @@ class _BannerFrameState extends ConsumerState<_BannerFrame> {
                     color: scheme.outlineVariant.withValues(alpha: 0.3),
                   ),
                   SizedBox(
-                    width: size.width.toDouble(),
-                    height: size.height.toDouble(),
+                    width: _size.width.toDouble(),
+                    height: _size.height.toDouble(),
                     child: AdWidget(ad: ad),
                   ),
                 ],

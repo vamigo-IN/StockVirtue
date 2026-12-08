@@ -485,7 +485,7 @@ class _OrderTileState extends ConsumerState<_OrderTile> {
     // underlying, and colour-code Call/Put/Future.
     final isFno = isFnoExchange(order.exchange);
     final name = isFno
-        ? prettyContract(order.tradingsymbol)
+        ? prettyContract(order.tradingsymbol, exchange: order.exchange)
         : companyNameFor(order.symbol);
     final kind = isFno ? fnoKind(order.tradingsymbol) : null;
 

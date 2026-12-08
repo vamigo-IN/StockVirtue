@@ -17,6 +17,12 @@ class TickSubscription {
 typedef AccessTokenProvider = Future<String?> Function();
 
 class TicksService {
+  /// The most symbols the server takes in one subscribe or unsubscribe
+  /// message (its SubscribeDto allows 100). A bigger message is refused
+  /// whole, which is how a whole option chain (hundreds of contracts) and
+  /// every replay after a reconnect used to go without live prices.
+  static const maxPerMessage = 100;
+
   io.Socket? _socket;
   final _ticks = StreamController<Tick>.broadcast();
   final _connectionState = StreamController<bool>.broadcast();
@@ -114,12 +120,7 @@ class TicksService {
         fresh.add(s);
       }
     }
-    if (fresh.isEmpty) return;
-    _socket?.emitWithAck(
-      'subscribe',
-      {'symbols': fresh.map((s) => s.toJson()).toList()},
-      ack: (_) {},
-    );
+    _send('subscribe', fresh);
   }
 
   void unsubscribe(List<TickSubscription> symbols) {
@@ -137,21 +138,23 @@ class TicksService {
         _refs[k] = n;
       }
     }
-    if (gone.isEmpty) return;
-    _socket?.emitWithAck(
-      'unsubscribe',
-      {'symbols': gone.map((s) => s.toJson()).toList()},
-      ack: (_) {},
-    );
+    _send('unsubscribe', gone);
   }
 
-  void _resubscribeAll() {
-    if (_subByKey.isEmpty) return;
-    _socket?.emitWithAck(
-      'subscribe',
-      {'symbols': _subByKey.values.map((s) => s.toJson()).toList()},
-      ack: (_) {},
-    );
+  void _resubscribeAll() => _send('subscribe', _subByKey.values.toList());
+
+  /// [event] for [symbols], [maxPerMessage] at a time.
+  void _send(String event, List<TickSubscription> symbols) {
+    final socket = _socket;
+    if (socket == null) return;
+    for (var i = 0; i < symbols.length; i += maxPerMessage) {
+      final part = symbols.skip(i).take(maxPerMessage);
+      socket.emitWithAck(
+        event,
+        {'symbols': part.map((s) => s.toJson()).toList()},
+        ack: (_) {},
+      );
+    }
   }
 
   Future<void> _refreshAuthToken() async {

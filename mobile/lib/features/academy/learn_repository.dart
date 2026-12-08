@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/api_client.dart';
+import '../auth/auth_controller.dart';
 import 'learn_models.dart';
 
 /// Syncs Academy progress with the server. Lesson *content* is bundled in the
@@ -100,9 +101,14 @@ final learnRepositoryProvider = Provider<LearnRepository>((ref) {
 });
 
 /// The Academy's bonuses (amount on offer, and each one earned), for the
-/// lesson list's chips.
+/// lesson list's chips and the "Bonus" tag on Home and Profile. Asked again
+/// for each account signed in: the tag outlives a sign-out on Home.
 final academyBonusesProvider = FutureProvider.autoDispose<AcademyBonuses>((
   ref,
 ) {
+  final userId = ref.watch(
+    authControllerProvider.select((s) => s.value?.id),
+  );
+  if (userId == null) return const AcademyBonuses();
   return ref.watch(learnRepositoryProvider).bonuses();
 });

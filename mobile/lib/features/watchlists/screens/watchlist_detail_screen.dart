@@ -419,7 +419,7 @@ class _Row extends ConsumerWidget {
             Expanded(
               child: Text(
                 isFnoExchange(item.exchange)
-                    ? prettyContract(item.tradingsymbol)
+                    ? prettyContract(item.tradingsymbol, exchange: item.exchange)
                     : companyNameFor(item.symbol),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

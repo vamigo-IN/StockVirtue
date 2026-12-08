@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../core/secure_storage.dart';
+import '../market/market_repository.dart';
 
 /// One entry in the recently-viewed list. Stored locally — never shipped to
 /// the backend. We capture the full instrument identity so the row tap can
@@ -121,6 +122,25 @@ class RecentlyViewedNotifier extends AsyncNotifier<List<RecentSymbol>> {
     unawaited(_persist(next));
   }
 
+  /// Takes one entry ([RecentSymbol.key]) off the list.
+  Future<void> remove(String key) async {
+    final existing = state.value ?? await future;
+    final next = existing.where((e) => e.key != key).toList();
+    if (next.length == existing.length) return;
+    state = AsyncData(next);
+    unawaited(_persist(next));
+  }
+
+  /// Empties the list.
+  Future<void> clear() async {
+    state = const AsyncData([]);
+    try {
+      await ref.read(recentlyViewedStorageProvider).clear();
+    } catch (e, st) {
+      debugPrint('Recently-viewed clear failed: $e\n$st');
+    }
+  }
+
   Future<void> _persist(List<RecentSymbol> list) async {
     try {
       await ref.read(recentlyViewedStorageProvider).write(list);
@@ -132,3 +152,34 @@ class RecentlyViewedNotifier extends AsyncNotifier<List<RecentSymbol>> {
 
 final recentlyViewedProvider = AsyncNotifierProvider<RecentlyViewedNotifier,
     List<RecentSymbol>>(RecentlyViewedNotifier.new);
+
+/// Prices for the recently viewed list, by [RecentSymbol.key]: the server's
+/// batch quote (its live feed first, the broker only for the rest), one
+/// call per exchange. Asked when the list changes and on Home's refresh,
+/// not on a timer, and not streamed: ten instruments for every phone on
+/// Home would crowd the broker feed everyone shares. A card still moves
+/// with a live tick while another screen streams its instrument.
+final recentQuotesProvider =
+    FutureProvider.autoDispose<Map<String, FeedQuote>>((ref) async {
+  final entries = await ref.watch(recentlyViewedProvider.future);
+  if (entries.isEmpty) return const {};
+  final repo = ref.watch(marketRepositoryProvider);
+  final byExchange = <String, List<String>>{};
+  for (final e in entries) {
+    (byExchange[e.exchange] ??= []).add(e.tradingsymbol);
+  }
+  final out = <String, FeedQuote>{};
+  await Future.wait([
+    for (final MapEntry(key: exchange, value: symbols) in byExchange.entries)
+      repo
+          .getQuotes(symbols, exchange: exchange)
+          .then((quotes) {
+            for (final q in quotes) {
+              out[q.key] = q;
+            }
+          })
+          // One exchange failing leaves the others' prices.
+          .catchError((Object _) {}),
+  ]);
+  return out;
+});

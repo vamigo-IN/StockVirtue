@@ -312,3 +312,50 @@ class BreakingStrip extends ConsumerWidget {
     );
   }
 }
+
+/// "Load more news" under a story list: a page at a time, on a tap (the
+/// lists never load on their own as they scroll). It spins while loading,
+/// and after a failed page it offers to try again.
+class NewsLoadMoreButton extends StatelessWidget {
+  const NewsLoadMoreButton({
+    super.key,
+    required this.loading,
+    required this.failed,
+    required this.onPressed,
+  });
+
+  final bool loading;
+  final bool failed;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: loading ? null : onPressed,
+      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+      child: loading
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  failed ? Icons.refresh_rounded : Icons.expand_more_rounded,
+                  size: 18,
+                ),
+                const SizedBox(width: 6),
+                // Wraps rather than overflows with large system fonts.
+                Flexible(
+                  child: Text(
+                    failed ? "Couldn't load — try again" : 'Load more news',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}

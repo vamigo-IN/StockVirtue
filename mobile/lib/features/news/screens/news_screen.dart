@@ -10,12 +10,33 @@ import '../news_repository.dart';
 import '../widgets/news_separate_section.dart';
 import '../widgets/news_tiles.dart';
 import '../../ads/ad_places.dart';
+import '../../ads/ads_config.dart';
+import '../../ads/ads_providers.dart';
+import '../../ads/widgets/ad_slot.dart';
 import '../../ads/widgets/bottom_ad_banner.dart';
+
+/// Where the All news list's ads go, as the number of stories above each:
+/// one after every [every] stories, never after the last one (an ad always
+/// has a story below it), and one that would sit against the separate
+/// sections' block (after [avoid] stories) goes a story further down.
+List<int> newsListAdBreaks(int stories, {required int every, int? avoid}) {
+  final breaks = <int>[];
+  if (every < 1) return breaks;
+  for (var at = every; at < stories; at += every) {
+    final spot = at == avoid ? at + 1 : at;
+    if (spot < stories && (breaks.isEmpty || spot > breaks.last)) {
+      breaks.add(spot);
+    }
+  }
+  return breaks;
+}
 
 /// All of StockVirtue's news: latest or most read, by category, with
 /// breaking stories on top, search, and the reader's saved stories.
 /// Sections the latest list leaves out (Official updates) have their chip
-/// up front and a block of their own in the Latest view.
+/// up front and a block of their own in the Latest view. Stories come a
+/// page at a time ("Load more news"), with an ad between them as often as
+/// the admin set (place news_list, newsListEvery).
 class NewsScreen extends ConsumerStatefulWidget {
   const NewsScreen({super.key});
 
@@ -52,6 +73,14 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
   @override
   Widget build(BuildContext context) {
     final feed = ref.watch(newsFeedProvider(_query));
+    // Stories between the list's ads; 0 when the place is off.
+    final adEvery = ref.watch(
+      adsProvider.select(
+        (a) => a.formatFor(AdPlaces.newsList) == AdFormat.off
+            ? 0
+            : a.config.newsListEvery,
+      ),
+    );
     final all =
         ref.watch(newsCategoriesProvider).value ?? const <NewsCategory>[];
     final separate = [for (final c in all) if (c.keepSeparate) c];
@@ -99,79 +128,68 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
           ref.invalidate(separateNewsProvider);
           return ref.refresh(newsFeedProvider(_query).future);
         },
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (n) {
-            // Only the feed itself (not the sideways category chips), and
-            // after a failed page only the retry button asks again.
-            if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
-            final s = ref.read(newsFeedProvider(_query)).value;
-            if (s == null || s.loadMoreFailed) return false;
-            if (n.metrics.pixels > n.metrics.maxScrollExtent - 600) {
-              ref.read(newsFeedProvider(_query).notifier).loadMore();
-            }
-            return false;
-          },
-          child: ListView(
-            controller: _scroll,
-            padding: const EdgeInsets.only(bottom: 32),
-            children: [
-              SizedBox(
-                height: 52,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  children: [
+        child: ListView(
+          controller: _scroll,
+          padding: const EdgeInsets.only(bottom: 32),
+          children: [
+            SizedBox(
+              height: 52,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                children: [
+                  _Choice(
+                    label: 'Latest',
+                    selected: latest,
+                    onTap: () => _show(),
+                  ),
+                  _Choice(
+                    label: 'Most read',
+                    selected: _trending,
+                    onTap: () => _show(trending: true),
+                  ),
+                  for (final c in categories)
                     _Choice(
-                      label: 'Latest',
-                      selected: latest,
-                      onTap: () => _show(),
+                      label: c.name,
+                      selected: !_trending && _category == c.slug,
+                      onTap: () => _show(category: c.slug),
                     ),
-                    _Choice(
-                      label: 'Most read',
-                      selected: _trending,
-                      onTap: () => _show(trending: true),
-                    ),
-                    for (final c in categories)
-                      _Choice(
-                        label: c.name,
-                        selected: !_trending && _category == c.slug,
-                        onTap: () => _show(category: c.slug),
-                      ),
-                  ],
+                ],
+              ),
+            ),
+            BreakingStrip(cards: breaking),
+            ...feed.when(
+              skipLoadingOnRefresh: true,
+              loading: () => const [
+                Padding(
+                  padding: EdgeInsets.all(48),
+                  child: Center(child: CircularProgressIndicator()),
                 ),
-              ),
-              BreakingStrip(cards: breaking),
-              ...feed.when(
-                skipLoadingOnRefresh: true,
-                loading: () => const [
-                  Padding(
-                    padding: EdgeInsets.all(48),
-                    child: Center(child: CircularProgressIndicator()),
-                  ),
-                ],
-                error: (err, _) => [
-                  ErrorRetryView(
-                    error: err,
-                    errorContext: 'news',
-                    compact: true,
-                    onRetry: () => ref.invalidate(newsFeedProvider(_query)),
-                  ),
-                ],
-                data: (s) => _stories(context, s, sections),
-              ),
-            ],
-          ),
+              ],
+              error: (err, _) => [
+                ErrorRetryView(
+                  error: err,
+                  errorContext: 'news',
+                  compact: true,
+                  onRetry: () => ref.invalidate(newsFeedProvider(_query)),
+                ),
+              ],
+              data: (s) => _stories(context, s, sections, adEvery),
+            ),
+          ],
         ),
       ),
     ));
   }
 
   /// The list, with [sections] (the separate sections' blocks, Latest view
-  /// only) after its first few stories.
+  /// only) after its first few stories, an ad after every [adEvery] stories
+  /// (none when 0), and "Load more news" while there are more pages.
   List<Widget> _stories(
     BuildContext context,
     NewsFeedState s,
     List<Widget> sections,
+    int adEvery,
   ) {
     final t = Theme.of(context).textTheme;
     if (s.items.isEmpty) {
@@ -195,24 +213,35 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
       for (final c in lead ? s.items.skip(1) : s.items) NewsListTile(card: c),
     ];
     final at = min(_storiesBeforeSections, tiles.length);
+    final adAfter = newsListAdBreaks(
+      tiles.length,
+      every: adEvery,
+      avoid: sections.isEmpty ? null : at,
+    ).toSet();
     return [
-      ...tiles.take(at),
-      ...sections,
-      ...tiles.skip(at),
-      if (s.loadingMore)
-        const Padding(
-          padding: EdgeInsets.all(16),
-          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        )
-      else if (s.loadMoreFailed)
-        Center(
-          child: TextButton(
+      for (var i = 0; i < tiles.length; i++) ...[
+        tiles[i],
+        if (i + 1 == at) ...sections,
+        if (adAfter.contains(i + 1))
+          // Keyed by the stories above it, so a page loading below keeps
+          // the ads already shown (no new request).
+          AdSlot(
+            key: ValueKey('news-ad-${i + 1}'),
+            place: AdPlaces.newsList,
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+          ),
+      ],
+      if (s.hasMore)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: NewsLoadMoreButton(
+            loading: s.loadingMore,
+            failed: s.loadMoreFailed,
             onPressed: () =>
                 ref.read(newsFeedProvider(_query).notifier).loadMore(),
-            child: const Text("Couldn't load more — try again"),
           ),
         )
-      else if (!s.hasMore && s.items.length > 6)
+      else if (s.items.length > 6)
         Padding(
           padding: const EdgeInsets.all(16),
           child: Text(

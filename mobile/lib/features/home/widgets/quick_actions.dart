@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/tokens.dart';
+import '../../academy/academy_bonus_tag.dart';
 import '../../academy/screens/academy_screen.dart';
 import '../../ipo/screens/ipo_screen.dart';
 import '../../market/screens/commodities_screen.dart';
@@ -69,6 +70,8 @@ class QuickActions extends StatelessWidget {
         label: 'Academy',
         color: m.down,
         onTap: () => open(const AcademyScreen()),
+        // While a lesson bonus is there to earn or claim.
+        badge: const AcademyBonusTag(onIcon: true),
       ),
     ];
     const perRow = 4;
@@ -95,11 +98,16 @@ class _QuickAction {
   final String label;
   final Color color;
   final VoidCallback onTap;
+
+  /// Over the icon's top-right corner (it draws nothing when there's
+  /// nothing to say).
+  final Widget? badge;
   const _QuickAction({
     required this.icon,
     required this.label,
     required this.color,
     required this.onTap,
+    this.badge,
   });
 }
 
@@ -110,6 +118,17 @@ class _ActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    final icon = Container(
+      width: 48,
+      height: 48,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: action.color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(AppRadius.sm + 2),
+      ),
+      child: Icon(action.icon, color: action.color, size: 22),
+    );
+    final badge = action.badge;
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadius.sm),
       onTap: action.onTap,
@@ -117,16 +136,16 @@ class _ActionTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
         child: Column(
           children: [
-            Container(
-              width: 48,
-              height: 48,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: action.color.withValues(alpha: 0.13),
-                borderRadius: BorderRadius.circular(AppRadius.sm + 2),
+            if (badge == null)
+              icon
+            else
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  icon,
+                  Positioned(top: -7, right: -14, child: badge),
+                ],
               ),
-              child: Icon(action.icon, color: action.color, size: 22),
-            ),
             const SizedBox(height: 7),
             Text(
               action.label,

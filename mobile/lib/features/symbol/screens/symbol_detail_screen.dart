@@ -102,7 +102,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
   String get _displayName {
     if (_isEquityExchange) return companyNameFor(widget.symbol);
     final label = commodityLabelFor(widget.symbol);
-    final contract = prettyContract(_tradingsymbol);
+    final contract = prettyContract(_tradingsymbol, exchange: _exchange);
     return label != null ? '$label · ${contract.replaceFirst(widget.symbol.toUpperCase(), '').trim()}' : contract;
   }
 
@@ -291,12 +291,15 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     });
   }
 
+  /// The order ticket; [type] opens it on that order type (a stop, from the
+  /// position card's "Set stop-loss").
   Future<void> _openTrade(
     OrderSide side,
     Quote? quote,
     PortfolioPosition? position,
-    double walletBalance,
-  ) async {
+    double walletBalance, {
+    OrderType? type,
+  }) async {
     final tick = ref.read(latestTicksProvider)[_key];
     final snapLtp = (_snapshot?['ltp'] as num?)?.toDouble();
     // Reference price for the sheet: prefer a live tick, then the FULL-quote
@@ -310,6 +313,14 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     // Contract facts (futures margin rate, commodity unit) from the quote; an
     // exit of a margined position also needs its avg price + blocked margin.
     var contract = TradeContract.fromQuote(_quoteRaw ?? _snapshot);
+    // A sale comes out of the position on show, under its own product (the
+    // user's default product may be the other one).
+    final exitProduct =
+        position != null && position.quantity > 0 && side == OrderSide.sell
+            ? (position.isIntraday
+                ? OrderProduct.intraday
+                : OrderProduct.delivery)
+            : null;
     if (position != null && side == OrderSide.sell) {
       contract = contract.withPosition(
         avgPrice: position.avgPrice,
@@ -334,6 +345,9 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
           1,
       contract: contract,
       displayName: _displayName,
+      product: exitProduct,
+      lockProduct: exitProduct != null,
+      initialType: type,
     );
     if (order != null && mounted) {
       final (text, color) = _orderFeedback(side, order);
@@ -540,7 +554,19 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
                   );
                 }),
                 if (position != null) ...[
-                  _PositionCard(position: position, liveLtp: tick?.ltp),
+                  _PositionCard(
+                    position: position,
+                    liveLtp: tick?.ltp,
+                    onStopLoss: position.quantity > 0
+                        ? () => _openTrade(
+                              OrderSide.sell,
+                              null,
+                              position,
+                              snapshot!.wallet.available,
+                              type: OrderType.stopLoss,
+                            )
+                        : null,
+                  ),
                   const SizedBox(height: 16),
                 ],
                 if (_isIndex) ...[
@@ -1044,8 +1070,15 @@ class _StatCell extends StatelessWidget {
 }
 
 class _PositionCard extends StatelessWidget {
-  const _PositionCard({required this.position, this.liveLtp});
+  const _PositionCard({
+    required this.position,
+    this.liveLtp,
+    this.onStopLoss,
+  });
   final PortfolioPosition position;
+
+  /// Opens a stop-loss for this holding; null for a (legacy) short.
+  final VoidCallback? onStopLoss;
 
   /// The symbol's live price: the card moves with it, like the portfolio
   /// tile (same shared formula, [LivePosition]).
@@ -1149,6 +1182,17 @@ class _PositionCard extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ],
+          if (onStopLoss != null) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: onStopLoss,
+                icon: const Icon(Icons.shield_outlined, size: 18),
+                label: const Text('Set stop-loss'),
+              ),
             ),
           ],
         ],
