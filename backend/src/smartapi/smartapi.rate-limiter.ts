@@ -381,16 +381,18 @@ class Lane {
     if (limit.perHour) this.hour = new HourBudget(limit.perHour);
   }
 
+  /** The earliest start, at or after `now`, that keeps every cap (books nothing). */
+  earliest(now: number): number {
+    return Math.max(this.window.earliest(now), this.hour?.earliest(now) ?? now);
+  }
+
   /**
    * Books the earliest start that keeps every cap and returns how long the
    * caller must wait for it (ms), or null, booking nothing, when that wait
    * would be longer than `maxWaitMs`.
    */
   book(now: number, maxWaitMs: number): number | null {
-    const start = Math.max(
-      this.window.earliest(now),
-      this.hour?.earliest(now) ?? now,
-    );
+    const start = this.earliest(now);
     if (start - now > maxWaitMs) return null;
     this.window.book(start);
     this.hour?.book(start);
@@ -480,6 +482,32 @@ export class SmartApiRateLimiter {
       throw new BrokerBusy(bucket);
     }
     if (wait > 0) await sleep(wait);
+  }
+
+  /**
+   * How long a call on [bucket] would wait for its slot now (ms), booking
+   * nothing: null when it would be refused (its lane full for longer than
+   * the caller may wait, or a website call's share full). With several
+   * SmartAPI accounts, this is how they're compared before one is asked.
+   */
+  peek(bucket: RateBucket, now = Date.now()): number | null {
+    const run = lanes.getStore();
+    let wait = 0;
+    const share = run?.lane === 'website' ? this.website[bucket] : undefined;
+    if (run && share) {
+      if (run.refused) return null;
+      const start = share.earliest(now);
+      if (start - now > WEBSITE_MAX_WAIT_MS) return null;
+      wait = start - now;
+    }
+    const laneWait = this.lanes[bucket].earliest(now) - now;
+    if (laneWait > (run?.maxWaitMs ?? this.maxWaitMs)) return null;
+    return Math.max(wait, laneWait);
+  }
+
+  /** Calls [bucket]'s hourly budget would let start at once (null: no hourly cap). */
+  hourLeft(bucket: RateBucket, now = Date.now()): number | null {
+    return this.lanes[bucket].status(now).hourBudgetLeft;
   }
 
   /**

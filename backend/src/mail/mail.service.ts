@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppConfig } from '../config/configuration';
+import { sendingKind } from './mail-accounts';
 import { MailDeliveries } from './mail-deliveries';
 import { isConnectionError, MailQueue } from './mail-queue';
 import { MailTransport } from './mail-transport';
@@ -130,7 +131,14 @@ export class MailService {
   private readonly siteUrl: string;
   private readonly logoUrl: string;
   private readonly iconUrl: string;
-  readonly configured: boolean;
+
+  /**
+   * True when some email account can send (the .env's or one added in the
+   * admin console; see MailTransport).
+   */
+  get configured(): boolean {
+    return this.transport.configured;
+  }
 
   constructor(
     config: ConfigService<AppConfig, true>,
@@ -144,12 +152,13 @@ export class MailService {
     this.siteUrl = smtp.siteUrl;
     this.logoUrl = `${smtp.assetsUrl}/logo.png`;
     this.iconUrl = `${smtp.assetsUrl}/icon.png`;
-    this.configured = transport.configured;
-    if (!this.configured) {
+    // The .env's accounts are known now; any added in the admin console are
+    // read before the app starts (MailTransport logs them).
+    if (!transport.configured) {
       this.logger.warn(
-        'SMTP not configured (set SMTP_HOST/SMTP_USER/SMTP_PASS). Emails will be logged to the console instead of sent.',
+        'SMTP not configured in the .env (set SMTP_HOST/SMTP_USER/SMTP_PASS). Unless an email account is added in the admin console, emails will be logged to the console instead of sent.',
       );
-    } else {
+    } else if (smtp.host) {
       this.logger.log(`SMTP configured (${smtp.host}:${smtp.port})`);
     }
   }
@@ -531,7 +540,7 @@ export class MailService {
   ): Promise<void> {
     const what = `kind=${opts.kind} lane=${lane} deliveryId=${deliveryId ?? '-'} to=${maskAddress(message.to)}`;
     try {
-      await this.transport.deliver(lane, message);
+      await sendingKind(opts.kind, () => this.transport.deliver(lane, message));
     } catch (err) {
       this.logger.error(
         `mail outcome=failed ${what} attempts=1 direct=true error="${cleanError(err)}"`,

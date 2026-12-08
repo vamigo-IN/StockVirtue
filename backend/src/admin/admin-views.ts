@@ -105,6 +105,8 @@ export interface LayoutOpts {
     | 'ads'
     | 'newsroom'
     | 'monitoring'
+    | 'email-accounts'
+    | 'smartapi-accounts'
     | 'health'
     | 'settings'
     | 'audit';
@@ -136,6 +138,18 @@ const NAV_ITEMS = [
   { key: 'ads', label: 'App ads', href: '/admin/ads', icon: '▣' },
   { key: 'newsroom', label: 'Newsroom', href: '/admin/newsroom', icon: '✎' },
   { key: 'monitoring', label: 'Traffic', href: '/admin/monitoring', icon: '◎' },
+  {
+    key: 'email-accounts',
+    label: 'Email accounts',
+    href: '/admin/email-accounts',
+    icon: '@',
+  },
+  {
+    key: 'smartapi-accounts',
+    label: 'SmartAPI accounts',
+    href: '/admin/smartapi-accounts',
+    icon: '⌁',
+  },
   { key: 'health', label: 'System health', href: '/admin/health', icon: '♥' },
   { key: 'settings', label: 'Settings', href: '/admin/settings', icon: '⚙' },
   { key: 'audit', label: 'Audit log', href: '/admin/audit', icon: '☰' },

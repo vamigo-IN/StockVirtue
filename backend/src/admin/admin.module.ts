@@ -20,6 +20,7 @@ import { AdminShieldService } from './admin-shield.service';
 import { AdminStatsService } from './admin-stats.service';
 import { AdminUsersService } from './admin-users.service';
 import { AcademyAdminController } from './academy-admin.controller';
+import { AccountsAdminController } from './accounts-admin.controller';
 import { AdminController } from './admin.controller';
 
 @Module({
@@ -41,8 +42,14 @@ import { AdminController } from './admin.controller';
     QueueModule,
     BullModule.registerQueue({ name: QUEUES.signupReminders }),
   ],
-  // The Academy's lessons and bonus quizzes are edited on their own pages.
-  controllers: [AdminController, AcademyAdminController],
+  // The Academy's lessons and bonus quizzes are edited on their own pages,
+  // and so are the email and SmartAPI accounts (MailModule is @Global; the
+  // SmartAPI accounts come from SmartApiModule).
+  controllers: [
+    AdminController,
+    AcademyAdminController,
+    AccountsAdminController,
+  ],
   providers: [
     AdminAuditService,
     AdminAuthService,

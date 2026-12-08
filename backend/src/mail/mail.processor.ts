@@ -18,6 +18,7 @@ import {
   MailWorkerHandle,
   realMailBull,
 } from './mail-queue';
+import { sendingKind } from './mail-accounts';
 import { isPermanentSmtpError, MailTransport } from './mail-transport';
 import {
   cleanError,
@@ -99,7 +100,9 @@ export class MailJobProcessor {
       throw markRecorded(err);
     }
     try {
-      await this.transport.deliver(lane, messageOf(data));
+      await sendingKind(data.kind, () =>
+        this.transport.deliver(lane, messageOf(data)),
+      );
     } catch (err) {
       const permanent = isPermanentSmtpError(err);
       const lastTry = attempt >= (job.opts.attempts ?? 1);
