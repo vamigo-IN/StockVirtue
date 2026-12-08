@@ -39,6 +39,11 @@ import { SmartApiService } from '../smartapi/smartapi.service';
 import { WalletService } from '../wallet/wallet.service';
 import { stoppedForExpiry } from './contract-hours';
 import { intradayClosedAt } from './fills-plan';
+import {
+  stopLimitProblem,
+  stopSideProblem,
+  wrongProductProblem,
+} from './stop-loss-rules';
 
 interface PlaceOrderInput {
   userId: string;
@@ -446,6 +451,9 @@ export class OrdersService {
     }
 
     const type = input.type ?? OrderType.MARKET;
+    if (input.side === OrderSide.SELL && !input.forceFill) {
+      await this.assertSellsHeldProduct(input, inst, inst.isEquity);
+    }
     if (type === OrderType.LIMIT) {
       if (input.limitPrice === undefined || input.limitPrice <= 0) {
         throw new BadRequestException('limitPrice is required for LIMIT');
@@ -456,6 +464,12 @@ export class OrdersService {
       if (input.triggerPrice === undefined || input.triggerPrice <= 0) {
         throw new BadRequestException('triggerPrice is required for STOP_LOSS');
       }
+      this.assertStopRules(
+        input.side,
+        input.triggerPrice,
+        inst.exchange,
+        inst.token,
+      );
       return this.placeStopLoss({ ...input, type, inst });
     }
     if (type === OrderType.STOP_LOSS_LIMIT) {
@@ -469,6 +483,13 @@ export class OrdersService {
           'limitPrice is required for STOP_LOSS_LIMIT',
         );
       }
+      this.assertStopRules(
+        input.side,
+        input.triggerPrice,
+        inst.exchange,
+        inst.token,
+        input.limitPrice,
+      );
       return this.placeStopLossLimit({ ...input, type, inst });
     }
     if (type === OrderType.TRAILING_STOP) {
@@ -517,6 +538,61 @@ export class OrdersService {
       );
     }
     return position.quantity < 0 && -position.quantity === input.quantity;
+  }
+
+  /// A sell under the product the instrument isn't held under is refused
+  /// with where it is held (wrongProductProblem), not as a short sale.
+  /// Read-only: the placement's own checks still decide.
+  private async assertSellsHeldProduct(
+    input: PlaceOrderInput,
+    inst: Instrument,
+    equity: boolean,
+  ): Promise<void> {
+    const longUnder = async (product: OrderProduct) => {
+      const position = await this.prisma.position.findUnique({
+        where: {
+          userId_symboltoken_exchange_product: {
+            userId: input.userId,
+            symboltoken: inst.token,
+            exchange: inst.exchange,
+            product,
+          },
+        },
+        select: { quantity: true },
+      });
+      return (position?.quantity ?? 0) > 0;
+    };
+    const requested = input.product ?? OrderProduct.DELIVERY;
+    if (await longUnder(requested)) return;
+    const other =
+      requested === OrderProduct.DELIVERY
+        ? OrderProduct.INTRADAY
+        : OrderProduct.DELIVERY;
+    const problem = wrongProductProblem(
+      requested,
+      (await longUnder(other)) ? [other] : [],
+      equity ? inst.name : inst.symbol,
+      equity,
+    );
+    if (problem) throw new BadRequestException(problem);
+  }
+
+  /// A stop's trigger on the far side of the price now, and a stop-loss
+  /// limit's limit no better than its trigger (stop-loss-rules.ts). The price
+  /// is the live feed's only, never a broker call: with none current (market
+  /// shut, instrument not streaming) the trigger isn't judged here, and the
+  /// app checks it against the last price it shows.
+  private assertStopRules(
+    side: OrderSide,
+    trigger: number,
+    exchange: string,
+    token: string,
+    limit?: number,
+  ): void {
+    const problem =
+      (limit !== undefined ? stopLimitProblem(side, trigger, limit) : null) ??
+      stopSideProblem(side, trigger, this.live?.price(exchange, token)?.ltp);
+    if (problem) throw new BadRequestException(problem);
   }
 
   /// After-market MARKET order: reserve at the last-known price and queue it
@@ -1666,6 +1742,23 @@ export class OrdersService {
       }
       if (newTriggerP !== null && newTriggerP <= 0n) {
         throw new BadRequestException('Trigger price must be positive');
+      }
+      // A moved stop follows the rules a new one does.
+      if (
+        (order.type === OrderType.STOP_LOSS ||
+          order.type === OrderType.STOP_LOSS_LIMIT) &&
+        (patch.triggerPrice != null || patch.limitPrice != null) &&
+        newTriggerP !== null
+      ) {
+        this.assertStopRules(
+          order.side,
+          Number(newTriggerP) / 100,
+          order.exchange,
+          order.symboltoken,
+          order.type === OrderType.STOP_LOSS_LIMIT && newLimitP !== null
+            ? Number(newLimitP) / 100
+            : undefined,
+        );
       }
 
       // The "threshold" is whichever price the reservation is sized

@@ -774,7 +774,12 @@ class _PositionTile extends ConsumerWidget {
   const _PositionTile({required this.position});
   final PortfolioPosition position;
 
-  Future<void> _squareOff(BuildContext context, WidgetRef ref) async {
+  /// Square off, or ([type] a stop) set a stop-loss on this position.
+  Future<void> _exit(
+    BuildContext context,
+    WidgetRef ref, {
+    OrderType? type,
+  }) async {
     // Closing a long means selling, closing a short means buying. Quantity
     // is always |position.quantity|; product matches the position's so we
     // close the exact same slot (an MIS long doesn't accidentally trigger
@@ -813,6 +818,12 @@ class _PositionTile extends ConsumerWidget {
         margin: position.margin,
         leveraged: position.leveraged,
       ),
+      // This position's own product: the user's default product may be the
+      // other one, and selling under it was refused as a short sale.
+      product:
+          position.isIntraday ? OrderProduct.intraday : OrderProduct.delivery,
+      lockProduct: true,
+      initialType: type,
     );
     if (order != null) {
       ref.invalidate(portfolioProvider);
@@ -951,54 +962,87 @@ class _PositionTile extends ConsumerWidget {
               color: scheme.outlineVariant.withValues(alpha: 0.18),
             ),
             const SizedBox(height: 6),
+            Text(
+              // A margined futures position: what's blocked vs. the
+              // real contract exposure it controls.
+              position.leveraged
+                  ? 'Margin ${formatInrCompact(position.margin)} · '
+                      'Exposure ${formatInrCompact((ltp ?? position.avgPrice) * qty.abs())}'
+                  : 'Invested ${formatInr(position.invested)} · Now '
+                      '${formatInr(live.currentValue)}',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: scheme.onSurface.withValues(alpha: 0.6),
+              ),
+            ),
+            const SizedBox(height: 8),
             Row(
               children: [
+                // A stop-loss guards what's held (a legacy short can only
+                // be covered).
+                if (!isShort) ...[
+                  Expanded(
+                    child: _TileAction(
+                      icon: Icons.shield_outlined,
+                      label: 'Stop-loss',
+                      color: scheme.primary,
+                      onPressed: () =>
+                          _exit(context, ref, type: OrderType.stopLoss),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
-                  child: Text(
-                    // A margined futures position: what's blocked vs. the
-                    // real contract exposure it controls.
-                    position.leveraged
-                        ? 'Margin ${formatInrCompact(position.margin)} · '
-                            'Exposure ${formatInrCompact((ltp ?? position.avgPrice) * qty.abs())}'
-                        : 'Invested ${formatInr(position.invested)} · Now '
-                            '${formatInr(live.currentValue)}',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: scheme.onSurface.withValues(alpha: 0.6),
-                    ),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: () => _squareOff(context, ref),
-                  icon: const Icon(
-                    Icons.close_fullscreen,
-                    size: 14,
+                  child: _TileAction(
+                    icon: Icons.close_fullscreen,
+                    label: 'Square off',
                     color: _downColor,
-                  ),
-                  label: const Text(
-                    'Square off',
-                    style: TextStyle(
-                      color: _downColor,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                    ),
-                  ),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    minimumSize: const Size(0, 28),
-                    backgroundColor: _downColor.withValues(alpha: 0.1),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
+                    onPressed: () => _exit(context, ref),
                   ),
                 ),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A position tile's action: a compact, tinted button.
+class _TileAction extends StatelessWidget {
+  const _TileAction({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 14, color: color),
+      label: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.w700,
+          fontSize: 12,
+        ),
+      ),
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        minimumSize: const Size(0, 32),
+        backgroundColor: color.withValues(alpha: 0.1),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     );
   }
