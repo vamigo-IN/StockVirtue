@@ -3,14 +3,34 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { AppConfig, SmartApiConfig } from '../config/configuration';
 import { RedisService } from '../redis/redis.service';
-import { BrokerBreaker, BrokerCall, BrokerRefused } from './smartapi.breaker';
-import { SmartApiClient } from './smartapi.client';
+import { AccountLogger, BrokerAccount, BrokerHttp } from './broker-account';
+import {
+  BrokerAccountInfo,
+  BrokerCredentials,
+  BrokerStrategy,
+  PRIMARY_BROKER_ID,
+  brokerPickOrder,
+  envBrokerLabel,
+  serviceOfBucket,
+} from './broker-accounts';
+import {
+  BrokerAccountRefused,
+  BrokerAccountsService,
+} from './broker-accounts.service';
+import {
+  BrokerBreaker,
+  BrokerCall,
+  BrokerRefused,
+  isBrokerUnavailable,
+} from './smartapi.breaker';
+import { SmartApiClient, smartApiHttp } from './smartapi.client';
 import { totp } from './totp';
 import {
   currentBrokerLane,
@@ -73,6 +93,17 @@ const CANDLE_STALE_MS = 15 * 60_000;
 const MARKETDATA_STALE_MS = 5 * 60_000;
 const LAST_GOOD_MAX_ENTRIES = 500;
 
+/** How often the saved accounts are read again (a change made here applies at once). */
+const ACCOUNTS_SYNC_MS = 60_000;
+/** The console's "Check" on one account, at most this often. */
+const CHECK_GAP_MS = 10_000;
+/** What "Check" asks for: the Nifty 50 index. */
+const CHECK_LTP: LtpRequest = {
+  exchange: 'NSE',
+  tradingsymbol: 'Nifty 50',
+  symboltoken: '99926000',
+};
+
 /** How long a candle answer is kept: briefly when it has no rows. */
 const candleKeepMs = (rows: unknown[]) =>
   rows.length > 0 ? CANDLE_CACHE_MS : EMPTY_CANDLE_CACHE_MS;
@@ -127,14 +158,57 @@ const PACING_SAVE_MS = 5_000;
 /** A little over an hour: older pacing no longer limits anything. */
 const PACING_TTL_SECONDS = 3_700;
 
+/** An account the live price feed may connect with. */
+export interface FeedTarget {
+  accountId: string;
+  apiKey: string;
+  clientCode: string;
+}
+
+/** The account carrying the live price feed, signed in (see `feedSession`). */
+export interface FeedSession extends FeedTarget {
+  label: string;
+  feedToken: string;
+}
+
+/** One account's state, for the admin console. */
+export interface BrokerAccountStatus {
+  id: string;
+  signedIn: boolean;
+  sessionTtlSeconds: number | null;
+  carriesFeed: boolean;
+  lanes: ReturnType<SmartApiRateLimiter['status']> | null;
+  pauses: ReturnType<BrokerBreaker['status']>;
+  lastOkAt: number | null;
+  lastError: { at: number; text: string } | null;
+}
+
+/** An account that can't sign in was asked for a session. */
+class CantSignIn extends Error {
+  constructor(label: string) {
+    super(
+      `The SmartAPI account “${label}” can’t sign in (its PIN or TOTP secret is missing).`,
+    );
+    this.name = 'CantSignIn';
+  }
+}
+
+/**
+ * Every SmartAPI call: sessions, pacing, pauses after a refusal, a short
+ * response cache, and the account each call goes to.
+ *
+ * There may be several accounts (see broker-accounts.ts). Angel One counts
+ * its limits per account, so each one has its own session, pacing and
+ * pauses; a call goes to the account the chosen way of picking gives (in
+ * order, taking turns, or the one with the most room left), among those set
+ * to serve that kind of call, and when that account is full for the moment,
+ * paused after a refusal, or can't sign in, to the next. With one account
+ * (the .env's, as before) everything works exactly as it always has.
+ */
 @Injectable()
 export class SmartApiService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SmartApiService.name);
   private readonly cfg: SmartApiConfig;
-  private loginInFlight: Promise<LoginData> | null = null;
-  // In-memory mirror of the Redis session so the hot path doesn't do a Redis
-  // round-trip on every SmartAPI call.
-  private sessionCache: { data: LoginData; at: number } | null = null;
   // Response micro-cache + in-flight coalescing map (see `cached`). The cache
   // is kept in the order answers came in, so the cap drops the oldest.
   private readonly cache = new Map<
@@ -150,37 +224,114 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
   private staleLoggedAt = 0;
   /** When each "EX:token INTERVAL" last logged a candle answer with no rows. */
   private readonly emptyCandleLog = new Map<string, number>();
-  /** Pauses a lane after the broker refuses it (see BrokerBreaker). */
-  private readonly breaker = new BrokerBreaker(this.logger);
+  /** Pauses the .env account's lanes after the broker refuses one (see BrokerBreaker). */
+  private readonly breaker: BrokerBreaker;
   private pacingTimer: NodeJS.Timeout | null = null;
+  private syncTimer: NodeJS.Timeout | null = null;
+  private unsubscribe: (() => void) | null = null;
+
+  /** The .env's account (SMARTAPI_KEY…), always there. */
+  private readonly primary: BrokerAccount;
+  /** The other accounts that can sign in, by id. */
+  private readonly others = new Map<string, BrokerAccount>();
+  /** The accounts in the saved order. */
+  private accounts: BrokerAccount[];
+  private strategy: BrokerStrategy = 'failover';
+  /** Round-robin turns, per kind of call. */
+  private readonly turns = new Map<RateBucket, number>();
+  /** The account the live price feed is on (set by SmartApiWsService). */
+  private feedAccountId: string | null = null;
+  private readonly accountListeners = new Set<() => void>();
+  private readonly lastCheck = new Map<string, number>();
 
   constructor(
     config: ConfigService<AppConfig, true>,
     private readonly redis: RedisService,
     private readonly client: SmartApiClient,
     private readonly limiter: SmartApiRateLimiter,
+    /** The saved accounts; without it (unit tests) only the .env account is used. */
+    @Optional() private readonly registry?: BrokerAccountsService,
   ) {
     this.cfg = config.get('smartapi', { infer: true });
+    let primary: BrokerAccount | null = null;
+    this.breaker = new BrokerBreaker(
+      new AccountLogger(
+        SmartApiService.name,
+        () => primary?.label ?? envBrokerLabel(0),
+        () => this.several(),
+      ),
+    );
+    primary = new BrokerAccount(
+      PRIMARY_BROKER_ID,
+      envBrokerLabel(0),
+      {
+        apiKey: this.cfg.apiKey ?? '',
+        clientCode: this.cfg.clientCode ?? '',
+        pin: this.cfg.pin ?? '',
+        totpSecret: this.cfg.totpSecret ?? '',
+      },
+      this.client.http,
+      this.limiter,
+      this.breaker,
+      SESSION_KEY,
+      PACING_KEY,
+    );
+    this.primary = primary;
+    this.accounts = [primary];
   }
 
   async onModuleInit() {
-    // Before any broker call, the login included.
-    await this.restorePacing();
+    if (this.registry) {
+      try {
+        await this.syncAccounts();
+      } catch (err) {
+        this.logger.warn(
+          `Couldn't read the SmartAPI accounts: ${(err as Error).message}`,
+        );
+      }
+      this.unsubscribe = this.registry.onChange(() => void this.resync());
+      this.syncTimer = setInterval(() => void this.resync(), ACCOUNTS_SYNC_MS);
+      this.syncTimer.unref?.();
+    }
+    // Before any broker call, the login included. (The other accounts' were
+    // taken up as they were set up, in syncAccounts: a second time would
+    // count their last minute twice.)
+    await this.restorePacingOf(this.primary);
     this.pacingTimer = setInterval(
       () => void this.savePacing(),
       PACING_SAVE_MS,
     );
     this.pacingTimer.unref?.();
-    if (!this.cfg.pin) {
-      this.logger.warn('SMARTAPI_PIN not set — skipping auto-login');
+    const signIn = this.accounts.filter((a) => a.enabled && this.canTry(a));
+    if (signIn.length === 0) {
+      this.logger.warn(
+        this.accounts.length > 1
+          ? 'No active SmartAPI account can sign in — skipping auto-login'
+          : 'SMARTAPI_PIN not set — skipping auto-login',
+      );
       return;
     }
+    const [first, ...rest] = signIn;
     try {
-      await this.getValidSession();
-      this.logger.log('SmartAPI session ready');
+      await this.sessionOf(first);
+      this.logger.log(
+        this.several()
+          ? `SmartAPI session ready (${first.label})`
+          : 'SmartAPI session ready',
+      );
     } catch (err) {
       this.logger.error(
-        `SmartAPI auto-login failed: ${(err as Error).message}`,
+        `SmartAPI auto-login failed${this.several() ? ` (${first.label})` : ''}: ${(err as Error).message}`,
+      );
+    }
+    // The others sign in in the background (each logs its own failure).
+    for (const account of rest) {
+      void this.sessionOf(account).then(
+        () => this.logger.log(`SmartAPI session ready (${account.label})`),
+        (err: unknown) =>
+          this.logger.error(
+            `SmartAPI auto-login failed (${account.label}): ${(err as Error).message}`,
+          ),
       );
     }
   }
@@ -188,24 +339,238 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy() {
     if (this.pacingTimer) clearInterval(this.pacingTimer);
     this.pacingTimer = null;
+    if (this.syncTimer) clearInterval(this.syncTimer);
+    this.syncTimer = null;
+    this.unsubscribe?.();
     await this.savePacing();
   }
 
+  // ─── Accounts ───────────────────────────────────────────────────
+
+  /** True with more than one account that may be used. */
+  private several(): boolean {
+    let n = 0;
+    for (const a of this.accounts) if (a.enabled && a.canSignIn) n++;
+    return n > 1;
+  }
+
   /**
-   * Takes up the broker pacing the previous process saved: each lane's last
-   * minute and hourly budget, and any pause after a refusal. In memory only,
-   * every restart (a deploy, a crash) began a fresh hour, so a few restarts
-   * within one could take the account over Angel One's hourly limit, and a
-   * restart during a block called the broker straight away.
+   * Whether signing in to `account` is worth trying. The .env account is
+   * tried whenever SMARTAPI_PIN is set, as it always was; the others need
+   * all four keys.
    */
-  private async restorePacing(): Promise<void> {
+  private canTry(account: BrokerAccount): boolean {
+    return account === this.primary ? !!account.creds.pin : account.canSignIn;
+  }
+
+  private all(): BrokerAccount[] {
+    return [this.primary, ...this.others.values()];
+  }
+
+  private async resync(): Promise<void> {
     try {
-      const raw = await this.redis.client.get(PACING_KEY);
+      await this.syncAccounts();
+    } catch (err) {
+      this.logger.warn(
+        `Couldn't apply the SmartAPI accounts: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Brings the accounts in line with the saved list: names, order, services,
+   * paused or not. An account whose keys changed starts afresh (a new client
+   * and session; its pacing is kept when it's still the same Angel One
+   * account). Accounts that can't sign in are left out.
+   */
+  private async syncAccounts(): Promise<void> {
+    if (!this.registry) return;
+    const snap = await this.registry.current();
+    const next: BrokerAccount[] = [];
+    const keep = new Set<string>();
+    for (const info of snap.accounts) {
+      if (info.id === PRIMARY_BROKER_ID) {
+        this.applyInfo(this.primary, info);
+        next.push(this.primary);
+        continue;
+      }
+      if (!info.creds) continue;
+      keep.add(info.id);
+      let account = this.others.get(info.id);
+      if (account && !account.sameCreds(info.creds)) {
+        account = this.replaced(account, info.creds);
+        this.others.set(info.id, account);
+      }
+      if (!account) {
+        account = this.newAccount(info.id, info.label, info.creds);
+        this.others.set(info.id, account);
+        await this.restorePacingOf(account);
+      }
+      this.applyInfo(account, info);
+      next.push(account);
+    }
+    for (const id of [...this.others.keys()]) {
+      if (!keep.has(id)) this.others.delete(id);
+    }
+    // The .env account is always there, used or not.
+    if (!next.includes(this.primary)) this.primary.enabled = false;
+    this.accounts = next.length > 0 ? next : [this.primary];
+    this.strategy = snap.strategy;
+    for (const listener of this.accountListeners) {
+      try {
+        listener();
+      } catch (err) {
+        this.logger.warn(
+          `A SmartAPI accounts listener failed: ${(err as Error).message}`,
+        );
+      }
+    }
+  }
+
+  private applyInfo(account: BrokerAccount, info: BrokerAccountInfo): void {
+    account.label = info.label;
+    account.enabled = info.enabled;
+    account.services = new Set(info.services);
+  }
+
+  private newAccount(
+    id: string,
+    label: string,
+    creds: BrokerCredentials,
+    carry?: { limiter: SmartApiRateLimiter; breaker: BrokerBreaker },
+  ): BrokerAccount {
+    // Named by its id, so the name stays right once its keys change (the
+    // breaker then carries over to a new BrokerAccount).
+    const breaker =
+      carry?.breaker ??
+      new BrokerBreaker(
+        new AccountLogger(
+          SmartApiService.name,
+          () => this.others.get(id)?.label ?? label,
+          () => true,
+        ),
+      );
+    return new BrokerAccount(
+      id,
+      label,
+      creds,
+      smartApiHttp(creds.apiKey),
+      carry?.limiter ?? new SmartApiRateLimiter(),
+      breaker,
+      `${SESSION_KEY}:${id}`,
+      `${PACING_KEY}:${id}`,
+    );
+  }
+
+  /** The account with new keys: a fresh client and session. */
+  private replaced(
+    old: BrokerAccount,
+    creds: BrokerCredentials,
+  ): BrokerAccount {
+    const sameAccount = old.creds.clientCode === creds.clientCode;
+    void this.redis.client.del(old.sessionKey).catch(() => undefined);
+    this.logger.log(
+      `SmartAPI account “${old.label}”: keys changed, signing in afresh`,
+    );
+    return this.newAccount(
+      old.id,
+      old.label,
+      creds,
+      sameAccount ? { limiter: old.limiter, breaker: old.breaker } : undefined,
+    );
+  }
+
+  /** Calls `listener` after the accounts change (the live feed may have to move). */
+  onAccountsChanged(listener: () => void): () => void {
+    this.accountListeners.add(listener);
+    return () => this.accountListeners.delete(listener);
+  }
+
+  /** Accounts that may be used now: active, and able to sign in (or the .env's, as before). */
+  private usable(): BrokerAccount[] {
+    return this.accounts.filter(
+      (a) => a.enabled && (a.canSignIn || a === this.primary),
+    );
+  }
+
+  /**
+   * The accounts to try for one call on `bucket`, best first. Only those
+   * set to serve its kind of call (and, for the website, set to serve it);
+   * if none is, any account. With one, that's it; with several, the chosen
+   * way of picking orders those that can take the call now.
+   */
+  private order(bucket: RateBucket): BrokerAccount[] {
+    const usable = this.usable();
+    const service = serviceOfBucket(bucket);
+    const website = currentBrokerLane() === 'website';
+    const fit = usable.filter(
+      (a) => a.serves(service) && (!website || a.serves('website')),
+    );
+    const pool = fit.length > 0 ? fit : usable;
+    if (pool.length <= 1) return pool.length === 1 ? pool : [this.primary];
+    const now = Date.now();
+    let turn = 0;
+    if (this.strategy === 'round-robin') {
+      turn = this.turns.get(bucket) ?? 0;
+      this.turns.set(bucket, (turn + 1) % 1_000_000);
+    }
+    return brokerPickOrder(
+      pool.map((account, index) => ({
+        account,
+        index,
+        waitMs: this.waitOn(account, bucket, now),
+        hourLeft: account.limiter.hourLeft(bucket, now),
+      })),
+      this.strategy,
+      turn,
+    );
+  }
+
+  /** How long a call on `bucket` would wait on `account` (null: it can't take it now). */
+  private waitOn(
+    account: BrokerAccount,
+    bucket: RateBucket,
+    now: number,
+  ): number | null {
+    if (account.breaker.blocked(bucket, now)) return null;
+    if (!account.sessionCache && account.breaker.blocked('login', now)) {
+      return null;
+    }
+    return account.limiter.peek(bucket, now);
+  }
+
+  /** Whether a call that failed on one account may go to the next. */
+  private passOn(err: unknown): boolean {
+    return (
+      isBrokerUnavailable(err) ||
+      err instanceof CantSignIn ||
+      err instanceof ServiceUnavailableException
+    );
+  }
+
+  // ─── Pacing across restarts ─────────────────────────────────────
+
+  /**
+   * Takes up the broker pacing the previous process saved for `account`:
+   * each lane's last minute and hourly budget, and any pause after a
+   * refusal. In memory only, every restart (a deploy, a crash) began a fresh
+   * hour, so a few restarts within one could take the account over Angel
+   * One's hourly limit, and a restart during a block called the broker
+   * straight away. Once per account and process: the last minute's calls
+   * are added to what's there.
+   */
+  private async restorePacingOf(account: BrokerAccount): Promise<void> {
+    try {
+      const raw = await this.redis.client.get(account.pacingKey);
       if (!raw) return;
       const saved = JSON.parse(raw) as { lanes?: unknown; pauses?: unknown };
-      this.limiter.restore(saved.lanes);
-      this.breaker.restore(saved.pauses);
-      this.logger.log('Broker pacing taken up from before the restart');
+      account.limiter.restore(saved.lanes);
+      account.breaker.restore(saved.pauses);
+      this.logger.log(
+        account === this.primary
+          ? 'Broker pacing taken up from before the restart'
+          : `Broker pacing taken up from before the restart (${account.label})`,
+      );
     } catch (err) {
       this.logger.warn(
         `Couldn't take up the broker pacing from before the restart: ${(err as Error).message}`,
@@ -215,48 +580,125 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
 
   /** Saves the pacing for the next process (every few seconds, and at shutdown). */
   private async savePacing(): Promise<void> {
-    try {
-      await this.redis.client.set(
-        PACING_KEY,
-        JSON.stringify({
-          lanes: this.limiter.pacing(),
-          pauses: this.breaker.snapshot(),
-        }),
-        'EX',
-        PACING_TTL_SECONDS,
-      );
-    } catch {
-      // Redis unreachable: the next save tries again. Pacing in memory is
-      // unaffected; only a restart meanwhile would lose it.
+    for (const account of this.all()) {
+      try {
+        await this.redis.client.set(
+          account.pacingKey,
+          JSON.stringify({
+            lanes: account.limiter.pacing(),
+            pauses: account.breaker.snapshot(),
+          }),
+          'EX',
+          PACING_TTL_SECONDS,
+        );
+      } catch {
+        // Redis unreachable: the next save tries again. Pacing in memory is
+        // unaffected; only a restart meanwhile would lose it.
+      }
     }
   }
+
+  // ─── Sessions ───────────────────────────────────────────────────
 
   generateTotp(): string {
     return totp(this.cfg.totpSecret);
   }
 
-  async getStatus(): Promise<SessionStatus> {
-    const cached = await this.redis.client.get(SESSION_KEY);
-    if (!cached) return { authenticated: false };
-    const session = JSON.parse(cached) as LoginData;
-    const ttl = await this.redis.client.ttl(SESSION_KEY);
-    return {
-      authenticated: true,
-      ttlSeconds: ttl,
-      feedTokenAvailable: Boolean(session.feedToken),
-    };
+  /** Whether some account can sign in (the live feed needs one). */
+  canStream(): boolean {
+    return this.accounts.some((a) => a.enabled && this.canTry(a));
   }
 
+  async getStatus(): Promise<SessionStatus> {
+    const order = this.usable();
+    const feed = order.find((a) => a.id === this.feedAccountId);
+    for (const account of feed ? [feed, ...order] : order) {
+      const cached = await this.redis.client.get(account.sessionKey);
+      if (!cached) continue;
+      const session = JSON.parse(cached) as LoginData;
+      const ttl = await this.redis.client.ttl(account.sessionKey);
+      return {
+        authenticated: true,
+        ttlSeconds: ttl,
+        feedTokenAvailable: Boolean(session.feedToken),
+      };
+    }
+    return { authenticated: false };
+  }
+
+  /** The .env account's session (signing in if needed). */
   async getValidSession(): Promise<LoginData> {
-    const c = this.sessionCache;
+    return this.sessionOf(this.primary);
+  }
+
+  /**
+   * The account the live price feed should use, signed in: the first
+   * active one set to carry it (any active one if none is), skipping those
+   * in `avoid` (the feed failed on them lately) unless nothing else signs
+   * in. Throws the first account's failure when none can.
+   */
+  async feedSession(avoid?: ReadonlySet<string>): Promise<FeedSession> {
+    const pool = this.feedPool();
+    const ordered = [
+      ...pool.filter((a) => !avoid?.has(a.id)),
+      ...pool.filter((a) => avoid?.has(a.id)),
+    ];
+    let first: Error | undefined;
+    for (const account of ordered) {
+      try {
+        const session = await this.sessionOf(account);
+        return {
+          accountId: account.id,
+          label: account.label,
+          apiKey: account.creds.apiKey,
+          clientCode: account.creds.clientCode,
+          feedToken: session.feedToken,
+        };
+      } catch (err) {
+        first ??= err instanceof Error ? err : new Error(String(err));
+      }
+    }
+    throw first ?? new CantSignIn(this.primary.label);
+  }
+
+  /**
+   * The account the live feed would pick first now, with the keys it would
+   * connect with (so a change of keys moves the feed too).
+   */
+  preferredFeed(avoid?: ReadonlySet<string>): FeedTarget | null {
+    const pool = this.feedPool();
+    const account = pool.find((a) => !avoid?.has(a.id)) ?? pool[0];
+    return account
+      ? {
+          accountId: account.id,
+          apiKey: account.creds.apiKey,
+          clientCode: account.creds.clientCode,
+        }
+      : null;
+  }
+
+  /** The live feed says which account it's on (shown in the console). */
+  noteFeedAccount(id: string | null): void {
+    this.feedAccountId = id;
+  }
+
+  private feedPool(): BrokerAccount[] {
+    const usable = this.usable();
+    const fit = usable.filter((a) => a.serves('feed'));
+    const pool = fit.length > 0 ? fit : usable;
+    return pool.length > 0 ? pool : [this.primary];
+  }
+
+  private async sessionOf(account: BrokerAccount): Promise<LoginData> {
+    const c = account.sessionCache;
     if (c && Date.now() - c.at < SESSION_CACHE_MS) return c.data;
-    const cached = await this.redis.client.get(SESSION_KEY);
+    const cached = await this.redis.client.get(account.sessionKey);
     if (cached) {
       const data = JSON.parse(cached) as LoginData;
-      this.sessionCache = { data, at: Date.now() };
+      account.sessionCache = { data, at: Date.now() };
       return data;
     }
-    return this.login();
+    return this.login(account);
   }
 
   /** TTL micro-cache + in-flight coalescing: repeated OR concurrent calls for
@@ -358,28 +800,31 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
     this.staleLoggedAt = now;
   }
 
-  private login(): Promise<LoginData> {
-    if (this.loginInFlight) return this.loginInFlight;
-    if (!this.cfg.pin) {
-      throw new ServiceUnavailableException('SMARTAPI_PIN not configured');
+  private login(account: BrokerAccount): Promise<LoginData> {
+    if (account.loginInFlight) return account.loginInFlight;
+    if (!account.creds.pin) {
+      if (account === this.primary) {
+        throw new ServiceUnavailableException('SMARTAPI_PIN not configured');
+      }
+      throw new CantSignIn(account.label);
     }
-    this.loginInFlight = this.doLogin().finally(() => {
-      this.loginInFlight = null;
+    account.loginInFlight = this.doLogin(account).finally(() => {
+      account.loginInFlight = null;
     });
-    return this.loginInFlight;
+    return account.loginInFlight;
   }
 
-  private async doLogin(): Promise<LoginData> {
-    const totp = this.generateTotp();
-    const call = await this.brokerSlot('login');
+  private async doLogin(account: BrokerAccount): Promise<LoginData> {
+    const code = totp(account.creds.totpSecret);
+    const call = await this.brokerSlot(account, 'login');
     let data: SmartApiResponse<LoginData>;
     try {
-      ({ data } = await this.client.http.post<SmartApiResponse<LoginData>>(
+      ({ data } = await account.http.post<SmartApiResponse<LoginData>>(
         '/rest/auth/angelbroking/user/v1/loginByPassword',
         {
-          clientcode: this.cfg.clientCode,
-          password: this.cfg.pin,
-          totp,
+          clientcode: account.creds.clientCode,
+          password: account.creds.pin,
+          totp: code,
         },
       ));
       if (!data.status) {
@@ -392,10 +837,14 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
         err instanceof AxiosError
           ? new Error(`SmartAPI login ${httpFailure(err)}`, { cause: err })
           : (err as Error);
+      account.lastError = {
+        at: Date.now(),
+        text: failure.message.slice(0, 300),
+      };
       // Never tried again at once: every API call would retry it, and a run
       // of failed logins can get the account locked. The login lane pauses
       // (30 s, then longer) and one trial login then checks again.
-      const retryInMs = this.breaker.refused(
+      const retryInMs = account.breaker.refused(
         call,
         `the login failed (${failure.message})`,
       );
@@ -403,32 +852,44 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
         cause: err,
       });
     }
-    this.breaker.succeeded(call);
+    account.breaker.succeeded(call);
     await this.redis.client.set(
-      SESSION_KEY,
+      account.sessionKey,
       JSON.stringify(data.data),
       'EX',
       SESSION_TTL_SECONDS,
     );
-    this.sessionCache = { data: data.data, at: Date.now() };
-    this.logger.log('SmartAPI login succeeded');
+    account.sessionCache = { data: data.data, at: Date.now() };
+    this.logger.log(
+      this.several()
+        ? `SmartAPI login succeeded (${account.label})`
+        : 'SmartAPI login succeeded',
+    );
     return data.data;
   }
 
+  // ─── The calls ──────────────────────────────────────────────────
+
   async getLtp(req: LtpRequest): Promise<LtpData> {
-    return this.callAuthed('ltp', async (jwt) => {
-      const { data } = await this.client.http.post<SmartApiResponse<LtpData>>(
-        '/rest/secure/angelbroking/order/v1/getLtpData',
-        req,
-        { headers: { Authorization: `Bearer ${jwt}` } },
+    return this.callAuthed('ltp', (jwt, http) => this.ltpCall(jwt, http, req));
+  }
+
+  private async ltpCall(
+    jwt: string,
+    http: BrokerHttp,
+    req: LtpRequest,
+  ): Promise<LtpData> {
+    const { data } = await http.post<SmartApiResponse<LtpData>>(
+      '/rest/secure/angelbroking/order/v1/getLtpData',
+      req,
+      { headers: { Authorization: `Bearer ${jwt}` } },
+    );
+    if (!data.status) {
+      throw new Error(
+        `SmartAPI LTP error: ${data.message} (${data.errorcode})`,
       );
-      if (!data.status) {
-        throw new Error(
-          `SmartAPI LTP error: ${data.message} (${data.errorcode})`,
-        );
-      }
-      return data.data;
-    });
+    }
+    return data.data;
   }
 
   async getCandles(req: CandleRequest): Promise<CandleRow[]> {
@@ -439,8 +900,8 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
       sig,
       CANDLE_CACHE_MS,
       () =>
-        this.callAuthed('candles', async (jwt) => {
-          const { data } = await this.client.http.post<
+        this.callAuthed('candles', async (jwt, http) => {
+          const { data } = await http.post<
             SmartApiResponse<CandleRow[] | null>
           >('/rest/secure/angelbroking/historical/v1/getCandleData', req, {
             headers: { Authorization: `Bearer ${jwt}` },
@@ -491,10 +952,8 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
     );
     if (Object.keys(nonEmpty).length === 0) return [];
     const run = () =>
-      this.callAuthed('quote', async (jwt) => {
-        const { data } = await this.client.http.post<
-          SmartApiResponse<MultiQuoteData>
-        >(
+      this.callAuthed('quote', async (jwt, http) => {
+        const { data } = await http.post<SmartApiResponse<MultiQuoteData>>(
           '/rest/secure/angelbroking/market/v1/quote/',
           { mode, exchangeTokens: nonEmpty },
           { headers: { Authorization: `Bearer ${jwt}` } },
@@ -528,8 +987,8 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
       sig,
       CANDLE_CACHE_MS,
       () =>
-        this.callAuthed('candles', async (jwt) => {
-          const { data } = await this.client.http.post<
+        this.callAuthed('candles', async (jwt, http) => {
+          const { data } = await http.post<
             SmartApiResponse<CandleOIRow[] | null>
           >(
             '/rest/secure/angelbroking/historical/v1/getCandleData',
@@ -557,8 +1016,8 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
       key,
       MARKETDATA_CACHE_MS,
       () =>
-        this.callAuthed('marketData', async (jwt) => {
-          const { data } = await this.client.http.post<
+        this.callAuthed('marketData', async (jwt, http) => {
+          const { data } = await http.post<
             SmartApiResponse<GainersLosersRow[]>
           >(
             '/rest/secure/angelbroking/marketData/v1/gainersLosers',
@@ -586,10 +1045,8 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
       key,
       MARKETDATA_CACHE_MS,
       () =>
-        this.callAuthed('marketData', async (jwt) => {
-          const { data } = await this.client.http.post<
-            SmartApiResponse<OIBuildupRow[]>
-          >(
+        this.callAuthed('marketData', async (jwt, http) => {
+          const { data } = await http.post<SmartApiResponse<OIBuildupRow[]>>(
             '/rest/secure/angelbroking/marketData/v1/OIBuildup',
             { datatype, expirytype },
             { headers: { Authorization: `Bearer ${jwt}` } },
@@ -611,12 +1068,11 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
       'pcr',
       PCR_CACHE_MS,
       () =>
-        this.callAuthed('marketData', async (jwt) => {
-          const { data } = await this.client.http.get<
-            SmartApiResponse<PutCallRatioRow[]>
-          >('/rest/secure/angelbroking/marketData/v1/putCallRatio', {
-            headers: { Authorization: `Bearer ${jwt}` },
-          });
+        this.callAuthed('marketData', async (jwt, http) => {
+          const { data } = await http.get<SmartApiResponse<PutCallRatioRow[]>>(
+            '/rest/secure/angelbroking/marketData/v1/putCallRatio',
+            { headers: { Authorization: `Bearer ${jwt}` } },
+          );
           if (!data.status) {
             throw new Error(
               `SmartAPI PCR error: ${data.message} (${data.errorcode})`,
@@ -639,10 +1095,8 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
       key,
       MARKETDATA_CACHE_MS,
       () =>
-        this.callAuthed('marketData', async (jwt) => {
-          const { data } = await this.client.http.post<
-            SmartApiResponse<OptionGreekRow[]>
-          >(
+        this.callAuthed('marketData', async (jwt, http) => {
+          const { data } = await http.post<SmartApiResponse<OptionGreekRow[]>>(
             '/rest/secure/angelbroking/marketData/v1/optionGreek',
             { name, expirydate },
             { headers: { Authorization: `Bearer ${jwt}` } },
@@ -660,10 +1114,8 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
 
   /** SPAN + exposure margin preview for a basket of positions. */
   async getMarginBatch(positions: MarginPosition[]): Promise<MarginPreview> {
-    return this.callAuthed('margin', async (jwt) => {
-      const { data } = await this.client.http.post<
-        SmartApiResponse<MarginPreview>
-      >(
+    return this.callAuthed('margin', async (jwt, http) => {
+      const { data } = await http.post<SmartApiResponse<MarginPreview>>(
         '/rest/secure/angelbroking/margin/v1/batch',
         { positions },
         { headers: { Authorization: `Bearer ${jwt}` } },
@@ -677,9 +1129,35 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /**
+   * Runs one call on the best account for it (see `order`). When that
+   * account can't take it (its lane full or paused, Angel One refusing it,
+   * or it can't sign in), the next one tries; the first such refusal is
+   * thrown when none can. Any other failure is the call's own and ends it.
+   */
   private async callAuthed<T>(
     bucket: RateBucket,
-    fn: (jwt: string) => Promise<T>,
+    fn: (jwt: string, http: BrokerHttp) => Promise<T>,
+  ): Promise<T> {
+    const order = this.order(bucket);
+    if (order.length <= 1) return this.callOn(order[0], bucket, fn);
+    let refused: Error | undefined;
+    for (const account of order) {
+      try {
+        return await this.callOn(account, bucket, fn);
+      } catch (err) {
+        if (!this.passOn(err)) throw err;
+        // passOn accepts only Error kinds.
+        refused ??= err as Error;
+      }
+    }
+    throw refused ?? new Error('No SmartAPI account could take the call.');
+  }
+
+  private async callOn<T>(
+    account: BrokerAccount,
+    bucket: RateBucket,
+    fn: (jwt: string, http: BrokerHttp) => Promise<T>,
   ): Promise<T> {
     // One retry, after a fresh login, when the session has expired (401).
     // None when the broker refuses us for the rate: retrying (three times a
@@ -687,34 +1165,33 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
     // instead, and its calls fail at once until a trial call gets through
     // (BrokerBreaker).
     for (let relogged = false; ; relogged = true) {
-      const session = await this.getValidSession();
-      const call = await this.brokerSlot(bucket);
+      const session = await this.sessionOf(account);
+      const call = await this.brokerSlot(account, bucket);
       try {
-        const value = await fn(session.jwtToken);
-        this.breaker.succeeded(call);
+        const value = await fn(session.jwtToken, account.http);
+        account.breaker.succeeded(call);
+        account.lastOkAt = Date.now();
         return value;
       } catch (err) {
         if (this.isRateLimitError(err)) {
           // Logged once by the breaker, not once per call.
-          const retryInMs = this.breaker.refused(
+          const retryInMs = account.breaker.refused(
             call,
             'Angel One refused them for exceeding its rate limit',
           );
-          throw new BrokerRefused(
-            bucket,
+          const message =
             err instanceof AxiosError
               ? `SmartAPI ${httpFailure(err)}`
-              : (err as Error).message,
-            retryInMs,
-            { cause: err },
-          );
+              : (err as Error).message;
+          account.lastError = { at: Date.now(), text: message.slice(0, 300) };
+          throw new BrokerRefused(bucket, message, retryInMs, { cause: err });
         }
         // Any other answer shows the lane isn't blocked; no answer at all
         // (a timeout, a dropped connection) says nothing either way.
         if (err instanceof AxiosError && !err.response) {
-          this.breaker.ended(call);
+          account.breaker.ended(call);
         } else {
-          this.breaker.succeeded(call);
+          account.breaker.succeeded(call);
         }
         // Expired session — drop the cache, re-login, retry once.
         if (
@@ -723,15 +1200,18 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
           err.response?.status === 401
         ) {
           this.logger.warn(
-            'SmartAPI 401 — clearing cached session and retrying',
+            this.several()
+              ? `SmartAPI 401 — clearing cached session and retrying (${account.label})`
+              : 'SmartAPI 401 — clearing cached session and retrying',
           );
-          this.sessionCache = null;
-          await this.redis.client.del(SESSION_KEY);
-          await this.login();
+          account.sessionCache = null;
+          await this.redis.client.del(account.sessionKey);
+          await this.login(account);
           continue;
         }
         if (err instanceof AxiosError) {
           const message = `SmartAPI ${httpFailure(err)}`;
+          account.lastError = { at: Date.now(), text: message.slice(0, 300) };
           this.logger.error(message);
           throw new Error(message, { cause: err });
         }
@@ -741,18 +1221,22 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * A slot for one broker call on `bucket`: cleared by the breaker (throws
-   * BrokerPaused while the lane is paused), then paced by the limiter
-   * (throws BrokerBusy, or WebsiteShareFull for the website, when full).
+   * A slot for one broker call on `bucket` of `account`: cleared by its
+   * breaker (throws BrokerPaused while the lane is paused), then paced by
+   * its limiter (throws BrokerBusy, or WebsiteShareFull for the website,
+   * when full).
    */
-  private async brokerSlot(bucket: RateBucket): Promise<BrokerCall> {
-    const call = this.breaker.enter(bucket);
+  private async brokerSlot(
+    account: BrokerAccount,
+    bucket: RateBucket,
+  ): Promise<BrokerCall> {
+    const call = account.breaker.enter(bucket);
     try {
-      await this.limiter.acquire(bucket);
+      await account.limiter.acquire(bucket);
       // The lane may have been paused while this call waited for its slot.
-      this.breaker.recheck(call);
+      account.breaker.recheck(call);
     } catch (err) {
-      this.breaker.ended(call);
+      account.breaker.ended(call);
       throw err;
     }
     return call;
@@ -773,5 +1257,89 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
       return /exceeding access rate|AB1004|rate limit/i.test(err.message);
     }
     return false;
+  }
+
+  // ─── The admin console ──────────────────────────────────────────
+
+  /** Each account's session, pacing and pauses now. */
+  async accountsStatus(): Promise<BrokerAccountStatus[]> {
+    const now = Date.now();
+    return Promise.all(
+      this.all().map(async (account) => {
+        let signedIn: boolean;
+        let ttl: number | null = null;
+        try {
+          const [raw, left] = await Promise.all([
+            this.redis.client.get(account.sessionKey),
+            this.redis.client.ttl(account.sessionKey),
+          ]);
+          signedIn = !!raw;
+          ttl = left > 0 ? left : null;
+        } catch {
+          signedIn = !!account.sessionCache;
+        }
+        return {
+          id: account.id,
+          signedIn,
+          sessionTtlSeconds: ttl,
+          carriesFeed: account.id === this.feedAccountId,
+          lanes:
+            typeof account.limiter.status === 'function'
+              ? account.limiter.status(now)
+              : null,
+          pauses: account.breaker.status(now),
+          lastOkAt: account.lastOkAt,
+          lastError: account.lastError,
+        };
+      }),
+    );
+  }
+
+  /**
+   * The console's "Check": signs the account in when it has no session, then
+   * asks Angel One for the Nifty 50 price through it. Says what happened;
+   * throws BrokerAccountRefused (with Angel One's words) when it fails.
+   */
+  async checkAccount(id: string): Promise<string> {
+    let account = this.all().find((a) => a.id === id);
+    if (!account) {
+      // Saved a moment ago, perhaps: read the list again.
+      await this.resync();
+      account = this.all().find((a) => a.id === id);
+    }
+    if (!account) {
+      throw new BrokerAccountRefused(
+        'That account isn’t in use: it may be missing a key. Edit it and save its keys again.',
+      );
+    }
+    if (!account.canSignIn) {
+      throw new BrokerAccountRefused(
+        'It can’t sign in: its PIN or TOTP secret is missing.',
+      );
+    }
+    const now = Date.now();
+    if (now - (this.lastCheck.get(id) ?? 0) < CHECK_GAP_MS) {
+      throw new BrokerAccountRefused(
+        'This account was checked a moment ago. Wait a few seconds.',
+      );
+    }
+    this.lastCheck.set(id, now);
+    const hadSession = !!(await this.redis.client
+      .get(account.sessionKey)
+      .catch(() => null));
+    try {
+      const ltp = await this.callOn(account, 'ltp', (jwt, http) =>
+        this.ltpCall(jwt, http, CHECK_LTP),
+      );
+      const price = Number(ltp?.ltp);
+      const answer = Number.isFinite(price)
+        ? `Angel One answered: Nifty 50 at ${price.toLocaleString('en-IN')}.`
+        : 'Angel One answered.';
+      return hadSession ? answer : `Signed in. ${answer}`;
+    } catch (err) {
+      throw new BrokerAccountRefused(
+        `Angel One didn’t answer through this account: ${(err as Error).message}`,
+      );
+    }
   }
 }

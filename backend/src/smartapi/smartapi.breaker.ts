@@ -209,6 +209,17 @@ export class BrokerBreaker {
     }
   }
 
+  /**
+   * Whether a call on `bucket` would be refused now (the lane paused, or its
+   * trial call still out), without counting as a call.
+   */
+  blocked(bucket: RateBucket, now = Date.now()): boolean {
+    const p = this.pauses.get(bucket);
+    if (!p) return false;
+    if (now < p.until) return true;
+    return p.trialAt !== 0 && now - p.trialAt < TRIAL_TIMEOUT_MS;
+  }
+
   /** The paused lanes, for diagnostics. */
   status(now = Date.now()) {
     return [...this.pauses].map(([bucket, p]) => ({

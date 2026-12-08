@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { SecretBoxService } from '../common/secret-box';
+import { BrokerAccountsService } from './broker-accounts.service';
 import { LivePricesService } from './live-prices.service';
 import { SmartApiClient } from './smartapi.client';
 import { SmartApiController } from './smartapi.controller';
@@ -10,9 +12,11 @@ import { SmartApiService } from './smartapi.service';
   providers: [
     SmartApiClient,
     SmartApiRateLimiter,
+    SecretBoxService,
+    BrokerAccountsService,
     SmartApiService,
     LivePricesService,
   ],
-  exports: [SmartApiService, LivePricesService],
+  exports: [SmartApiService, LivePricesService, BrokerAccountsService],
 })
 export class SmartApiModule {}

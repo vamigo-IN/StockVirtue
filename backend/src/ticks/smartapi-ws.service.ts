@@ -9,7 +9,7 @@ import { WebSocket } from 'ws';
 import { AppConfig, SmartApiConfig } from '../config/configuration';
 import { Exchange } from '../common/exchange';
 import { LivePricesService } from '../smartapi/live-prices.service';
-import { SmartApiService } from '../smartapi/smartapi.service';
+import { FeedTarget, SmartApiService } from '../smartapi/smartapi.service';
 import { parseTick } from './tick-parser';
 import { TickBusService } from './tick-bus.service';
 import {
@@ -25,6 +25,14 @@ const RECONNECT_MAX_MS = 30_000;
 const CORRELATION_ID = 'stockvirtue';
 /** Most instruments in one subscribe / unsubscribe frame. */
 const FRAME_TOKENS = 500;
+/**
+ * With several SmartAPI accounts: a connection that drops within a minute
+ * of connecting (or never connects) is a strike against its account, and
+ * three in a row move the feed to the next account for ten minutes.
+ */
+const QUICK_DROP_MS = 60_000;
+const STRIKES_TO_MOVE = 3;
+const AVOID_MS = 10 * 60_000;
 
 /**
  * 3 = SnapQuote (quote + 5-level depth + 52-week range + circuit limits), for
@@ -56,6 +64,17 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
   /** What's subscribed on the current connection, and in which mode. */
   private readonly upstream = new Map<string, FeedMode>();
   private destroyed = false;
+  /** Between asking for a session and having a socket. */
+  private connecting = false;
+  /** The account the socket was opened with, and when it opened (0: not yet). */
+  private feedOn: (FeedTarget & { openedAt: number }) | null = null;
+  /** Set while the feed closes on purpose to move to another account. */
+  private moving = false;
+  /** Quick drops in a row, by account. */
+  private readonly strikes = new Map<string, number>();
+  /** Accounts the feed stays off until then, by account. */
+  private readonly avoidUntil = new Map<string, number>();
+  private unsubscribe: (() => void) | null = null;
 
   constructor(
     config: ConfigService<AppConfig, true>,
@@ -67,8 +86,17 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit() {
-    if (!this.cfg.pin) {
-      this.logger.warn('SMARTAPI_PIN not set — skipping tick WS connect');
+    // The SmartAPI accounts can change in the admin console: the feed may
+    // have to move, or start once there's an account to sign in with.
+    this.unsubscribe = this.smartapi.onAccountsChanged(() =>
+      this.accountsChanged(),
+    );
+    if (!this.isEnabled()) {
+      this.logger.warn(
+        this.cfg.pin
+          ? 'No active SmartAPI account can sign in — skipping tick WS connect'
+          : 'SMARTAPI_PIN not set — skipping tick WS connect',
+      );
       return;
     }
     void this.connect();
@@ -76,14 +104,15 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy() {
     this.destroyed = true;
+    this.unsubscribe?.();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.ws?.close();
   }
 
-  /** Whether the feed runs at all (it needs SMARTAPI_PIN). */
+  /** Whether the feed runs at all (it needs an account that can sign in). */
   isEnabled(): boolean {
-    return !!this.cfg.pin;
+    return this.smartapi.canStream();
   }
 
   async addRef(exchange: Exchange, token: string): Promise<void> {
@@ -210,14 +239,24 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async connect(): Promise<void> {
-    if (this.destroyed) return;
+    if (this.destroyed || this.connecting) return;
+    this.connecting = true;
     try {
-      const session = await this.smartapi.getValidSession();
+      // The account to stream with (the .env's alone, unless more were
+      // added): signed in, skipping any the feed kept dropping on lately.
+      const session = await this.smartapi.feedSession(this.avoided());
+      if (this.destroyed) return;
+      this.feedOn = {
+        accountId: session.accountId,
+        apiKey: session.apiKey,
+        clientCode: session.clientCode,
+        openedAt: 0,
+      };
       this.ws = new WebSocket(WS_URL, {
         headers: {
           Authorization: `Bearer ${session.feedToken}`,
-          'x-api-key': this.cfg.apiKey,
-          'x-client-code': this.cfg.clientCode,
+          'x-api-key': session.apiKey,
+          'x-client-code': session.clientCode,
           'x-feed-token': session.feedToken,
         },
       });
@@ -232,12 +271,60 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       this.logger.error(`WS connect failed: ${(err as Error).message}`);
       this.scheduleReconnect();
+    } finally {
+      this.connecting = false;
     }
+  }
+
+  /** The accounts the feed is staying off for now (see AVOID_MS). */
+  private avoided(): Set<string> {
+    const now = Date.now();
+    const out = new Set<string>();
+    for (const [id, until] of this.avoidUntil) {
+      if (until > now) out.add(id);
+      else this.avoidUntil.delete(id);
+    }
+    return out;
+  }
+
+  /**
+   * The SmartAPI accounts changed (or were read again): moves the feed when
+   * another account should now carry it (its account paused, taken off the
+   * feed, its keys changed, or another put first), and starts it when there
+   * was no account to sign in with before.
+   */
+  private accountsChanged(): void {
+    if (this.destroyed) return;
+    const want = this.smartapi.preferredFeed(this.avoided());
+    if (!this.ws) {
+      if (!this.connecting && !this.reconnectTimer && this.isEnabled()) {
+        void this.connect();
+      }
+      return;
+    }
+    const on = this.feedOn;
+    if (
+      !want ||
+      !on ||
+      (want.accountId === on.accountId &&
+        want.apiKey === on.apiKey &&
+        want.clientCode === on.clientCode)
+    ) {
+      return;
+    }
+    this.logger.log('SmartAPI accounts changed: moving the live feed');
+    this.moving = true;
+    this.reconnectDelay = RECONNECT_BASE_MS;
+    this.ws.close();
   }
 
   private onOpen(): void {
     this.logger.log('SmartAPI WS connected');
     this.reconnectDelay = RECONNECT_BASE_MS;
+    if (this.feedOn) {
+      this.feedOn.openedAt = Date.now();
+      this.smartapi.noteFeedAccount(this.feedOn.accountId);
+    }
     this.livePrices.feedOpened();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = setInterval(() => {
@@ -311,7 +398,44 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
     this.ws = null;
     this.upstream.clear();
     this.livePrices.feedClosed();
+    this.noteDrop();
     if (!this.destroyed) this.scheduleReconnect();
+  }
+
+  /**
+   * Counts a quick drop against the feed's account (see QUICK_DROP_MS); the
+   * third in a row keeps the feed off it for a while, when another account
+   * can carry it. A connection that held clears its account's count.
+   */
+  private noteDrop(): void {
+    const on = this.feedOn;
+    this.feedOn = null;
+    const moving = this.moving;
+    this.moving = false;
+    if (!on) return;
+    // Only an open socket was reported as carrying the feed (onOpen).
+    if (on.openedAt > 0) this.smartapi.noteFeedAccount(null);
+    if (moving) return;
+    const held = on.openedAt > 0 && Date.now() - on.openedAt >= QUICK_DROP_MS;
+    if (held) {
+      this.strikes.delete(on.accountId);
+      return;
+    }
+    const strikes = (this.strikes.get(on.accountId) ?? 0) + 1;
+    if (strikes < STRIKES_TO_MOVE) {
+      this.strikes.set(on.accountId, strikes);
+      return;
+    }
+    this.strikes.delete(on.accountId);
+    this.avoidUntil.set(on.accountId, Date.now() + AVOID_MS);
+    const next = this.smartapi.preferredFeed(this.avoided());
+    if (next && next.accountId !== on.accountId) {
+      this.logger.warn(
+        `The live feed dropped ${STRIKES_TO_MOVE} times in a row on one SmartAPI account; ` +
+          `moving it to the next account for ${AVOID_MS / 60_000} minutes.`,
+      );
+      this.reconnectDelay = RECONNECT_BASE_MS;
+    }
   }
 
   private scheduleReconnect(): void {

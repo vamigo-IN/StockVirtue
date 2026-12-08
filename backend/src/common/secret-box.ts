@@ -10,7 +10,12 @@ import {
 import { AppConfig } from '../config/configuration';
 
 /** What a sealed value protects; bound into the ciphertext so one can't stand in for another. */
-export type SecretPurpose = 'news-source' | 'ai-provider' | 'media-storage';
+export type SecretPurpose =
+  | 'news-source'
+  | 'ai-provider'
+  | 'media-storage'
+  | 'mail-account'
+  | 'broker-account';
 
 const VERSION = 'sb1';
 
@@ -27,7 +32,8 @@ export class SecretUnreadableError extends Error {
 
 /**
  * AES-256-GCM sealing for credentials kept in the database (news-source API
- * keys, AI provider keys, the R2 secret key). Sealed values read
+ * keys, AI provider keys, the R2 secret key, the passwords of email accounts
+ * and the SmartAPI accounts added in the admin console). Sealed values read
  * "sb1:<key id>:<iv>:<tag>:<ciphertext>": the key id tells a key change
  * (NEWSROOM_SECRETS_KEY or JWT_ACCESS_SECRET rotated) apart from corruption,
  * so the portal can ask for the secret again instead of failing.
