@@ -10,6 +10,8 @@ import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
 import '../market_repository.dart';
 import '../../../widgets/ui/skeletons.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// Sectional view over the full indices universe (broad / sectoral /
 /// strategy). Live ticks paint the LTP and % chip in-place when subscribed.
@@ -62,7 +64,7 @@ class _IndicesScreenState extends ConsumerState<IndicesScreen> {
   @override
   Widget build(BuildContext context) {
     final indices = ref.watch(allIndexQuotesProvider);
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.indices, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Indices',
@@ -106,7 +108,7 @@ class _IndicesScreenState extends ConsumerState<IndicesScreen> {
           },
         ),
       ),
-    );
+    ));
   }
 }
 

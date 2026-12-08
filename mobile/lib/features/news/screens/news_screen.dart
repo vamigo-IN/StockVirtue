@@ -9,6 +9,8 @@ import '../news_models.dart';
 import '../news_repository.dart';
 import '../widgets/news_separate_section.dart';
 import '../widgets/news_tiles.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// All of StockVirtue's news: latest or most read, by category, with
 /// breaking stories on top, search, and the reader's saved stories.
@@ -70,7 +72,7 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
               ),
           ]
         : const <Widget>[];
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.news, child: Scaffold(
       appBar: AppBar(
         title: const Text('News', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: [
@@ -161,7 +163,7 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   /// The list, with [sections] (the separate sections' blocks, Latest view

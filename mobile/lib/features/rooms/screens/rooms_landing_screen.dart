@@ -11,6 +11,8 @@ import 'create_room_screen.dart';
 import 'join_by_code_screen.dart';
 import 'room_detail_screen.dart';
 import '../../../widgets/ui/skeletons.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/ad_slot.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -190,6 +192,12 @@ class _MyRoomsTab extends ConsumerWidget {
                 ),
                 const SizedBox(height: 10),
               ],
+              // The admin's "Below your rooms" ad, ending clear of the
+              // buttons in the corner.
+              const AdSlot(
+                place: AdPlaces.rooms,
+                padding: EdgeInsets.only(top: 4, bottom: 40),
+              ),
             ],
           );
         },
@@ -302,6 +310,12 @@ class _PublicRoomsTab extends ConsumerWidget {
                 ),
                 const SizedBox(height: 10),
               ],
+              // The admin's "Below your rooms" ad, ending clear of the
+              // buttons in the corner.
+              const AdSlot(
+                place: AdPlaces.rooms,
+                padding: EdgeInsets.only(top: 4, bottom: 40),
+              ),
             ],
           );
         },

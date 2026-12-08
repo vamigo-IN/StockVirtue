@@ -19,6 +19,8 @@ import '../../auth/auth_controller.dart';
 import '../rooms_providers.dart';
 import '../rooms_repository.dart';
 import '../../../widgets/ui/skeletons.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -252,7 +254,7 @@ class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
     final async = ref.watch(roomDetailProvider(widget.roomId));
     final me = ref.watch(authControllerProvider).value;
     final isOwner = async.value?.ownerId == me?.id;
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.room, child: Scaffold(
       appBar: AppBar(
         title: Text(
           async.value?.name ?? 'Room',
@@ -319,7 +321,7 @@ class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

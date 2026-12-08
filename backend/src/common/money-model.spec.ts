@@ -1,6 +1,6 @@
-import { isContractSupported, normalizedLotSize } from './contract-specs';
+import { commoditySpec, normalizedLotSize } from './contract-specs';
 import { computeFees, feeSegmentFor } from './fees';
-import { futuresMarginP } from './margin';
+import { futuresMarginP, isMarginTraded } from './margin';
 import {
   commodityCloseMinutes,
   isMarketOpen,
@@ -10,46 +10,49 @@ import { valuePosition } from './valuation';
 
 const RUPEE = 100n; // paise
 
-describe('MCX contract normalisation', () => {
-  it('re-expresses lots in quotation units so price × qty is the contract value', () => {
-    // GOLD: 1 kg lot quoted per 10 g → 100 units per lot.
-    expect(normalizedLotSize('MCX', 'GOLD', 1)).toBe(100);
-    // GOLDM: 100 g lot quoted per 10 g → 10 (the raw "100" was 10× too big).
-    expect(normalizedLotSize('MCX', 'GOLDM', 100)).toBe(10);
-    // Base metals trade in tonnes but quote per kg.
-    expect(normalizedLotSize('MCX', 'ZINC', 5)).toBe(5000);
-    expect(normalizedLotSize('MCX', 'ALUMINI', 1)).toBe(1000);
+describe('commodity unit trading', () => {
+  it('trades every commodity by the quoted unit — lot 1, whatever the exchange lot', () => {
+    // Angel reports the exchange trading unit (GOLD "1" = 1 kg, ZINC "5" =
+    // 5 MT); the simulator ignores it so a free virtual wallet can trade.
+    expect(normalizedLotSize('MCX', 'GOLD', 1)).toBe(1);
+    expect(normalizedLotSize('MCX', 'GOLDM', 100)).toBe(1);
+    expect(normalizedLotSize('MCX', 'ZINC', 5)).toBe(1);
+    expect(normalizedLotSize('MCX', 'SILVER100', 1)).toBe(1);
+    expect(normalizedLotSize('MCX', 'SOMENEWCOMMODITY', 7)).toBe(1);
+    expect(normalizedLotSize('NCO', 'CASTOR', 5)).toBe(1);
   });
 
-  it('leaves contracts whose lot is already in quote units unchanged', () => {
-    expect(normalizedLotSize('MCX', 'CRUDEOIL', 100)).toBe(100);
-    expect(normalizedLotSize('MCX', 'SILVER', 30)).toBe(30);
-    expect(normalizedLotSize('MCX', 'SOMENEWCOMMODITY', 7)).toBe(7);
+  it('keeps real lot sizes for equity derivatives', () => {
     expect(normalizedLotSize('NFO', 'NIFTY', 75)).toBe(75);
+    expect(normalizedLotSize('BFO', 'SENSEX', 20)).toBe(20);
+    expect(normalizedLotSize('NSE', 'RELIANCE', 1)).toBe(1);
   });
 
-  it('values one lot of GOLD at the real 1 kg contract value', () => {
+  it('values one unit at the quoted price — one GOLD unit is 10 g', () => {
     const pricePer10g = 163_500; // ₹ per 10 g
-    const lot = normalizedLotSize('MCX', 'GOLD', 1);
-    expect(pricePer10g * lot).toBe(16_350_000); // ₹1.635 crore
-  });
-
-  it('blocks contracts it cannot value in whole units', () => {
-    expect(isContractSupported('MCX', 'SILVER100')).toBe(false);
-    expect(isContractSupported('MCX', 'GOLD')).toBe(true);
-    expect(isContractSupported('NSE', 'RELIANCE')).toBe(true);
+    expect(pricePer10g * normalizedLotSize('MCX', 'GOLD', 1)).toBe(163_500);
+    expect(commoditySpec('MCX', 'GOLD')).toMatchObject({
+      quoteUnit: '10 g',
+      exchangeLot: '1 kg',
+    });
+    expect(commoditySpec('MCX', 'crudeoil')?.quoteUnit).toBe('1 bbl');
+    expect(commoditySpec('NSE', 'GOLD')).toBeNull();
   });
 });
 
 describe('futures margin', () => {
-  it('blocks a fraction of contract value, by segment', () => {
+  it('margins equity futures only — commodity futures pay full value', () => {
+    expect(isMarginTraded('FUTIDX', 'NFO')).toBe(true);
+    expect(isMarginTraded('FUTSTK', 'NFO')).toBe(true);
+    expect(isMarginTraded('FUTCOM', 'MCX')).toBe(false);
+    expect(isMarginTraded('OPTIDX', 'NFO')).toBe(false);
+    expect(isMarginTraded('', 'NSE')).toBe(false);
+  });
+
+  it('blocks a fraction of contract value, index vs stock', () => {
     const notional = 1_000_000n * RUPEE; // ₹10 lakh
     expect(futuresMarginP(notional, 'NFO', 'NIFTY')).toBe(120_000n * RUPEE); // 12%
     expect(futuresMarginP(notional, 'NFO', 'RELIANCE')).toBe(200_000n * RUPEE); // 20%
-    expect(futuresMarginP(notional, 'MCX', 'GOLDM')).toBe(90_000n * RUPEE); // 9%
-    expect(futuresMarginP(notional, 'MCX', 'NATURALGAS')).toBe(
-      250_000n * RUPEE,
-    ); // 25%
   });
 });
 
@@ -151,20 +154,20 @@ describe('position valuation', () => {
   });
 
   it('adds only mark-to-market P&L for a margined futures long', () => {
-    // 10 GOLDM units (1 lot) bought at ₹1,60,000 / 10 g; margin ₹1.44 lakh.
+    // 1 NIFTY lot (75) bought at ₹26,000; 12% margin = ₹2.34 lakh.
     const v = valuePosition(
       {
-        quantity: 10,
-        avgPriceP: 160_000n * RUPEE,
-        marginP: 144_000n * RUPEE,
+        quantity: 75,
+        avgPriceP: 26_000n * RUPEE,
+        marginP: 234_000n * RUPEE,
         leveraged: true,
       },
-      161_000n * RUPEE,
+      26_100n * RUPEE,
     );
-    expect(v.unrealizedP).toBe(10_000n * RUPEE);
-    expect(v.equityP).toBe(10_000n * RUPEE); // margin never left the balance
-    expect(v.investedP).toBe(144_000n * RUPEE);
-    expect(v.exposureP).toBe(1_610_000n * RUPEE);
+    expect(v.unrealizedP).toBe(7_500n * RUPEE);
+    expect(v.equityP).toBe(7_500n * RUPEE); // margin never left the balance
+    expect(v.investedP).toBe(234_000n * RUPEE);
+    expect(v.exposureP).toBe(1_957_500n * RUPEE);
   });
 
   it('treats a short as a liability of its market value', () => {

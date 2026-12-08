@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth_controller.dart';
 import '../auth_errors.dart';
+import '../widgets/new_account_sheet.dart';
 import 'otp_screen.dart';
 
 /// Phone step of the auth flow: collects a number and kicks off Firebase Phone
@@ -44,7 +45,13 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
       final verificationId = await ref
           .read(authControllerProvider.notifier)
           .sendFirebaseOtp(phone);
-      if (!mounted) return;
+      // Android may have signed in by itself meanwhile (it reads the SMS),
+      // or be asking a new number to agree: no code to type then.
+      if (!mounted ||
+          ref.read(authControllerProvider).value != null ||
+          !(ModalRoute.isCurrentOf(context) ?? false)) {
+        return;
+      }
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) =>
@@ -52,7 +59,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
         ),
       );
     } catch (e) {
-      setState(() => _error = friendlyAuthError(e));
+      if (mounted) setState(() => _error = friendlyAuthError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -60,6 +67,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
 
   @override
   Widget build(BuildContext context) {
+    listenForPhoneSignIn(context, ref);
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Sign in with phone')),

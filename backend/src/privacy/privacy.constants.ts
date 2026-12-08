@@ -58,6 +58,9 @@ export const RETENTION = {
   emailDeliveries: 30 * DAY_MS,
   /** …and emails that could not be delivered, kept longer to look into. */
   failedEmailDeliveries: 90 * DAY_MS,
+  /** Rewarded-ad tickets (one per ad watched for an Academy bonus): used
+   *  within minutes; kept a month to answer "I watched it but wasn't paid". */
+  rewardedAdTickets: 30 * DAY_MS,
 } as const;
 
 /**
@@ -88,5 +91,11 @@ export const RECIPIENTS: readonly { name: string; data: string }[] = [
   {
     name: 'Financial Modeling Prep and TradingView',
     data: 'The app loads company logos and charts from them; they see your IP address and the symbols shown.',
+  },
+  {
+    // The app's ads (8 Dec 2026). The SDK starts only once ads are switched
+    // on in the admin console: update the notice before that.
+    name: 'Google AdMob',
+    data: 'When the app shows ads: your device and app details and IP address, and your advertising ID only if you allow it, to show and measure ads. For a rewarded ad, a one-time code that confirms you watched it. Never your name, email, trades or balance.',
   },
 ];

@@ -110,21 +110,36 @@ export class AutoSquareService {
    * server's own job: its broker calls wait their turn (up to 2 minutes)
    * rather than being refused when the lane is busy. Safe to repeat: a
    * second run finds only what is still open.
+   *
+   * `ordersUpTo`: pending intraday orders placed after this instant are left
+   * alone. A timed run passes the end of its own trading day, so one made up
+   * late (the API was down at 15:20) doesn't cancel the orders people queued
+   * that evening for the next session.
    */
-  async run(segment: Segment = 'equity'): Promise<SquareResult> {
-    return inBackgroundJob(() => this.squareOff(segment));
+  async run(
+    segment: Segment = 'equity',
+    ordersUpTo?: number,
+  ): Promise<SquareResult> {
+    return inBackgroundJob(() => this.squareOff(segment, ordersUpTo));
   }
 
-  private async squareOff(segment: Segment): Promise<SquareResult> {
+  private async squareOff(
+    segment: Segment,
+    ordersUpTo?: number,
+  ): Promise<SquareResult> {
     const result: SquareResult = { cancelled: 0, squared: 0, failed: 0 };
     this.logger.log(`Auto-square (${segment}) run starting`);
 
-    // 1) Cancel every pending intraday order in this segment.
+    // 1) Cancel the pending intraday orders in this segment (those of the
+    //    run's own trading day).
     const pending = await this.prisma.order.findMany({
       where: {
         status: OrderStatus.PENDING,
         product: OrderProduct.INTRADAY,
         exchange: exchangeFilter(segment),
+        ...(ordersUpTo !== undefined && {
+          createdAt: { lte: new Date(ordersUpTo) },
+        }),
       },
     });
     for (const o of pending) {

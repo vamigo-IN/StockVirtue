@@ -21,6 +21,18 @@ if (hasReleaseKeystore) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+// The AdMob app id (ca-app-pub-…~…) from the AdMob console. Not a secret:
+// it ships inside every copy of the app.
+val sampleAdmobAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobAppId = (findProperty("ADMOB_APP_ID") as String?)?.trim()
+    ?.takeIf { it.isNotEmpty() } ?: sampleAdmobAppId
+if (admobAppId == sampleAdmobAppId) {
+    logger.warn(
+        "ADMOB_APP_ID isn't set (android/gradle.properties): this build " +
+            "uses Google's sample AdMob app id and can show test ads only."
+    )
+}
+
 android {
     namespace = "com.vamigo.stockvirtue"
     compileSdk = flutter.compileSdkVersion
@@ -42,6 +54,9 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // AdMob app id for the manifest: ADMOB_APP_ID in gradle.properties,
+        // else Google's sample id (test ads only).
+        manifestPlaceholders["admobAppId"] = admobAppId
     }
 
     signingConfigs {

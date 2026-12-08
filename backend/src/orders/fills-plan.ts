@@ -288,6 +288,24 @@ export function catchUpDue(
   return reopens === null || now < reopens;
 }
 
+/**
+ * When a run's trading day ended for its book: the latest close among the
+ * book's markets on the run's IST date (equity: currency's 17:00 on a
+ * regular day; commodity: the MCX close), never before the run itself.
+ * Intraday orders placed after it were queued for a later session, so a
+ * square-off made up late (the API was down at 15:20) leaves them alone.
+ */
+export function runDayEnd(cal: MarketCalendar, run: FillRun): number {
+  const ymd = istDate(run.at);
+  let end = run.at;
+  for (const market of BOOK_MARKETS[run.segment]) {
+    for (const w of cal.plan(ymd, market).windows) {
+      end = Math.max(end, istInstant(ymd, w.close));
+    }
+  }
+  return end;
+}
+
 /** True while `run` is still on the calendar (the owner can move sessions). */
 export function isPlanned(cal: MarketCalendar, run: FillRun): boolean {
   return runTimes(cal, run.kind, run.segment, istDate(run.at)).includes(run.at);

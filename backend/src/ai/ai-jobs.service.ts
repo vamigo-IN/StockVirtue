@@ -236,7 +236,7 @@ export class AiJobsService {
         where: { id: dto.sourceItemId },
         select: ITEM_FOR_AI,
       });
-      if (!item)
+      if (!item || item.status === NewsItemStatus.DELETED)
         throw new NotFoundException(
           'That item is no longer in the incoming list.',
         );

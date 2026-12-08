@@ -8,6 +8,8 @@ import '../../../widgets/rank_chip.dart';
 import '../../../widgets/ui/market_widgets.dart';
 import '../../../widgets/ui/skeletons.dart';
 import '../leaderboard_providers.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -18,7 +20,7 @@ class LeaderboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(leaderboardProvider);
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.leaderboard, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Leaderboard',
@@ -39,7 +41,7 @@ class LeaderboardScreen extends ConsumerWidget {
           data: (snap) => _Body(snap: snap),
         ),
       ),
-    );
+    ));
   }
 }
 

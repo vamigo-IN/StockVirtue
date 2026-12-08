@@ -34,6 +34,8 @@ import '../widgets/about_company.dart';
 import '../widgets/price_chart.dart';
 import '../widgets/similar_stocks.dart';
 import '../widgets/trading_info_card.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/ad_slot.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -511,6 +513,12 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
                   lowerCircuit: tick?.lowerCircuit ?? _initialLowerCircuit,
                 ),
                 const SizedBox(height: 16),
+                // The admin's ad below the key numbers, mid-page: never
+                // beside the Buy/Sell bar at the bottom.
+                const AdSlot(
+                  place: AdPlaces.stock,
+                  padding: EdgeInsets.only(bottom: 16),
+                ),
                 TradingInfoCard(snapshot: _snapshot),
                 if (_snapshot != null) const SizedBox(height: 16),
                 Builder(builder: (context) {

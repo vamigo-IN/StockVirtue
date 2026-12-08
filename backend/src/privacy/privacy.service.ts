@@ -154,6 +154,8 @@ export class PrivacyService {
       achievements,
       lessons,
       quizzes,
+      bonuses,
+      adTickets,
       bookmarks,
       newsAlerts,
       devices,
@@ -187,6 +189,21 @@ export class PrivacyService {
       this.prisma.userAchievement.findMany({ where: { userId: id } }),
       this.prisma.lessonProgress.findMany({ where: { userId: id } }),
       this.prisma.quizAttempt.findMany({ where: { userId: id } }),
+      this.prisma.learningReward.findMany({
+        where: { userId: id },
+        orderBy: { earnedAt: 'asc' },
+      }),
+      this.prisma.rewardedAdTicket.findMany({
+        where: { userId: id },
+        ...recent,
+        select: {
+          purpose: true,
+          rewardKey: true,
+          createdAt: true,
+          verifiedAt: true,
+          usedAt: true,
+        },
+      }),
       this.prisma.newsBookmark.findMany({
         where: { userId: id },
         include: { article: { select: { title: true, slug: true } } },
@@ -280,6 +297,9 @@ export class PrivacyService {
         achievements: strip(achievements, 'userId', 'id'),
         lessonsCompleted: strip(lessons, 'userId', 'id'),
         quizAttempts: strip(quizzes, 'userId', 'id'),
+        // Academy bonuses (amounts in paise) and the rewarded ads watched for them.
+        bonuses: strip(bonuses, 'userId', 'id', 'creditId'),
+        rewardedAds: adTickets,
       },
       news: {
         bookmarks: bookmarks.map((b) => ({

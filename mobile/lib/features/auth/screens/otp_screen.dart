@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth_controller.dart';
 import '../auth_errors.dart';
+import '../widgets/new_account_sheet.dart';
 
 class OtpScreen extends ConsumerStatefulWidget {
   const OtpScreen({
@@ -47,22 +48,12 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
       await ref
           .read(authControllerProvider.notifier)
           .verifyFirebaseOtp(widget.firebaseVerificationId, code);
-      if (!mounted) return;
-      // verifyFirebaseOtp wraps the work in AsyncValue.guard so failures land
-      // on the state instead of throwing. Inspect the post-await state to
-      // decide whether to surface an error or pop back to the AuthGate (which
-      // has already rebuilt with the ShellScreen/Onboarding underneath us).
-      final result = ref.read(authControllerProvider);
-      if (result.hasError) {
-        setState(() => _error = friendlyAuthError(result.error));
-      } else if (result.value != null) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
-        return;
-      } else {
-        setState(() => _error = 'Verification failed. Please try again.');
-      }
+      // Signed in: back to the app's first screen, which now shows what
+      // comes next (listenForPhoneSignIn may have gone there already).
+      if (mounted) closeSignInScreens(context);
+    } on SignUpConsentNeeded {
+      // A new number: listenForPhoneSignIn has opened the new-account sheet.
     } catch (e) {
-      // Defensive: anything escaping the guard (shouldn't happen, but…).
       if (mounted) setState(() => _error = friendlyAuthError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -71,6 +62,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
 
   @override
   Widget build(BuildContext context) {
+    listenForPhoneSignIn(context, ref);
     return Scaffold(
       appBar: AppBar(title: const Text('Verify OTP')),
       body: SafeArea(

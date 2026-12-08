@@ -7,6 +7,8 @@ import '../../../data/models/analytics.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../../../widgets/fno_badge.dart';
 import '../analytics_repository.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -36,7 +38,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.analytics, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Analytics',
@@ -59,7 +61,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen>
           _CapGainsTab(),
         ],
       ),
-    );
+    ));
   }
 }
 

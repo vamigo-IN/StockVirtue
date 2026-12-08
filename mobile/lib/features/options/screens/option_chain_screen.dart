@@ -13,6 +13,8 @@ import '../../symbol/screens/symbol_detail_screen.dart';
 import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
 import '../widgets/greeks_sheet.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -180,7 +182,7 @@ class _OptionChainScreenState extends ConsumerState<OptionChainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.optionChain, child: Scaffold(
       appBar: AppBar(
         title: Text(
           '${widget.underlying} options',
@@ -249,7 +251,7 @@ class _OptionChainScreenState extends ConsumerState<OptionChainScreen> {
           );
         },
       ),
-    );
+    ));
   }
 }
 

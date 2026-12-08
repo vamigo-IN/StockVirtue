@@ -5,6 +5,7 @@ import 'core/analytics.dart';
 import 'core/navigation.dart';
 import 'core/theme.dart';
 import 'core/theme_provider.dart';
+import 'features/ads/ads_providers.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/home/screens/shell_screen.dart';
@@ -39,6 +40,9 @@ class StockVirtueApp extends ConsumerWidget {
     ref.watch(marketCalendarLifecycleProvider);
     // Tops up the bundled company names with any fresh NSE listings.
     ref.watch(companyDirectorySyncProvider);
+    // The admin's ad settings (App ads page) once signed in; starts the ads
+    // SDK only when ads are on.
+    ref.watch(adsLifecycleProvider);
     final themeMode =
         ref.watch(themeControllerProvider).value ?? ThemeMode.dark;
     return MaterialApp(

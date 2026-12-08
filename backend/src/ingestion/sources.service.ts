@@ -145,7 +145,9 @@ export class SourcesService {
       this.prisma.newsSourceItem.count({
         where: { sourceId: id, status: NewsItemStatus.NEW },
       }),
-      this.prisma.newsSourceItem.count({ where: { sourceId: id } }),
+      this.prisma.newsSourceItem.count({
+        where: { sourceId: id, status: { not: NewsItemStatus.DELETED } },
+      }),
     ]);
     return { ...this.view(s), waiting, total };
   }

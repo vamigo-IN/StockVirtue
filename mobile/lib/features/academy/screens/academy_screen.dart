@@ -1,9 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/design/tokens.dart';
+import '../../../core/money_format.dart';
+import '../learn_models.dart';
+import '../learn_repository.dart';
 import '../lesson_definitions.dart';
 import '../lesson_progress.dart';
+import 'lesson_quiz_screen.dart';
 import 'lesson_screen.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 class AcademyScreen extends ConsumerWidget {
   const AcademyScreen({super.key});
@@ -14,7 +21,10 @@ class AcademyScreen extends ConsumerWidget {
     final done = ref.watch(lessonProgressProvider).value ?? const {};
     final (completed, total) = ref.watch(lessonProgressSummaryProvider);
     final progress = total == 0 ? 0.0 : completed / total;
-    return Scaffold(
+    // Bonuses for passing each lesson's quiz (none on an older server).
+    final bonuses =
+        ref.watch(academyBonusesProvider).value ?? const AcademyBonuses();
+    return BottomAdBanner(place: AdPlaces.academy, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Trading Academy',
@@ -99,6 +109,10 @@ class AcademyScreen extends ConsumerWidget {
               ],
             ),
           ),
+          if (bonuses.offer > 0) ...[
+            const SizedBox(height: 12),
+            _BonusNote(amount: bonuses.offer),
+          ],
           const SizedBox(height: 22),
           for (final module in academyModules) ...[
             _ModuleHeader(module: module),
@@ -107,11 +121,117 @@ class AcademyScreen extends ConsumerWidget {
               _LessonTile(
                 lesson: lesson,
                 completed: done.contains(lesson.id),
+                bonus: _bonusFor(bonuses, lesson.id),
               ),
               const SizedBox(height: 10),
             ],
             const SizedBox(height: 12),
           ],
+        ],
+      ),
+    ));
+  }
+}
+
+/// A lesson's bonus chip: on offer (pass to earn), earned (claim it) or
+/// claimed; null when there's no bonus.
+({int amount, String state})? _bonusFor(AcademyBonuses b, String lessonId) {
+  final earned = b.earned[lessonId];
+  if (earned != null) {
+    return (
+      amount: earned.amount,
+      state: earned.claimed ? 'claimed' : 'earned',
+    );
+  }
+  return b.offer > 0 ? (amount: b.offer, state: 'available') : null;
+}
+
+String _rupees(int amount) => formatInr(amount.toDouble(), decimals: 0);
+
+/// Under the progress card: what passing a lesson's quiz earns.
+class _BonusNote extends StatelessWidget {
+  const _BonusNote({required this.amount});
+  final int amount;
+
+  @override
+  Widget build(BuildContext context) {
+    final gold = context.market.gold;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: gold.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: gold.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.workspace_premium_rounded, color: gold, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Pass a lesson’s quick quiz to earn a ${_rupees(amount)} bonus '
+              'in your cash balance, once per lesson.',
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BonusChip extends StatelessWidget {
+  const _BonusChip({required this.amount, required this.state});
+  final int amount;
+  final String state;
+
+  @override
+  Widget build(BuildContext context) {
+    final market = context.market;
+    final (String label, Color color, IconData icon) = switch (state) {
+      'earned' => (
+          'Claim ${_rupees(amount)}',
+          market.gold,
+          Icons.redeem_rounded,
+        ),
+      'claimed' => (
+          '${_rupees(amount)} claimed',
+          market.up,
+          Icons.check_circle_rounded,
+        ),
+      _ => (
+          'Earn ${_rupees(amount)}',
+          market.gold,
+          Icons.workspace_premium_rounded,
+        ),
+    };
+    final filled = state == 'earned';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: filled ? 0.22 : 0.1),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(
+          color: color.withValues(alpha: filled ? 0.7 : 0.35),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
         ],
       ),
     );
@@ -153,17 +273,30 @@ class _ModuleHeader extends StatelessWidget {
 }
 
 class _LessonTile extends StatelessWidget {
-  const _LessonTile({required this.lesson, required this.completed});
+  const _LessonTile({
+    required this.lesson,
+    required this.completed,
+    this.bonus,
+  });
   final Lesson lesson;
   final bool completed;
+  final ({int amount, String state})? bonus;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final chip = bonus;
+    // An earned bonus waiting to be claimed opens the claim, not the lesson.
+    final claim = chip?.state == 'earned';
+    final readable = lesson.cards.where((c) => c is! LessonQuiz).length;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => LessonScreen(lesson: lesson)),
+        MaterialPageRoute(
+          builder: (_) => claim
+              ? LessonQuizScreen(lesson: lesson)
+              : LessonScreen(lesson: lesson),
+        ),
       ),
       child: Ink(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -228,6 +361,10 @@ class _LessonTile extends StatelessWidget {
                       color: scheme.onSurface.withValues(alpha: 0.6),
                     ),
                   ),
+                  if (chip != null) ...[
+                    const SizedBox(height: 6),
+                    _BonusChip(amount: chip.amount, state: chip.state),
+                  ],
                 ],
               ),
             ),
@@ -239,7 +376,7 @@ class _LessonTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(5),
               ),
               child: Text(
-                '${lesson.cards.length} cards',
+                '$readable cards',
                 style: TextStyle(
                   fontSize: 10,
                   color: scheme.onSurface.withValues(alpha: 0.6),

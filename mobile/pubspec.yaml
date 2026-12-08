@@ -1,7 +1,7 @@
 name: stockvirtue
 description: "StockVirtue — Indian stock market simulator with virtual money."
 publish_to: 'none'
-version: 1.4.1+9
+version: 1.4.3+11
 
 environment:
   sdk: ^3.11.5
@@ -54,6 +54,11 @@ dependencies:
   flutter_animate: ^4.5.2
   skeletonizer: ^3.0.0
   animations: ^3.0.0
+
+  # Google AdMob: banner, native advanced and rewarded ads. Every setting
+  # (ad units, which screen shows what) comes from the admin console via
+  # GET /v1/app/ads; the SDK starts only once ads are switched on there.
+  google_mobile_ads: ^9.2.0
 
 dev_dependencies:
   flutter_test:

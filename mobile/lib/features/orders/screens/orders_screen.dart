@@ -9,6 +9,9 @@ import '../../../data/models/order.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../../../widgets/empty_state.dart';
 import '../../../widgets/fno_badge.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/ads_providers.dart';
+import '../../ads/widgets/ad_slot.dart';
 import '../../home/screens/shell_screen.dart';
 import '../../notifications/notifications_provider.dart';
 import '../../portfolio/portfolio_providers.dart';
@@ -40,6 +43,16 @@ extension on _OrdersFilter {
         _OrdersFilter.rejected => 'Rejected',
         _OrdersFilter.gtc => 'GTC',
       };
+
+  /// What the server filters on, so a page holds only matching orders (GTC
+  /// orders are pending ones, narrowed here).
+  OrderStatus? get status => switch (this) {
+        _OrdersFilter.all => null,
+        _OrdersFilter.pending || _OrdersFilter.gtc => OrderStatus.pending,
+        _OrdersFilter.filled => OrderStatus.filled,
+        _OrdersFilter.cancelled => OrderStatus.cancelled,
+        _OrdersFilter.rejected => OrderStatus.rejected,
+      };
 }
 
 /// "Good Till Cancelled" — the order persists across trading sessions
@@ -68,9 +81,22 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
     }
   }
 
+  Future<void> _loadMore() async {
+    try {
+      await ref.read(ordersListProvider(_filter.status).notifier).loadMore();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(friendlyError(e))),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final orders = ref.watch(ordersListProvider);
+    final status = _filter.status;
+    final orders = ref.watch(ordersListProvider(status));
+    final adAfter = ref.watch(adsProvider.select((s) => s.config.ordersAfter));
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -107,20 +133,20 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          ref.invalidate(ordersListProvider);
+          ref.invalidate(ordersListProvider(status));
           ref.invalidate(todayPnlProvider);
-          await ref.read(ordersListProvider.future);
+          await ref.read(ordersListProvider(status).future);
         },
         child: orders.when(
           loading: () => const SkeletonList(),
           error: (e, _) => ErrorRetryView(
             error: e,
-            onRetry: () => ref.invalidate(ordersListProvider),
+            onRetry: () => ref.invalidate(ordersListProvider(status)),
           ),
-          data: (all) {
-            final list = _apply(all).toList();
+          data: (page) {
+            final list = _apply(page.orders).toList();
             final isAll = _filter == _OrdersFilter.all;
-            if (list.isEmpty) {
+            if (list.isEmpty && !page.hasMore) {
               return ListView(
                 children: [
                   const SizedBox(height: 64),
@@ -141,14 +167,41 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen> {
                 ],
               );
             }
-            // Today's realised / charges / net heads the list.
+            // Today's realised / charges / net heads the list; one ad sits
+            // after the admin's number of orders (none in a shorter list),
+            // and "Load more" ends it while older orders are left.
+            final adAt = list.length >= adAfter ? adAfter : -1;
+            final footer = page.hasMore || page.loadingMore;
+            final count =
+                1 + list.length + (adAt >= 0 ? 1 : 0) + (footer ? 1 : 0);
             return ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              itemCount: list.length + 1,
-              separatorBuilder: (_, i) =>
-                  SizedBox(height: i == 0 ? 0 : 10),
-              itemBuilder: (context, i) =>
-                  i == 0 ? const _TodayPnl() : _OrderTile(order: list[i - 1]),
+              itemCount: count,
+              // No gap after the header, nor after the ad (it brings its
+              // own, so a hidden ad leaves the usual gap).
+              separatorBuilder: (_, i) => SizedBox(
+                height: i == 0 || (adAt >= 0 && i == adAt + 1) ? 0 : 10,
+              ),
+              itemBuilder: (context, i) {
+                if (i == 0) return const _TodayPnl();
+                var k = i - 1;
+                if (adAt >= 0) {
+                  if (k == adAt) {
+                    return const AdSlot(
+                      place: AdPlaces.ordersList,
+                      padding: EdgeInsets.only(bottom: 10),
+                    );
+                  }
+                  if (k > adAt) k--;
+                }
+                if (k < list.length) {
+                  return _OrderTile(key: ValueKey(list[k].id), order: list[k]);
+                }
+                return _LoadMoreButton(
+                  loading: page.loadingMore,
+                  onPressed: _loadMore,
+                );
+              },
             );
           },
         ),
@@ -306,8 +359,49 @@ class _FilterChip extends StatelessWidget {
   }
 }
 
+/// Ends the list while older orders are left to load.
+class _LoadMoreButton extends StatelessWidget {
+  const _LoadMoreButton({required this.loading, required this.onPressed});
+  final bool loading;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Center(
+        child: loading
+            ? const SizedBox(
+                height: 44,
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2.4),
+                  ),
+                ),
+              )
+            : OutlinedButton.icon(
+                onPressed: onPressed,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(200, 44),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.expand_more_rounded),
+                label: const Text(
+                  'Load more orders',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
 class _OrderTile extends ConsumerStatefulWidget {
-  const _OrderTile({required this.order});
+  const _OrderTile({super.key, required this.order});
   final OrderRecord order;
 
   @override
@@ -470,8 +564,9 @@ class _OrderTileState extends ConsumerState<_OrderTile> {
                     Text(
                       '${isBuy ? 'BUY' : 'SELL'} ${order.quantity} • '
                       '${_typeLabel(order)} • '
-                      '${order.isIntraday ? 'MIS' : 'CNC'}'
-                      '${order.isAutoGenerated ? ' • Auto square-off' : ''}',
+                      // F&O carry-forward is NRML, as on the order ticket.
+                      '${order.isIntraday ? 'MIS' : (isFno ? 'NRML' : 'CNC')}'
+                      '${_originLabel(order)}',
                       style: TextStyle(
                         color: scheme.onSurface.withValues(alpha: 0.65),
                         fontSize: 12,
@@ -1076,4 +1171,13 @@ String _typeLabel(OrderType t) {
       return 'Trailing SL';
   }
 }
+
+/// What made a system order: the intraday square-off or expiry settlement
+/// (once both read "Auto square-off", which made a settlement look like an
+/// intraday exit).
+String _originLabel(OrderRecord order) => switch (order.origin) {
+      'AUTO_SQUARE' => ' • Auto square-off',
+      'EXPIRY' => ' • Expiry settlement',
+      _ => '',
+    };
 

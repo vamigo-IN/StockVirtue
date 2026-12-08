@@ -8,6 +8,7 @@ import {
   Loader2,
   RotateCcw,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -18,6 +19,7 @@ import {
 } from '@/components/newswire/labels';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import {
   ARTICLE_STATUS_LABELS,
@@ -39,6 +41,10 @@ export function ItemCard({
   onPreview,
   onDismiss,
   onRestore,
+  canDelete,
+  onDelete,
+  selected,
+  onSelect,
 }: {
   item: SourceItem;
   canTriage: boolean;
@@ -50,6 +56,12 @@ export function ItemCard({
   onPreview: () => void;
   onDismiss: () => void;
   onRestore: () => void;
+  /** May delete items (news.create and sources.update). */
+  canDelete: boolean;
+  onDelete: () => void;
+  /** Ticked for a bulk action; undefined when it can't be ticked. */
+  selected?: boolean;
+  onSelect?: (on: boolean) => void;
 }) {
   const when = item.publishedAt ?? item.fetchedAt;
   const draft = item.aiDraft;
@@ -60,6 +72,8 @@ export function ItemCard({
   const open = item.status === 'NEW' || item.status === 'DUPLICATE';
   const possible =
     item.status === 'NEW' && (item.duplicateOf || item.duplicateOfArticle);
+  // Items behind a story stay: they are its source.
+  const deletable = item.status !== 'DRAFTED' && !item.article;
 
   return (
     <article
@@ -68,9 +82,18 @@ export function ItemCard({
         item.status === 'DUPLICATE' || item.status === 'DISMISSED'
           ? 'opacity-80'
           : '',
+        selected && 'border-primary/60 bg-accent/30 opacity-100',
       )}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        {onSelect && (
+          <Checkbox
+            checked={!!selected}
+            onCheckedChange={(v) => onSelect(v === true)}
+            aria-label={`Select “${item.title}”`}
+            className="mr-1"
+          />
+        )}
         <span className="font-medium text-foreground">{item.source.name}</span>
         <span>· {sourceTypeLabel(item.source.type)}</span>
         <span title={formatDateTime(when)}>
@@ -290,6 +313,17 @@ export function ItemCard({
               disabled={busy}
             >
               <RotateCcw /> Restore
+            </Button>
+          )}
+          {canDelete && deletable && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onDelete}
+              disabled={busy}
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 /> Delete
             </Button>
           )}
         </div>

@@ -110,60 +110,7 @@ export class AdminStatsService {
     };
   }
 
-  /// Paginated user list with optional search by phone / email / name
-  /// / referralCode. Used by /admin/users.
-  async listUsers(opts: { page?: number; q?: string }) {
-    const page = Math.max(1, opts.page ?? 1);
-    const pageSize = 25;
-    const q = opts.q?.trim() ?? '';
-    const where: Prisma.UserWhereInput = q
-      ? {
-          OR: [
-            { displayName: { contains: q, mode: 'insensitive' } },
-            { phone: { contains: q } },
-            { emailAlias: { contains: q.toLowerCase() } },
-            { referralCode: { equals: q.toUpperCase() } },
-            { id: { equals: q } },
-          ],
-        }
-      : {};
-    const [rows, total] = await Promise.all([
-      this.prisma.user.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-        include: {
-          wallet: { select: { balanceP: true } },
-          _count: {
-            select: { orders: true, positions: true, referrals: true },
-          },
-        },
-      }),
-      this.prisma.user.count({ where }),
-    ]);
-    return {
-      page,
-      pageSize,
-      total,
-      pages: Math.max(1, Math.ceil(total / pageSize)),
-      q,
-      rows: rows.map((u) => ({
-        id: u.id,
-        phone: u.phone,
-        email: u.emailAlias,
-        displayName: u.displayName,
-        status: u.status,
-        referralCode: u.referralCode,
-        createdAt: u.createdAt.toISOString(),
-        lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
-        balance: u.wallet ? paiseToRupees(u.wallet.balanceP) : 0,
-        orderCount: u._count.orders,
-        positionCount: u._count.positions,
-        referralCount: u._count.referrals,
-      })),
-    };
-  }
+  // The Users list lives in AdminUsersService (sign-up stages, reminders).
 
   /// Full picture for one user — drives /admin/users/:id. We assemble
   /// the response explicitly (rather than spreading the Prisma row)

@@ -73,7 +73,13 @@ class AchievementsNotifier extends AsyncNotifier<Set<String>> {
 
     // The server grants badges off trades, referrals and lessons. Re-sync when
     // any of those change so a fresh unlock appears (and notifies) promptly.
-    ref.listen(ordersListProvider, (_, _) => unawaited(_refresh()));
+    // The orders list reloads after a trade; "Load more" only adds older
+    // orders, which can't unlock anything.
+    ref.listen(ordersListProvider(null), (prev, next) {
+      final paging = (prev?.value?.loadingMore ?? false) ||
+          (next.value?.loadingMore ?? false);
+      if (next.hasValue && !next.isLoading && !paging) unawaited(_refresh());
+    });
     ref.listen(portfolioProvider, (_, _) => unawaited(_refresh()));
     ref.listen(referralStatsProvider, (_, _) => unawaited(_refresh()));
     ref.listen(lessonProgressProvider, (_, _) => unawaited(_refresh()));

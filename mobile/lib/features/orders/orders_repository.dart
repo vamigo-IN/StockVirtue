@@ -196,12 +196,20 @@ class OrdersRepository {
     return OrderRecord.fromJson(res.data!);
   }
 
-  Future<List<OrderRecord>> list({int limit = 50, OrderStatus? status}) async {
+  /// Newest first. [before] is the id of the last order already shown: the
+  /// page after it (a server from before "Load more" ignores it and sends
+  /// the first page again, which the pager notices).
+  Future<List<OrderRecord>> list({
+    int limit = 50,
+    OrderStatus? status,
+    String? before,
+  }) async {
     final res = await _dio.get<List<dynamic>>(
       '/orders',
       queryParameters: {
         'limit': limit,
         if (status != null) 'status': _statusToString(status),
+        'before': ?before,
       },
     );
     return res.data!

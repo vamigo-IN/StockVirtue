@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../widgets/ui/market_widgets.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/ad_slot.dart';
 import '../ipo_repository.dart';
 import '../screens/ipo_screen.dart';
 
@@ -26,6 +28,11 @@ class IpoHomeSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // The admin's "Above IPO watch" ad (nothing when there's none).
+        const AdSlot(
+          place: AdPlaces.homeIpo,
+          padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+        ),
         SectionHeader(
           title: 'IPO watch',
           subtitle: board.open.isNotEmpty

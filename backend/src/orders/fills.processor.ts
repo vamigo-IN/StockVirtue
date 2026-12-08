@@ -11,7 +11,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { Job, Queue, UnrecoverableError } from 'bullmq';
-import { MarketCalendar } from '../common/market-calendar';
+import { istDate, MarketCalendar } from '../common/market-calendar';
 import { HolidaysService } from '../market/holidays.service';
 import { QUEUES } from '../queue/queue.module';
 import { AutoSquareService } from './auto-square.service';
@@ -29,6 +29,7 @@ import {
   istWhen,
   previousRunAt,
   RUN_SEGMENTS,
+  runDayEnd,
   RunSegment,
   upcomingRunTimes,
 } from './fills-plan';
@@ -99,14 +100,21 @@ export class FillsProcessor
       );
       return { skipped: 'not on the calendar' };
     }
+    // A run acts as of its own time, however late it starts (a retry, or a
+    // run made up after a restart): the square-off cancels only intraday
+    // orders placed during its trading day, and the settlement closes only
+    // contracts that had expired by its day.
     if (run.kind === 'auto-square') {
-      const result = await this.autoSquare.run(run.segment);
+      const result = await this.autoSquare.run(
+        run.segment,
+        runDayEnd(this.holidays.calendar(), run),
+      );
       if (result.failed > 0) {
         throw new Error(`${result.failed} position(s) still open`);
       }
       return result;
     }
-    const result = await this.expiry.run(run.segment);
+    const result = await this.expiry.run(run.segment, istDate(run.at));
     if (result.skipped === 'not-ready') {
       throw new Error('the scrip master is not loaded yet');
     }

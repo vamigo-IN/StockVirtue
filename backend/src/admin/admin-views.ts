@@ -1,3 +1,13 @@
+import type {
+  AdPlace,
+  AppAdsSettings,
+  FormProblem,
+  MaxRating,
+} from '../app-ads/app-ads.config';
+import type { SignupStage, StageFilter } from '../users/signup-stage';
+import type { ReminderSend, UserRow } from './admin-users.service';
+import { type ReminderFilter, usersQuery } from './user-filters';
+
 /// Server-rendered HTML for every admin dashboard page. Pure string
 /// builders — no Handlebars / EJS / view engine. We pull Tailwind from
 /// the CDN so styling stays modern without a build pipeline.
@@ -89,6 +99,7 @@ export interface LayoutOpts {
     | 'learning'
     | 'messages'
     | 'notifications'
+    | 'ads'
     | 'newsroom'
     | 'monitoring'
     | 'health'
@@ -112,6 +123,7 @@ const NAV_ITEMS = [
     href: '/admin/notifications',
     icon: '✷',
   },
+  { key: 'ads', label: 'App ads', href: '/admin/ads', icon: '▣' },
   { key: 'newsroom', label: 'Newsroom', href: '/admin/newsroom', icon: '✎' },
   { key: 'monitoring', label: 'Traffic', href: '/admin/monitoring', icon: '◎' },
   { key: 'health', label: 'System health', href: '/admin/health', icon: '♥' },
@@ -527,26 +539,181 @@ function statCard(
 
 // ─── Users list ─────────────────────────────────────────────────────────
 
+const STAGE_TABS: ReadonlyArray<{ key: StageFilter; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'unverified', label: 'Email not verified' },
+  { key: 'incomplete', label: 'Profile unfinished' },
+  { key: 'no-contact', label: 'No email or phone' },
+  { key: 'empty', label: 'Nothing at all' },
+  { key: 'deleted', label: 'Deleted (locked)' },
+];
+
+/** What each filter shows, and what the page can do about it. */
+const STAGE_HELP: Record<StageFilter, string> = {
+  all: '',
+  unverified:
+    'Started an email sign-up but never entered the emailed code, so they have never signed in. A reminder asks them to sign in with their email and password; the app then emails them a fresh code.',
+  incomplete:
+    'They can sign in, but the profile still has no real name or mobile number. A reminder asks them to open the app, which asks for the missing details straight away.',
+  'no-contact':
+    'No email and no phone number: nobody can sign in to these accounts any more, and there is no way to reach them. Most are email sign-ups that were never confirmed. Those marked Empty hold nothing else and can be deleted; the rest have trades, rooms or credits and stay.',
+  empty:
+    'No email, no phone, never signed in, and nothing linked to them: no trades, rooms, referrals or credits. Deleting removes them for good and touches nothing else.',
+  deleted:
+    'Deleted at the person’s request or for inactivity. The DPDP rules ask for a locked copy to be kept for a year; each is erased automatically on the date shown, so they can’t be deleted here.',
+};
+
+const STAGE_BADGE: Record<SignupStage, { label: string; tone: string }> = {
+  unverified: {
+    label: 'Email not verified',
+    tone: 'bg-amber-500/15 text-amber-300',
+  },
+  incomplete: {
+    label: 'Profile unfinished',
+    tone: 'bg-sky-500/15 text-sky-300',
+  },
+  'no-contact': {
+    label: 'No email or phone',
+    tone: 'bg-rose-500/15 text-rose-300',
+  },
+  complete: { label: 'Complete', tone: 'bg-emerald-500/15 text-emerald-300' },
+  deleted: { label: 'Deleted', tone: 'bg-zinc-700/40 text-zinc-400' },
+};
+
+const SIGN_IN_LABELS: Record<string, string> = {
+  password: 'Email + password',
+  google: 'Google',
+  phone: 'Phone',
+};
+
+const DELIVERY_LABELS: Record<string, { label: string; tone: string }> = {
+  queued: { label: 'queued', tone: 'text-zinc-400' },
+  sent: { label: 'delivered', tone: 'text-emerald-400' },
+  failed: { label: 'couldn’t deliver', tone: 'text-rose-400' },
+  dropped: { label: 'dropped', tone: 'text-zinc-500' },
+};
+
+const REMINDER_TABS: ReadonlyArray<{ key: ReminderFilter; label: string }> = [
+  { key: 'any', label: 'Everyone' },
+  { key: 'never', label: 'Not reminded yet' },
+  { key: 'sent', label: 'Already reminded' },
+];
+
+/** "7 Dec 2026, 14:05 IST". */
+function istShort(iso: string): string {
+  return `${istIso(iso).slice(0, 16).replace('T', ' ')} IST`;
+}
+
+/** Ticks, the select-all box, the "N ticked" count and each button's confirm. */
+const USERS_BULK_SCRIPT = `<script>
+(function () {
+  var form = document.getElementById('users-bulk');
+  if (!form) return;
+  var all = form.querySelector('[data-select-page]');
+  var count = form.querySelector('[data-ticked]');
+  function boxes() {
+    return Array.prototype.slice.call(form.querySelectorAll('input[name="ids"]:not(:disabled)'));
+  }
+  function ticked() {
+    return boxes().filter(function (b) { return b.checked; }).length;
+  }
+  function sync() {
+    var n = ticked();
+    var total = boxes().length;
+    if (count) count.textContent = n ? n + ' ticked' : 'None ticked';
+    form.querySelectorAll('[data-needs-ticks]').forEach(function (b) { b.disabled = n === 0; });
+    if (all) {
+      all.checked = total > 0 && n === total;
+      all.indeterminate = n > 0 && n < total;
+    }
+  }
+  if (all) all.addEventListener('change', function () {
+    boxes().forEach(function (b) { b.checked = all.checked; });
+    sync();
+  });
+  form.addEventListener('change', function (e) {
+    if (e.target && e.target.name === 'ids') sync();
+  });
+  form.querySelectorAll('button[data-confirm]').forEach(function (b) {
+    b.addEventListener('click', function (e) {
+      var text = b.getAttribute('data-confirm').split('{n}').join(String(ticked()));
+      if (!window.confirm(text)) e.preventDefault();
+    });
+  });
+  sync();
+})();
+</script>`;
+
 export function usersBody(list: {
+  stage: StageFilter;
+  q: string;
+  reminded: ReminderFilter;
   page: number;
   pages: number;
   total: number;
-  q: string;
-  rows: Array<{
-    id: string;
-    phone: string | null;
-    email: string | null;
-    displayName: string | null;
-    status: string;
-    referralCode: string | null;
-    createdAt: string;
-    lastLoginAt: string | null;
-    balance: number;
-    orderCount: number;
-    positionCount: number;
-    referralCount: number;
-  }>;
+  counts: Record<StageFilter, number>;
+  rows: UserRow[];
+  sends: ReminderSend[];
+  /// Result of the last action, echoed back after the redirect.
+  notice: { ok: boolean; message: string } | null;
 }): string {
+  const filter = { stage: list.stage, q: list.q, reminded: list.reminded };
+  const href = (extra: Partial<typeof filter>, page?: number) => {
+    const qs = usersQuery(
+      { ...filter, ...extra },
+      page && page > 1 ? { page } : {},
+    );
+    return `/admin/users${qs ? `?${qs}` : ''}`;
+  };
+  const remindable = list.stage === 'unverified' || list.stage === 'incomplete';
+  const deleting = list.stage === 'no-contact' || list.stage === 'empty';
+  const ticks = remindable || deleting;
+
+  const notice = list.notice
+    ? `<div class="mb-4 text-sm px-4 py-3 rounded-xl ${
+        list.notice.ok
+          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+          : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+      }">${esc(list.notice.message)}</div>`
+    : '';
+
+  const tabs = STAGE_TABS.map((t) => {
+    const active = t.key === list.stage;
+    const n = list.counts[t.key] ?? 0;
+    return `<a href="${href({ stage: t.key, reminded: 'any' })}" class="px-3 py-1.5 rounded-lg text-sm border transition ${
+      active
+        ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-200 font-semibold'
+        : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+    }">${esc(t.label)} <span class="ml-1 text-xs tabular-nums ${active ? 'text-indigo-300' : 'text-zinc-500'}">${n.toLocaleString('en-IN')}</span></a>`;
+  }).join('');
+
+  const help = STAGE_HELP[list.stage]
+    ? `<p class="mt-3 text-sm text-zinc-400 max-w-4xl">${esc(STAGE_HELP[list.stage])}</p>`
+    : '';
+
+  const reminderTabs = remindable
+    ? `<div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <span class="text-zinc-500">Reminders:</span>
+        ${REMINDER_TABS.map((t) => {
+          const active = t.key === list.reminded;
+          return `<a href="${href({ reminded: t.key })}" class="px-2.5 py-1 rounded-md border ${
+            active
+              ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
+              : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'
+          }">${esc(t.label)}</a>`;
+        }).join('')}
+      </div>`
+    : '';
+
+  const search = `<form method="get" class="flex items-center gap-2 mb-4">
+    ${list.stage !== 'all' ? `<input type="hidden" name="stage" value="${esc(list.stage)}" />` : ''}
+    ${list.reminded !== 'any' ? `<input type="hidden" name="reminded" value="${esc(list.reminded)}" />` : ''}
+    <input type="text" name="q" value="${esc(list.q)}" placeholder="Search by name, phone, email, ID or referral code"
+      class="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
+    <button class="px-4 py-2 bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-sm rounded-lg">Search</button>
+    ${list.q ? `<a href="${href({ q: '' })}" class="text-zinc-500 text-sm">Clear</a>` : ''}
+  </form>`;
+
   const rows = list.rows
     .map((u) => {
       const statusTone =
@@ -554,54 +721,162 @@ export function usersBody(list: {
           ? 'bg-emerald-500/15 text-emerald-300'
           : u.status === 'BLOCKED'
             ? 'bg-rose-500/15 text-rose-300'
-            : 'bg-amber-500/15 text-amber-300';
+            : u.status === 'DELETED'
+              ? 'bg-zinc-700/40 text-zinc-400'
+              : 'bg-amber-500/15 text-amber-300';
+      const badge = STAGE_BADGE[u.stage];
+      const name = u.displayName ?? '—';
+      const locked =
+        deleting && !u.deletable
+          ? 'disabled title="Not empty: it can’t be deleted"'
+          : '';
+      const tick = ticks
+        ? `<td class="px-3 py-3 align-top"><input type="checkbox" name="ids" value="${esc(u.id)}" aria-label="Tick ${esc(name)}" class="accent-indigo-500 w-4 h-4" ${locked} /></td>`
+        : '';
+      const email = u.email
+        ? `${esc(u.email)} ${
+            u.emailVerified
+              ? '<span title="Confirmed" class="text-emerald-400">✓</span>'
+              : '<span title="Not confirmed" class="text-amber-400 text-xs">not confirmed</span>'
+          }`
+        : '<span class="text-zinc-600">—</span>';
+      const signIn = u.signIn.length
+        ? u.signIn.map((s) => esc(SIGN_IN_LABELS[s] ?? s)).join(' · ')
+        : '<span class="text-zinc-600">none left</span>';
+      const delivery = u.reminders.delivery
+        ? DELIVERY_LABELS[u.reminders.delivery]
+        : null;
+      const reminders = u.reminders.count
+        ? `<div class="font-semibold">${u.reminders.count}×</div><div class="text-[11px] text-zinc-500">last ${esc(istShort(u.reminders.lastAt as string))}</div>${
+            delivery
+              ? `<div class="text-[11px] ${delivery.tone}">${esc(delivery.label)}</div>`
+              : ''
+          }`
+        : '<span class="text-zinc-600">—</span>';
+      const erased =
+        u.status === 'DELETED' && u.eraseAfter
+          ? `<div class="text-[11px] text-zinc-500 mt-1">erased ${esc(istIso(u.eraseAfter).slice(0, 10))}</div>`
+          : '';
+      const emptyTag = u.deletable
+        ? ' <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-bold tracking-wider">EMPTY</span>'
+        : '';
       return `<tr class="border-b border-zinc-800 hover:bg-zinc-900/60">
-        <td class="px-3 py-3"><a href="/admin/users/${esc(u.id)}" class="font-medium text-indigo-300 hover:underline">${esc(u.displayName ?? '—')}</a><div class="text-[11px] text-zinc-500">${esc(u.phone ?? '')}</div></td>
-        <td class="px-3 py-3 text-zinc-300">${esc(u.email ?? '—')}</td>
-        <td class="px-3 py-3"><span class="text-[10px] px-2 py-0.5 rounded-md font-bold tracking-wider ${statusTone}">${esc(u.status)}</span></td>
-        <td class="px-3 py-3 text-right">${esc(inr(u.balance, { compact: true }))}</td>
-        <td class="px-3 py-3 text-right">${u.orderCount}</td>
-        <td class="px-3 py-3 text-right">${u.positionCount}</td>
-        <td class="px-3 py-3 text-right">${u.referralCount}</td>
-        <td class="px-3 py-3 font-mono text-[11px] text-zinc-500">${esc(u.referralCode ?? '—')}</td>
-        <td class="px-3 py-3 text-[11px] text-zinc-500">${esc(istIso(u.createdAt).slice(0, 10))}</td>
+        ${tick}
+        <td class="px-3 py-3 align-top"><a href="/admin/users/${esc(u.id)}" class="font-medium text-indigo-300 hover:underline">${esc(name)}</a>${u.isStaff ? ' <span class="text-[10px] text-zinc-400">STAFF</span>' : ''}<div class="text-[11px] text-zinc-500">${esc(u.phone ?? '')}</div></td>
+        <td class="px-3 py-3 align-top text-zinc-300">${email}<div class="text-[11px] text-zinc-500">${signIn}</div></td>
+        <td class="px-3 py-3 align-top"><span class="text-[10px] px-2 py-0.5 rounded-md font-bold tracking-wider whitespace-nowrap ${badge.tone}">${esc(badge.label)}</span>${emptyTag}</td>
+        <td class="px-3 py-3 align-top text-sm">${reminders}</td>
+        <td class="px-3 py-3 align-top"><span class="text-[10px] px-2 py-0.5 rounded-md font-bold tracking-wider ${statusTone}">${esc(u.status)}</span>${erased}</td>
+        <td class="px-3 py-3 align-top text-right">${esc(inr(u.balance, { compact: true }))}</td>
+        <td class="px-3 py-3 align-top text-right">${u.orderCount}</td>
+        <td class="px-3 py-3 align-top text-right">${u.positionCount}</td>
+        <td class="px-3 py-3 align-top text-right">${u.referralCount}</td>
+        <td class="px-3 py-3 align-top font-mono text-[11px] text-zinc-500 whitespace-nowrap">${esc(u.referralCode ?? '—')}</td>
+        <td class="px-3 py-3 align-top text-[11px] text-zinc-500">${esc(istIso(u.createdAt).slice(0, 10))}<div>${u.lastLoginAt ? `seen ${esc(istIso(u.lastLoginAt).slice(0, 10))}` : 'never signed in'}</div></td>
       </tr>`;
     })
     .join('');
-  const search = `<form method="get" class="flex items-center gap-2 mb-4">
-    <input type="text" name="q" value="${esc(list.q)}" placeholder="Search by name, phone, email, ID or referral code"
-      class="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" />
-    <button class="px-4 py-2 bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-sm rounded-lg">Search</button>
-    ${list.q ? `<a href="/admin/users" class="text-zinc-500 text-sm">Clear</a>` : ''}
-  </form>`;
-  const pager = renderPager(
-    list.page,
-    list.pages,
-    (p) =>
-      `/admin/users?page=${p}${list.q ? `&q=${encodeURIComponent(list.q)}` : ''}`,
-  );
-  return `
-    ${search}
-    <div class="text-xs text-zinc-500 mb-2">${list.total.toLocaleString()} user${list.total === 1 ? '' : 's'} match</div>
-    <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden">
+
+  const btn =
+    'text-xs px-3 py-1.5 rounded-lg border font-bold transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed';
+  const everyone = list.total.toLocaleString('en-IN');
+  const toolbar = remindable
+    ? `<button type="submit" name="do" value="remind:ticked" data-needs-ticks data-confirm="Email a reminder to the {n} ticked account(s)? Anyone reminded in the last 24 hours is skipped." class="${btn} bg-indigo-500/20 text-indigo-200 border-indigo-500/40 hover:bg-indigo-500/30">✉ Email reminder to ticked</button>
+       <button type="submit" name="do" value="remind:all" data-confirm="Email a reminder to all ${esc(everyone)} account(s) this filter matches? Anyone reminded in the last 24 hours is skipped." class="${btn} bg-zinc-900 text-zinc-200 border-zinc-700 hover:bg-zinc-800" ${list.total ? '' : 'disabled'}>✉ Email all ${esc(everyone)} matching</button>`
+    : deleting
+      ? `<button type="submit" name="do" value="delete:ticked" data-needs-ticks data-confirm="Delete the {n} ticked account(s) for good? Only empty ones are deleted." class="${btn} bg-rose-500/20 text-rose-200 border-rose-500/40 hover:bg-rose-500/30">✕ Delete ticked</button>
+         <button type="submit" name="do" value="delete:all" data-confirm="Delete every empty account this filter matches, for good? Accounts with trades, rooms, referrals or credits stay." class="${btn} bg-zinc-900 text-rose-200 border-zinc-700 hover:bg-zinc-800" ${list.counts.empty ? '' : 'disabled'}>✕ Delete all empty${list.stage === 'empty' ? ` (${esc(everyone)})` : ''}</button>`
+      : '';
+
+  const head = `<tr>
+    ${ticks ? '<th class="px-3 py-3 text-left w-8"><input type="checkbox" data-select-page aria-label="Tick every account on this page" class="accent-indigo-500 w-4 h-4" /></th>' : ''}
+    <th class="px-3 py-3 text-left">User</th>
+    <th class="px-3 py-3 text-left">Email · sign-in</th>
+    <th class="px-3 py-3 text-left">Sign-up</th>
+    <th class="px-3 py-3 text-left">Reminders</th>
+    <th class="px-3 py-3 text-left">Status</th>
+    <th class="px-3 py-3 text-right">Balance</th>
+    <th class="px-3 py-3 text-right">Orders</th>
+    <th class="px-3 py-3 text-right">Positions</th>
+    <th class="px-3 py-3 text-right">Invited</th>
+    <th class="px-3 py-3 text-left">Code</th>
+    <th class="px-3 py-3 text-left">Joined</th>
+  </tr>`;
+  const columns = ticks ? 12 : 11;
+  const table = `<div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-x-auto">
       <table class="w-full text-sm">
-        <thead class="text-[11px] uppercase tracking-wider text-zinc-500 border-b border-zinc-800">
-          <tr>
-            <th class="px-3 py-3 text-left">User</th>
-            <th class="px-3 py-3 text-left">Email</th>
-            <th class="px-3 py-3 text-left">Status</th>
-            <th class="px-3 py-3 text-right">Balance</th>
-            <th class="px-3 py-3 text-right">Orders</th>
-            <th class="px-3 py-3 text-right">Positions</th>
-            <th class="px-3 py-3 text-right">Invited</th>
-            <th class="px-3 py-3 text-left">Code</th>
-            <th class="px-3 py-3 text-left">Joined</th>
-          </tr>
-        </thead>
-        <tbody>${rows || `<tr><td colspan="9" class="px-3 py-12 text-center text-zinc-500">No users match this query.</td></tr>`}</tbody>
+        <thead class="text-[11px] uppercase tracking-wider text-zinc-500 border-b border-zinc-800">${head}</thead>
+        <tbody>${rows || `<tr><td colspan="${columns}" class="px-3 py-12 text-center text-zinc-500">No accounts match.</td></tr>`}</tbody>
       </table>
-    </div>
+    </div>`;
+
+  const body = ticks
+    ? `<form method="post" action="/admin/users/bulk" id="users-bulk">
+        <input type="hidden" name="stage" value="${esc(list.stage)}" />
+        <input type="hidden" name="q" value="${esc(list.q)}" />
+        <input type="hidden" name="reminded" value="${esc(list.reminded)}" />
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+          <span data-ticked class="text-xs text-zinc-400 mr-2">None ticked</span>
+          ${toolbar}
+          ${remindable ? '<span class="text-[11px] text-zinc-500">One reminder a day per person at most. Emails go out through the mail queue.</span>' : ''}
+        </div>
+        ${table}
+      </form>
+      ${USERS_BULK_SCRIPT}`
+    : table;
+
+  const sends = list.sends.length
+    ? `<section class="mt-8 bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden">
+        <div class="px-5 py-3 border-b border-zinc-800 flex items-center justify-between">
+          <h3 class="font-bold">Recent reminder sends</h3>
+          <span class="text-xs text-zinc-500">Each person’s count is in the Reminders column; the emails are on the portal’s Email delivery page.</span>
+        </div>
+        <table class="w-full text-sm">
+          <thead class="text-[11px] uppercase tracking-wider text-zinc-500"><tr>
+            <th class="px-3 py-2 text-left">When</th>
+            <th class="px-3 py-2 text-left">Reminder</th>
+            <th class="px-3 py-2 text-left">To</th>
+            <th class="px-3 py-2 text-left">By</th>
+            <th class="px-3 py-2 text-left">State</th>
+            <th class="px-3 py-2 text-right">Sent</th>
+            <th class="px-3 py-2 text-right">Skipped</th>
+            <th class="px-3 py-2 text-right">Failed</th>
+          </tr></thead>
+          <tbody>${list.sends
+            .map((s) => {
+              const tone =
+                s.state === 'done'
+                  ? 'text-emerald-300'
+                  : s.state === 'failed'
+                    ? 'text-rose-300'
+                    : 'text-amber-300';
+              return `<tr class="border-t border-zinc-800">
+                <td class="px-3 py-2 text-[11px] text-zinc-400">${esc(istShort(s.at))}</td>
+                <td class="px-3 py-2">${esc(s.stage === 'unverified' ? 'Verify your email' : 'Finish your profile')}</td>
+                <td class="px-3 py-2 text-zinc-400">${esc(s.scope)}</td>
+                <td class="px-3 py-2 text-[11px] text-zinc-500">${esc(s.by)}</td>
+                <td class="px-3 py-2 ${tone}">${esc(s.state)}${s.error ? `<div class="text-[11px] text-rose-400">${esc(s.error)}</div>` : ''}</td>
+                <td class="px-3 py-2 text-right tabular-nums">${s.result ? s.result.sent : '—'}</td>
+                <td class="px-3 py-2 text-right tabular-nums">${s.result ? s.result.skipped : '—'}</td>
+                <td class="px-3 py-2 text-right tabular-nums">${s.result ? s.result.failed : '—'}</td>
+              </tr>`;
+            })
+            .join('')}</tbody>
+        </table>
+      </section>`
+    : '';
+
+  const pager = renderPager(list.page, list.pages, (p) => href({}, p));
+  return `
+    ${notice}
+    <div class="flex flex-wrap gap-2 mb-1">${tabs}</div>
+    ${help}
+    ${reminderTabs}
+    <div class="mt-5">${search}</div>
+    <div class="text-xs text-zinc-500 mb-2">${list.total.toLocaleString('en-IN')} account${list.total === 1 ? '' : 's'} match</div>
+    ${body}
     ${pager}
+    ${sends}
   `;
 }
 
@@ -1782,4 +2057,262 @@ export function newsroomBody(opts: {
       <p class="text-xs text-zinc-500">Super Admins who forget their password reset it themselves from the portal's sign-in page (Forgot password).</p>
     </div>
   `;
+}
+
+// ─── App ads (AdMob) ────────────────────────────────────────────────────
+
+export interface AdsPageOpts {
+  /** What the form shows: the saved settings, or a refused save's input. */
+  settings: AppAdsSettings;
+  /** The saved settings, for the status line (defaults to settings). */
+  live?: AppAdsSettings;
+  version: number;
+  updatedAt: Date | null;
+  places: readonly AdPlace[];
+  noAdScreens: readonly { screens: string; why: string }[];
+  ratings: readonly MaxRating[];
+  /** Unit ids as typed, when a save was refused. */
+  typedUnits?: Record<string, string>;
+  problems: FormProblem[];
+  /** A save was refused because someone else saved first. */
+  stale?: string | null;
+  saved: boolean;
+  /** Where AdMob sends server-side verification callbacks. */
+  ssvUrl: string;
+  lastCallback: { at: Date; status: number; result: string } | null;
+  tickets: { issued: number; verified: number; paid: number };
+  bonuses: {
+    earned: number;
+    claimed: number;
+    paidRupees: number;
+    via: Record<string, number>;
+  };
+}
+
+const FORMAT_LABELS: Record<string, string> = {
+  banner: 'Banner',
+  native: 'Native advanced',
+  off: 'No ad',
+};
+
+const RATING_LABELS: Record<MaxRating, string> = {
+  G: 'G: everyone',
+  PG: 'PG: parental guidance',
+  T: 'T: teens',
+  MA: 'MA: mature',
+};
+
+const INPUT =
+  'w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500';
+
+function pill(text: string, tone: 'good' | 'warn' | 'bad' | 'idle'): string {
+  const cls = {
+    good: 'bg-emerald-500/15 text-emerald-300',
+    warn: 'bg-amber-500/15 text-amber-300',
+    bad: 'bg-rose-500/15 text-rose-300',
+    idle: 'bg-zinc-700/30 text-zinc-400',
+  }[tone];
+  return `<span class="text-[10px] px-2 py-0.5 rounded-md font-bold tracking-wider ${cls}">${esc(text)}</span>`;
+}
+
+function check(name: string, on: boolean, label: string, help: string): string {
+  return `<label class="flex items-start gap-3 py-3 border-b border-zinc-800 last:border-0 cursor-pointer">
+    <input type="checkbox" name="${name}" ${on ? 'checked' : ''} class="mt-1 accent-indigo-500 w-4 h-4" />
+    <span><span class="font-medium text-sm">${label}</span>
+    <span class="block text-xs text-zinc-500 mt-0.5">${help}</span></span>
+  </label>`;
+}
+
+/// The App ads page: every AdMob setting the app reads, in one form.
+export function adsBody(o: AdsPageOpts): string {
+  const s = o.settings;
+  const problemFields = new Set(o.problems.map((p) => p.field));
+  const flag = (field: string) =>
+    problemFields.has(field) ? ' border-rose-500/70' : '';
+  const unitValue = (
+    platform: 'android' | 'ios',
+    format: keyof AppAdsSettings['units']['android'],
+  ) =>
+    o.typedUnits?.[`unit_${platform}_${format}`] ?? s.units[platform][format];
+
+  const notices = [
+    o.saved
+      ? `<div class="text-sm px-4 py-3 rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Saved. The app picks the new settings up within a few minutes (on its next start or return to the foreground).</div>`
+      : '',
+    o.stale
+      ? `<div class="text-sm px-4 py-3 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30">${esc(o.stale)}</div>`
+      : '',
+    o.problems.length
+      ? `<div class="text-sm px-4 py-3 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30">
+          <div class="font-bold mb-1">Nothing was saved. Please fix:</div>
+          <ul class="list-disc pl-5 space-y-0.5">${o.problems.map((p) => `<li>${esc(p.message)}</li>`).join('')}</ul>
+        </div>`
+      : '',
+  ].join('');
+
+  const live = o.live ?? s;
+  const status = `<div class="flex flex-wrap items-center gap-2">
+    ${live.enabled ? pill('ADS ON', 'good') : pill('ADS OFF', 'idle')}
+    ${live.testMode ? pill('TEST ADS', 'warn') : pill('REAL ADS', 'good')}
+    ${live.personalised ? pill('PERSONALISED', 'warn') : pill('NON-PERSONALISED', 'idle')}
+    ${live.rewards.verify === 'ssv' ? pill('REWARDS: SERVER-VERIFIED', 'good') : pill('REWARDS: APP-CONFIRMED', 'idle')}
+    <span class="text-xs text-zinc-500 ml-2">${
+      o.updatedAt
+        ? `Last saved ${esc(istIso(o.updatedAt).replace('T', ' ').slice(0, 16))} IST · version ${o.version}`
+        : 'Never saved: the app is using the defaults below (ads off).'
+    }</span>
+  </div>`;
+
+  const unitRows = (['banner', 'native', 'rewarded'] as const)
+    .map(
+      (format) => `<tr class="border-b border-zinc-800 last:border-0">
+        <td class="py-2.5 pr-4 text-sm font-medium whitespace-nowrap">${
+          { banner: 'Banner', native: 'Native advanced', rewarded: 'Rewarded' }[
+            format
+          ]
+        }</td>
+        ${(['android', 'ios'] as const)
+          .map(
+            (
+              platform,
+            ) => `<td class="py-2.5 pr-3"><input name="unit_${platform}_${format}" value="${esc(unitValue(platform, format))}"
+              placeholder="ca-app-pub-0000000000000000/0000000000" autocomplete="off" spellcheck="false"
+              class="${INPUT} font-mono text-xs${flag(`unit_${platform}_${format}`)}" /></td>`,
+          )
+          .join('')}
+      </tr>`,
+    )
+    .join('');
+
+  const placeRows = o.places
+    .map((p) => {
+      const current = s.places[p.id] ?? p.default;
+      const options = p.formats
+        .map(
+          (f) =>
+            `<option value="${f}" ${f === current ? 'selected' : ''}>${FORMAT_LABELS[f]}</option>`,
+        )
+        .join('');
+      return `<tr class="border-b border-zinc-800 last:border-0">
+        <td class="py-2 pr-4 text-sm font-medium whitespace-nowrap">${esc(p.screen)}</td>
+        <td class="py-2 pr-4 text-xs text-zinc-400">${esc(p.where)}</td>
+        <td class="py-2 w-48"><select name="place_${esc(p.id)}" class="${INPUT}${flag(`place_${p.id}`)}">${options}</select></td>
+      </tr>`;
+    })
+    .join('');
+
+  const noAds = o.noAdScreens
+    .map(
+      (n) => `<li class="py-2 border-b border-zinc-800 last:border-0">
+        <div class="text-sm">${esc(n.screens)}</div>
+        <div class="text-xs text-zinc-500 mt-0.5">${esc(n.why)}</div>
+      </li>`,
+    )
+    .join('');
+
+  const last = o.lastCallback;
+  const lastLine = last
+    ? `${last.status === 200 ? pill('OK', 'good') : pill(String(last.status), 'bad')}
+       <span class="text-xs text-zinc-400 ml-2">${esc(istIso(last.at).replace('T', ' ').slice(0, 19))} IST · ${esc(last.result)}</span>`
+    : `<span class="text-xs text-zinc-500">No callback since the API last started. In AdMob, use the URL's “Verify” check after pasting it.</span>`;
+  const via = Object.entries(o.bonuses.via)
+    .map(
+      ([k, n]) =>
+        `${esc({ ssv: 'server-verified', app: 'app-confirmed', no_ad: 'without an ad' }[k] ?? k)}: ${n}`,
+    )
+    .join(' · ');
+
+  const ratingOptions = o.ratings
+    .map(
+      (r) =>
+        `<option value="${r}" ${r === s.maxRating ? 'selected' : ''}>${esc(RATING_LABELS[r])}</option>`,
+    )
+    .join('');
+
+  return `
+  <form method="post" action="/admin/ads" class="max-w-5xl space-y-6">
+    <input type="hidden" name="version" value="${o.version}" />
+    ${notices}
+    ${status}
+
+    <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
+      <h2 class="font-bold mb-1">Ads in the app</h2>
+      <p class="text-xs text-zinc-500 mb-3">Google AdMob: banner, native advanced and rewarded ads. Switch ads on once the ad units below are filled in.</p>
+      ${check('enabled', s.enabled, 'Show ads', 'Master switch. While off, no ad shows anywhere and Academy bonuses are claimed without an ad.')}
+      ${check('testMode', s.testMode, 'Test ads', 'Show Google’s demo ads instead of yours (debug builds always do). Never click your own real ads: AdMob suspends accounts for it.')}
+      ${check('personalised', s.personalised, 'Personalised ads', 'Off: non-personalised ads only. Before switching on, add advertising to the privacy notice, update Play’s Data safety form, and let the app read the advertising ID (a change in the app build). People in the EEA and UK are asked by Google’s consent form either way.')}
+      <div class="flex items-center gap-3 pt-3">
+        <label for="maxRating" class="text-sm font-medium">Maximum ad content rating</label>
+        <select id="maxRating" name="maxRating" class="${INPUT} w-56${flag('maxRating')}">${ratingOptions}</select>
+      </div>
+    </div>
+
+    <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
+      <h2 class="font-bold mb-1">Ad units</h2>
+      <p class="text-xs text-zinc-500 mb-4">Create them in AdMob › Apps › StockVirtue › Ad units, then paste the ids. Leave a box empty and that kind of ad doesn’t show (unless test ads are on). The AdMob app id is different: it is built into the app.</p>
+      <table class="w-full">
+        <thead><tr class="text-left text-[11px] uppercase tracking-widest text-zinc-500">
+          <th class="pb-2 font-semibold">Format</th><th class="pb-2 font-semibold">Android</th><th class="pb-2 font-semibold">iOS</th>
+        </tr></thead>
+        <tbody>${unitRows}</tbody>
+      </table>
+    </div>
+
+    <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
+      <h2 class="font-bold mb-1">Where ads show</h2>
+      <p class="text-xs text-zinc-500 mb-4">One ad place per screen. In-list places take a banner or a native ad; the others a banner along the bottom. “No ad” turns a place off.</p>
+      <table class="w-full">
+        <thead><tr class="text-left text-[11px] uppercase tracking-widest text-zinc-500">
+          <th class="pb-2 font-semibold">Screen</th><th class="pb-2 font-semibold">Place</th><th class="pb-2 font-semibold">Ad</th>
+        </tr></thead>
+        <tbody>${placeRows}</tbody>
+      </table>
+      <div class="grid sm:grid-cols-2 gap-4 mt-5">
+        <label class="block text-sm">Home news: the ad comes after story
+          <input name="newsAfter" value="${esc(s.newsAfter)}" inputmode="numeric" class="${INPUT} mt-1${flag('newsAfter')}" /></label>
+        <label class="block text-sm">Orders: the ad comes after order
+          <input name="ordersAfter" value="${esc(s.ordersAfter)}" inputmode="numeric" class="${INPUT} mt-1${flag('ordersAfter')}" /></label>
+      </div>
+    </div>
+
+    <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
+      <h2 class="font-bold mb-1">Rewarded ads: Trading Academy bonus</h2>
+      <p class="text-xs text-zinc-500 mb-3">Pass a lesson’s quick quiz to earn a bonus, once per person per lesson; watch a rewarded ad to claim it. It goes into the cash balance as a bonus, so it never counts towards room or leaderboard returns.</p>
+      <label class="block text-sm mb-2">Bonus per lesson (₹, 0 turns bonuses off)
+        <input name="lessonBonus" value="${esc(s.rewards.lessonBonus)}" inputmode="numeric" class="${INPUT} mt-1 w-56${flag('lessonBonus')}" /></label>
+      ${check('rewardedAds', s.rewards.rewardedAds, 'Claim with a rewarded ad', 'Off: bonuses are claimed with one tap, no ad.')}
+      ${check('noAdFallback', s.rewards.noAdFallback, 'No ad available? Pay anyway', 'When no ad can be shown (none to fill, no connection to Google, ad blockers), people can still claim. Off: they try again later.')}
+      ${check('retryWithAd', s.rewards.retryWithAd, 'Retry a failed quiz with a rewarded ad', 'Offer “Watch an ad to try again” after a wrong answer. Reading the lesson again always unlocks a retry for free.')}
+      <div class="pt-4">
+        <div class="text-sm font-medium mb-2">Who confirms the ad was watched</div>
+        <label class="flex items-start gap-3 py-1.5 cursor-pointer"><input type="radio" name="verify" value="app" ${s.rewards.verify === 'app' ? 'checked' : ''} class="mt-1 accent-indigo-500" />
+          <span class="text-sm">The app <span class="block text-xs text-zinc-500">Pays as soon as the app reports the reward. Works without any AdMob setup.</span></span></label>
+        <label class="flex items-start gap-3 py-1.5 cursor-pointer"><input type="radio" name="verify" value="ssv" ${s.rewards.verify === 'ssv' ? 'checked' : ''} class="mt-1 accent-indigo-500" />
+          <span class="text-sm">AdMob server-side verification <span class="block text-xs text-zinc-500">Pays only when Google’s signed callback confirms the ad, so a tampered app can’t claim. Needs the callback URL below on the rewarded ad unit.</span></span></label>
+      </div>
+      <div class="mt-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+        <div class="text-[11px] uppercase tracking-widest text-zinc-500 font-semibold mb-1">Server-side verification callback URL</div>
+        <input readonly value="${esc(o.ssvUrl)}" onclick="this.select()" class="${INPUT} font-mono text-xs" />
+        <p class="text-xs text-zinc-500 mt-2">In AdMob: Apps › StockVirtue › Ad units › your rewarded unit › Advanced settings › Server-side verification. Paste the URL, verify it, save, then pick “AdMob server-side verification” above.</p>
+        <div class="mt-3">Last callback: ${lastLine}</div>
+        <div class="text-xs text-zinc-500 mt-2">Last 24 hours: ${o.tickets.issued} ads started · ${o.tickets.verified} confirmed by AdMob · ${o.tickets.paid} rewards paid.</div>
+      </div>
+      <div class="grid sm:grid-cols-3 gap-4 mt-5">
+        ${statCard('Bonuses earned', String(o.bonuses.earned))}
+        ${statCard('Bonuses claimed', String(o.bonuses.claimed), { sub: via || undefined, tint: 'from-emerald-500/30 to-emerald-500/5' })}
+        ${statCard('Paid out', inr(o.bonuses.paidRupees, { compact: true }), { sub: 'virtual cash', tint: 'from-amber-500/30 to-amber-500/5' })}
+      </div>
+    </div>
+
+    <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
+      <h2 class="font-bold mb-1">Screens without ads</h2>
+      <p class="text-xs text-zinc-500 mb-2">Kept ad-free to stay within AdMob’s policies.</p>
+      <ul>${noAds}</ul>
+    </div>
+
+    <div class="sticky bottom-0 py-4 bg-zinc-950/90 backdrop-blur border-t border-zinc-800 flex items-center gap-3">
+      <button type="submit" class="bg-indigo-500 hover:bg-indigo-400 transition text-white font-bold text-sm px-5 py-2.5 rounded-lg">Save ad settings</button>
+      <span class="text-xs text-zinc-500">Saved settings reach phones within a few minutes.</span>
+    </div>
+  </form>`;
 }

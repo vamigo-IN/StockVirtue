@@ -1,5 +1,9 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -166,10 +170,19 @@ export class LogsQuery {
   page?: number;
 }
 
+/** The statuses Incoming news lists (deleted items never come back). */
+export const LISTED_ITEM_STATUSES = [
+  NewsItemStatus.NEW,
+  NewsItemStatus.DRAFTED,
+  NewsItemStatus.DUPLICATE,
+  NewsItemStatus.DISMISSED,
+] as const;
+export type ListedItemStatus = (typeof LISTED_ITEM_STATUSES)[number];
+
 export class ItemsQuery {
   @IsOptional()
-  @IsIn([...Object.values(NewsItemStatus), 'ALL'])
-  status?: NewsItemStatus | 'ALL';
+  @IsIn([...LISTED_ITEM_STATUSES, 'ALL'])
+  status?: ListedItemStatus | 'ALL';
 
   @IsOptional()
   @IsUUID()
@@ -195,6 +208,42 @@ export class ItemsQuery {
   @Min(1)
   @Max(1000)
   page?: number;
+}
+
+/** What the bulk bar can do to incoming items. */
+export const ITEM_BULK_ACTIONS = ['dismiss', 'restore', 'delete'] as const;
+export type ItemBulkAction = (typeof ITEM_BULK_ACTIONS)[number];
+
+/** Items one bulk request may name; the portal sends bigger selections in turns. */
+export const ITEM_BULK_MAX = 100;
+
+/** One action on the ticked items (POST staff/source-items/bulk). */
+export class ItemsBulkDto {
+  @IsIn(ITEM_BULK_ACTIONS, { message: 'Choose dismiss, restore or delete.' })
+  action!: ItemBulkAction;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Select at least one item.' })
+  @ArrayMaxSize(ITEM_BULK_MAX, {
+    message: `Change at most ${ITEM_BULK_MAX} items at a time.`,
+  })
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  ids!: string[];
+}
+
+/**
+ * One action on everything the list's filters match (POST
+ * staff/source-items/bulk-all), up to `before`: the moment the list was
+ * counted, so items that arrived since are left for a person to see.
+ */
+export class ItemsBulkAllDto extends ItemsQuery {
+  @IsIn(ITEM_BULK_ACTIONS, { message: 'Choose dismiss, restore or delete.' })
+  action!: ItemBulkAction;
+
+  @IsOptional()
+  @IsISO8601()
+  before?: string;
 }
 
 export class ManualItemDto {

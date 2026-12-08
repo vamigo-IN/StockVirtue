@@ -17,6 +17,7 @@ export interface RetentionResult {
   closedRequests: number;
   adminSecurity: number;
   emailDeliveries: number;
+  rewardedAdTickets: number;
 }
 
 /**
@@ -128,6 +129,10 @@ export class PrivacyRetentionService {
       },
     });
 
+    const rewardedAdTickets = await this.prisma.rewardedAdTicket.deleteMany({
+      where: { createdAt: { lt: before(RETENTION.rewardedAdTickets) } },
+    });
+
     const result: RetentionResult = {
       accountsErased,
       inactiveNoticed: inactive.noticed,
@@ -141,6 +146,7 @@ export class PrivacyRetentionService {
       closedRequests: closedRequests.count,
       adminSecurity,
       emailDeliveries: emailDeliveries.count,
+      rewardedAdTickets: rewardedAdTickets.count,
     };
     const total = (Object.values(result) as number[]).reduce(
       (a, b) => a + b,

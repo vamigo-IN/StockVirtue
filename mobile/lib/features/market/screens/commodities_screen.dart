@@ -17,6 +17,8 @@ import '../../ticks/ticks_service.dart';
 import '../market_calendar_text.dart';
 import '../market_repository.dart';
 import 'market_calendar_screen.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 final _commoditiesProvider =
     FutureProvider.autoDispose<List<CommodityQuote>>((ref) {
@@ -102,7 +104,7 @@ class _CommoditiesScreenState extends ConsumerState<CommoditiesScreen> {
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(_commoditiesProvider);
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.commodities, child: Scaffold(
       appBar: AppBar(title: const Text('Commodities')),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -159,7 +161,7 @@ class _CommoditiesScreenState extends ConsumerState<CommoditiesScreen> {
           },
         ),
       ),
-    );
+    ));
   }
 }
 

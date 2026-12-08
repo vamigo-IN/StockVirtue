@@ -390,12 +390,10 @@ export class OrdersService {
 
   private fireOrderFilled(order: Order | null) {
     if (!order || order.status !== OrderStatus.FILLED) return;
-    void this.notifications
-      .notifyOrderFilled(order)
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`order-fill notify failed: ${msg}`);
-      });
+    void this.notifications.notifyOrderFilled(order).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`order-fill notify failed: ${msg}`);
+    });
     // Re-evaluate achievements off the fill (first trade, trade-count
     // milestones, F&O / short / intraday, P&L, diversification). Fire-and-
     // forget — an achievement failure must never affect the trade.
@@ -534,10 +532,7 @@ export class OrdersService {
         'Live price is unavailable for this symbol right now. Try again shortly.',
       );
     }
-    return this.placeLimit(
-      { ...input, limitPrice: ltp },
-      OrderType.MARKET,
-    );
+    return this.placeLimit({ ...input, limitPrice: ltp }, OrderType.MARKET);
   }
 
   /// Last traded price (in rupees) for any instrument, or null if the feed has
@@ -600,181 +595,201 @@ export class OrdersService {
       product,
     );
 
-    return this.prisma.$transaction(async (tx) => {
-      const locked = await this.wallet.getForUpdate(input.userId, tx);
-      const positionKey = {
-        userId_symboltoken_exchange_product: {
-          userId: input.userId,
-          symboltoken: inst.token,
-          exchange: inst.exchange,
-          product,
-        },
-      };
-      const position = await tx.position.findUnique({ where: positionKey });
-      // A cover releases (part of) the short's blocked margin.
-      const wallet = await this.coverHolds(tx, locked, {
-        marginP:
-          input.side === OrderSide.BUY && position && position.quantity < 0
-            ? position.marginP
-            : 0n,
-      });
+    return this.prisma
+      .$transaction(async (tx) => {
+        const locked = await this.wallet.getForUpdate(input.userId, tx);
+        const positionKey = {
+          userId_symboltoken_exchange_product: {
+            userId: input.userId,
+            symboltoken: inst.token,
+            exchange: inst.exchange,
+            product,
+          },
+        };
+        const position = await tx.position.findUnique({ where: positionKey });
+        // A cover releases (part of) the short's blocked margin.
+        const wallet = await this.coverHolds(tx, locked, {
+          marginP:
+            input.side === OrderSide.BUY && position && position.quantity < 0
+              ? position.marginP
+              : 0n,
+        });
 
-      const currentQty = position?.quantity ?? 0;
-      const qty = input.quantity;
-      const delta = input.side === OrderSide.BUY ? qty : -qty;
-      const newQty = currentQty + delta;
-      // Cross-zero orders are ambiguous: close N then open M is two trades.
-      if (currentQty > 0 && newQty < 0) {
-        throw new BadRequestException(
-          'Order crosses zero. Split into a close order and an open order.',
-        );
-      }
-      if (currentQty < 0 && newQty > 0) {
-        throw new BadRequestException(
-          'Order crosses zero. Split into a cover order and a fresh long.',
-        );
-      }
-      let leveragedOrder = false;
-      if (input.side === OrderSide.BUY) {
-        if (currentQty < 0) {
-          // COVER short. Debit cost from balance, release proportional margin,
-          // book realized P&L = (avgShortPrice - fillPrice) × qty - fees.
-          const totalCost = notionalP + feesP;
-          if (this.available(wallet) < totalCost) {
-            throw new BadRequestException('INSUFFICIENT_FUNDS');
-          }
-          const newAbsQty = Math.abs(newQty);
-          const newMarginP = requiredMarginP(
-            newAbsQty,
-            position!.avgPriceP,
-            inst.name,
+        const currentQty = position?.quantity ?? 0;
+        const qty = input.quantity;
+        const delta = input.side === OrderSide.BUY ? qty : -qty;
+        const newQty = currentQty + delta;
+        // Cross-zero orders are ambiguous: close N then open M is two trades.
+        if (currentQty > 0 && newQty < 0) {
+          throw new BadRequestException(
+            'Order crosses zero. Split into a close order and an open order.',
           );
-          const marginReleaseP = position!.marginP - newMarginP;
-          await tx.wallet.update({
-            where: { userId: input.userId },
-            data: {
-              balanceP: wallet.balanceP - totalCost,
-              marginReservedP: wallet.marginReservedP - marginReleaseP,
-            },
-          });
-          const realized =
-            (position!.avgPriceP - fillPriceP) * BigInt(qty) - feesP;
-          await tx.position.update({
-            where: positionKey,
-            data: {
-              quantity: newQty,
-              marginP: newMarginP,
-              realizedPnLP: position!.realizedPnLP + realized,
-            },
-          });
-        } else if (this.buyIsLeveraged(inst, position)) {
-          // FUTURES LONG on margin: block the initial margin (it stays in the
-          // balance) and pay only the fees — like a real broker, a lot of
-          // NIFTY needs ~12% of its contract value, not all of it.
-          leveragedOrder = true;
-          const marginP = futuresMarginP(notionalP, inst.exchange, inst.name);
-          if (this.available(wallet) < marginP + feesP) {
-            throw new BadRequestException('INSUFFICIENT_MARGIN');
-          }
-          await tx.wallet.update({
-            where: { userId: input.userId },
-            data: {
-              balanceP: wallet.balanceP - feesP,
-              marginReservedP: wallet.marginReservedP + marginP,
-            },
-          });
-          await this.upsertLongPosition(tx, input, inst, fillPriceP, position, {
-            leveraged: true,
-            marginAddP: marginP,
-          });
-        } else {
-          // LONG OPEN (or add to long) — pays the full value (cash equity,
-          // option premium, legacy full-value futures).
-          const totalCost = notionalP + feesP;
-          if (this.available(wallet) < totalCost) {
-            throw new BadRequestException('INSUFFICIENT_FUNDS');
-          }
-          await tx.wallet.update({
-            where: { userId: input.userId },
-            data: { balanceP: wallet.balanceP - totalCost },
-          });
-          await this.upsertLongPosition(tx, input, inst, fillPriceP, position);
         }
-      } else {
-        // SELL
-        if (currentQty > 0) {
-          const availableQty = currentQty - position!.reservedQty;
-          if (availableQty < qty) {
-            throw new BadRequestException('INSUFFICIENT_QUANTITY');
-          }
-          if (position!.leveraged) {
-            // CLOSE margined futures long: settle the P&L, unblock margin.
-            leveragedOrder = true;
-            const close = this.leveragedClose(position!, qty, fillPriceP, feesP);
+        if (currentQty < 0 && newQty > 0) {
+          throw new BadRequestException(
+            'Order crosses zero. Split into a cover order and a fresh long.',
+          );
+        }
+        let leveragedOrder = false;
+        if (input.side === OrderSide.BUY) {
+          if (currentQty < 0) {
+            // COVER short. Debit cost from balance, release proportional margin,
+            // book realized P&L = (avgShortPrice - fillPrice) × qty - fees.
+            const totalCost = notionalP + feesP;
+            if (this.available(wallet) < totalCost) {
+              throw new BadRequestException('INSUFFICIENT_FUNDS');
+            }
+            const newAbsQty = Math.abs(newQty);
+            const newMarginP = requiredMarginP(
+              newAbsQty,
+              position!.avgPriceP,
+              inst.name,
+            );
+            const marginReleaseP = position!.marginP - newMarginP;
             await tx.wallet.update({
               where: { userId: input.userId },
-              data: this.leveragedWalletAfterClose(wallet, close),
-            });
-            await tx.position.update({
-              where: positionKey,
               data: {
-                quantity: newQty,
-                marginP: position!.marginP - close.marginReleaseP,
-                realizedPnLP: position!.realizedPnLP + close.realizedP,
+                balanceP: wallet.balanceP - totalCost,
+                marginReservedP: wallet.marginReservedP - marginReleaseP,
               },
             });
-          } else {
-            // CLOSE cash long — sale proceeds come back to the balance.
-            await tx.wallet.update({
-              where: { userId: input.userId },
-              data: { balanceP: wallet.balanceP + notionalP - feesP },
-            });
             const realized =
-              (fillPriceP - position!.avgPriceP) * BigInt(qty) - feesP;
+              (position!.avgPriceP - fillPriceP) * BigInt(qty) - feesP;
             await tx.position.update({
               where: positionKey,
               data: {
                 quantity: newQty,
+                marginP: newMarginP,
                 realizedPnLP: position!.realizedPnLP + realized,
               },
             });
+          } else if (this.buyIsLeveraged(inst, position)) {
+            // FUTURES LONG on margin: block the initial margin (it stays in the
+            // balance) and pay only the fees — like a real broker, a lot of
+            // NIFTY needs ~12% of its contract value, not all of it.
+            leveragedOrder = true;
+            const marginP = futuresMarginP(notionalP, inst.exchange, inst.name);
+            if (this.available(wallet) < marginP + feesP) {
+              throw new BadRequestException('INSUFFICIENT_MARGIN');
+            }
+            await tx.wallet.update({
+              where: { userId: input.userId },
+              data: {
+                balanceP: wallet.balanceP - feesP,
+                marginReservedP: wallet.marginReservedP + marginP,
+              },
+            });
+            await this.upsertLongPosition(
+              tx,
+              input,
+              inst,
+              fillPriceP,
+              position,
+              {
+                leveraged: true,
+                marginAddP: marginP,
+              },
+            );
+          } else {
+            // LONG OPEN (or add to long) — pays the full value (cash equity,
+            // option premium, legacy full-value futures).
+            const totalCost = notionalP + feesP;
+            if (this.available(wallet) < totalCost) {
+              throw new BadRequestException('INSUFFICIENT_FUNDS');
+            }
+            await tx.wallet.update({
+              where: { userId: input.userId },
+              data: { balanceP: wallet.balanceP - totalCost },
+            });
+            await this.upsertLongPosition(
+              tx,
+              input,
+              inst,
+              fillPriceP,
+              position,
+            );
           }
         } else {
-          // Short-selling is disabled — you can only sell holdings you own.
-          // (currentQty <= 0 here means there's no long position to reduce.)
-          throw new BadRequestException(
-            'You can only sell holdings you own. Short-selling is disabled.',
-          );
+          // SELL
+          if (currentQty > 0) {
+            const availableQty = currentQty - position!.reservedQty;
+            if (availableQty < qty) {
+              throw new BadRequestException('INSUFFICIENT_QUANTITY');
+            }
+            if (position!.leveraged) {
+              // CLOSE margined futures long: settle the P&L, unblock margin.
+              leveragedOrder = true;
+              const close = this.leveragedClose(
+                position!,
+                qty,
+                fillPriceP,
+                feesP,
+              );
+              await tx.wallet.update({
+                where: { userId: input.userId },
+                data: this.leveragedWalletAfterClose(wallet, close),
+              });
+              await tx.position.update({
+                where: positionKey,
+                data: {
+                  quantity: newQty,
+                  marginP: position!.marginP - close.marginReleaseP,
+                  realizedPnLP: position!.realizedPnLP + close.realizedP,
+                },
+              });
+            } else {
+              // CLOSE cash long — sale proceeds come back to the balance.
+              await tx.wallet.update({
+                where: { userId: input.userId },
+                data: { balanceP: wallet.balanceP + notionalP - feesP },
+              });
+              const realized =
+                (fillPriceP - position!.avgPriceP) * BigInt(qty) - feesP;
+              await tx.position.update({
+                where: positionKey,
+                data: {
+                  quantity: newQty,
+                  realizedPnLP: position!.realizedPnLP + realized,
+                },
+              });
+            }
+          } else {
+            // Short-selling is disabled — you can only sell holdings you own.
+            // (currentQty <= 0 here means there's no long position to reduce.)
+            throw new BadRequestException(
+              'You can only sell holdings you own. Short-selling is disabled.',
+            );
+          }
         }
-      }
 
-      const order = await tx.order.create({
-        data: {
-          userId: input.userId,
-          symbol: inst.name,
-          tradingsymbol: inst.symbol,
-          symboltoken: inst.token,
-          exchange: inst.exchange,
-          side: input.side,
-          type: OrderType.MARKET,
-          product,
-          origin: input.origin ?? OrderOrigin.USER,
-          quantity: input.quantity,
-          fillPriceP,
-          feesP,
-          leveraged: leveragedOrder,
-          status: OrderStatus.FILLED,
-          filledAt: new Date(),
-        },
+        const order = await tx.order.create({
+          data: {
+            userId: input.userId,
+            symbol: inst.name,
+            tradingsymbol: inst.symbol,
+            symboltoken: inst.token,
+            exchange: inst.exchange,
+            side: input.side,
+            type: OrderType.MARKET,
+            product,
+            origin: input.origin ?? OrderOrigin.USER,
+            quantity: input.quantity,
+            fillPriceP,
+            feesP,
+            leveraged: leveragedOrder,
+            status: OrderStatus.FILLED,
+            filledAt: new Date(),
+          },
+        });
+        this.logger.log(
+          `[${input.userId}] MARKET ${product} ${input.side} ${input.quantity} ${inst.name} @ ₹${ltp}`,
+        );
+        return order;
+      })
+      .then((order) => {
+        this.fireOrderFilled(order);
+        return order;
       });
-      this.logger.log(
-        `[${input.userId}] MARKET ${product} ${input.side} ${input.quantity} ${inst.name} @ ₹${ltp}`,
-      );
-      return order;
-    }).then((order) => {
-      this.fireOrderFilled(order);
-      return order;
-    });
   }
 
   /// `orderType` is LIMIT for a real limit order; placePendingMarket passes
@@ -1388,7 +1403,11 @@ export class OrdersService {
           // Futures BUY on margin: lock the initial margin at the FILL price,
           // pay only the fees. A gap at the open can raise the margin beyond
           // what was held — reject cleanly rather than over-commit.
-          const marginP = futuresMarginP(notionalP, order.exchange, order.symbol);
+          const marginP = futuresMarginP(
+            notionalP,
+            order.exchange,
+            order.symbol,
+          );
           if (spendableP < marginP + feesP) {
             return rejectBuy(
               order.type === OrderType.MARKET
@@ -1435,8 +1454,7 @@ export class OrdersService {
           await tx.wallet.update({
             where: { userId: order.userId },
             data: {
-              marginReservedP:
-                wallet.marginReservedP - order.reservedMarginP,
+              marginReservedP: wallet.marginReservedP - order.reservedMarginP,
             },
           });
           return tx.order.update({
@@ -1784,8 +1802,7 @@ export class OrdersService {
         await tx.wallet.update({
           where: { userId },
           data: {
-            marginReservedP:
-              wallet.marginReservedP - order.reservedMarginP,
+            marginReservedP: wallet.marginReservedP - order.reservedMarginP,
           },
         });
         const updated = await tx.order.update({
@@ -1946,14 +1963,35 @@ export class OrdersService {
     });
   }
 
+  /// Newest first. `before` (an order id) pages back: the orders placed
+  /// before that one, ties broken by id so no page repeats or skips an order.
+  /// An unknown id (or someone else's) has nothing before it.
   async list(
     userId: string,
-    options: { status?: OrderStatus; limit?: number } = {},
+    options: { status?: OrderStatus; limit?: number; before?: string } = {},
   ): Promise<Order[]> {
     const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+    let older = {};
+    if (options.before) {
+      const from = await this.prisma.order.findFirst({
+        where: { id: options.before, userId },
+        select: { id: true, createdAt: true },
+      });
+      if (!from) return [];
+      older = {
+        OR: [
+          { createdAt: { lt: from.createdAt } },
+          { createdAt: from.createdAt, id: { lt: from.id } },
+        ],
+      };
+    }
     return this.prisma.order.findMany({
-      where: { userId, ...(options.status && { status: options.status }) },
-      orderBy: { createdAt: 'desc' },
+      where: {
+        userId,
+        ...(options.status && { status: options.status }),
+        ...older,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit,
     });
   }

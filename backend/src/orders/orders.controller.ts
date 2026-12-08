@@ -174,10 +174,13 @@ export class OrdersController {
     @CurrentUser() user: User,
     @Query('limit') limitRaw = '50',
     @Query('status') statusRaw?: string,
+    // The app's "Load more": the id of the last order it has.
+    @Query('before') beforeRaw?: string,
   ) {
     const limit = Math.min(Math.max(parseInt(limitRaw, 10) || 50, 1), 200);
     const status = this.parseStatus(statusRaw);
-    const orders = await this.orders.list(user.id, { status, limit });
+    const before = beforeRaw?.trim().slice(0, 64) || undefined;
+    const orders = await this.orders.list(user.id, { status, limit, before });
     return this.serialize(user.id, orders);
   }
 

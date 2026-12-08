@@ -24,7 +24,16 @@ import { ArticlesService } from '../newsroom/articles/articles.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ClientInfo, StaffPrincipal } from '../staff/staff-request';
 import { IngestService } from './ingest.service';
-import { ItemsQuery, ManualItemDto, StartStoryDto } from './ingestion.dto';
+import {
+  type ItemBulkAction,
+  ItemsBulkAllDto,
+  ItemsBulkDto,
+  ItemsQuery,
+  LISTED_ITEM_STATUSES,
+  type ListedItemStatus,
+  ManualItemDto,
+  StartStoryDto,
+} from './ingestion.dto';
 import { SourcePicturesService } from './source-pictures.service';
 import { canonicalUrl, headlineSimilarity, titleTokens } from './text';
 
@@ -63,6 +72,100 @@ type ItemRow = Prisma.NewsSourceItemGetPayload<{
   include: typeof ITEM_INCLUDE;
 }>;
 
+/** What one item in a bulk action came to (as the article list's bulk). */
+export interface ItemBulkOutcome {
+  id: string;
+  /** Null when the item is gone. */
+  title: string | null;
+  /** done: changed; skipped: nothing to do; failed: gone, or changed meanwhile. */
+  outcome: 'done' | 'skipped' | 'failed';
+  /** Why it was skipped or failed. */
+  message?: string;
+}
+
+/** Each bulk action: the statuses it applies to, and the one it leaves. */
+const ACTIONS: Record<
+  ItemBulkAction,
+  {
+    from: NewsItemStatus[];
+    to: NewsItemStatus;
+    /** Beyond the status: items behind a story are never deleted. */
+    extra?: Prisma.NewsSourceItemWhereInput;
+  }
+> = {
+  dismiss: {
+    from: [NewsItemStatus.NEW, NewsItemStatus.DUPLICATE],
+    to: NewsItemStatus.DISMISSED,
+  },
+  restore: { from: [NewsItemStatus.DISMISSED], to: NewsItemStatus.NEW },
+  delete: {
+    from: [
+      NewsItemStatus.NEW,
+      NewsItemStatus.DUPLICATE,
+      NewsItemStatus.DISMISSED,
+    ],
+    to: NewsItemStatus.DELETED,
+    extra: { articleId: null },
+  },
+};
+
+/** Why an item is left as it is by this action (null: it applies). */
+export function itemBulkSkip(
+  action: ItemBulkAction,
+  item: { status: NewsItemStatus; articleId: string | null },
+): string | null {
+  if (item.status === NewsItemStatus.DRAFTED || item.articleId) {
+    return action === 'delete'
+      ? 'A story was started from it, so it stays as the story’s source.'
+      : 'A story was started from it.';
+  }
+  if (action === 'dismiss' && item.status === NewsItemStatus.DISMISSED) {
+    return 'Already dismissed.';
+  }
+  if (action === 'restore' && item.status !== NewsItemStatus.DISMISSED) {
+    return 'Not dismissed.';
+  }
+  return null;
+}
+
+/**
+ * The change an action makes. A deleted item keeps only what identifies it
+ * (headline, link and their hashes, its source and dates): feeds repeat
+ * their recent items on every fetch, and the row is what keeps a deleted
+ * item from coming back as new. Its text, picture and matches go.
+ */
+function changeFor(
+  action: ItemBulkAction,
+  actor: StaffPrincipal,
+  now: Date,
+): Prisma.NewsSourceItemUncheckedUpdateManyInput {
+  switch (action) {
+    case 'dismiss':
+      return {
+        status: NewsItemStatus.DISMISSED,
+        handledById: actor.staffId,
+        handledAt: now,
+      };
+    case 'restore':
+      return { status: NewsItemStatus.NEW, handledById: null, handledAt: null };
+    case 'delete':
+      return {
+        status: NewsItemStatus.DELETED,
+        handledById: actor.staffId,
+        handledAt: now,
+        summary: null,
+        content: null,
+        imageUrl: null,
+        author: null,
+        feedCategories: [],
+        stocks: [],
+        stockRefs: [],
+        topics: [],
+        suggestedCategoryId: null,
+      };
+  }
+}
+
 const IST = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata',
   day: 'numeric',
@@ -93,7 +196,11 @@ export class SourceItemsService {
   ): Prisma.NewsSourceItemWhereInput {
     const status = q.status ?? NewsItemStatus.NEW;
     return {
-      ...(withStatus && status !== 'ALL' ? { status } : {}),
+      // Deleted items are gone from every list.
+      status:
+        withStatus && status !== 'ALL'
+          ? status
+          : { not: NewsItemStatus.DELETED },
       ...(q.sourceId ? { sourceId: q.sourceId } : {}),
       ...(q.q?.trim()
         ? { title: { contains: q.q.trim(), mode: 'insensitive' } }
@@ -106,6 +213,9 @@ export class SourceItemsService {
   async list(q: ItemsQuery) {
     const page = q.page ?? 1;
     const where = this.where(q, true);
+    // "Everything that matches" (bulk-all) stops here, so items that arrive
+    // after the list was counted wait for a person.
+    const asOf = new Date();
     const [rows, total, counts] = await Promise.all([
       this.prisma.newsSourceItem.findMany({
         where,
@@ -122,15 +232,19 @@ export class SourceItemsService {
       }),
     ]);
     const byStatus = Object.fromEntries(
-      Object.values(NewsItemStatus).map((s) => [s, 0]),
-    ) as Record<NewsItemStatus, number>;
-    for (const c of counts) byStatus[c.status] = c._count._all;
+      LISTED_ITEM_STATUSES.map((s) => [s, 0]),
+    ) as Record<ListedItemStatus, number>;
+    for (const c of counts) {
+      if (c.status !== NewsItemStatus.DELETED)
+        byStatus[c.status] = c._count._all;
+    }
     return {
       items: rows.map((r) => this.view(r)),
       total,
       page,
       pageSize: PAGE_SIZE,
       counts: byStatus,
+      asOf: asOf.toISOString(),
     };
   }
 
@@ -171,8 +285,8 @@ export class SourceItemsService {
   }
 
   async get(id: string) {
-    const r = await this.prisma.newsSourceItem.findUnique({
-      where: { id },
+    const r = await this.prisma.newsSourceItem.findFirst({
+      where: { id, status: { not: NewsItemStatus.DELETED } },
       include: ITEM_INCLUDE,
     });
     if (!r)
@@ -236,6 +350,169 @@ export class SourceItemsService {
     return this.get(id);
   }
 
+  /** Dismissing and restoring is triage; deleting also needs sources.update. */
+  private requireAction(actor: StaffPrincipal, action: ItemBulkAction) {
+    this.requireTriage(actor);
+    if (action === 'delete' && !has(actor, 'sources.update')) {
+      throw new ForbiddenException(
+        'Deleting incoming news needs the sources.update permission.',
+      );
+    }
+  }
+
+  /** Deletes one item for good (see changeFor). */
+  async remove(actor: StaffPrincipal, id: string, client: ClientInfo) {
+    const [r] = (
+      await this.bulk(actor, { action: 'delete', ids: [id] }, client)
+    ).results;
+    if (r.outcome === 'done') return { id, deleted: true };
+    // Skipped (a story was started from it) or changed meanwhile.
+    if (r.title !== null) throw new ConflictException(r.message);
+    throw new NotFoundException('That item is no longer in the incoming list.');
+  }
+
+  /**
+   * One action on the ticked items, each by the single action's rules: the
+   * ones it doesn't apply to are skipped (with why), the ones gone or changed
+   * meanwhile fail. One audit entry for what was done.
+   */
+  async bulk(actor: StaffPrincipal, dto: ItemsBulkDto, client: ClientInfo) {
+    this.requireAction(actor, dto.action);
+    const rule = ACTIONS[dto.action];
+    const found = await this.prisma.newsSourceItem.findMany({
+      where: { id: { in: dto.ids } },
+      select: { id: true, title: true, status: true, articleId: true },
+    });
+    const byId = new Map(found.map((f) => [f.id, f]));
+    const outcome = new Map<string, ItemBulkOutcome>();
+    const eligible: string[] = [];
+    for (const id of dto.ids) {
+      const item = byId.get(id);
+      if (!item || item.status === NewsItemStatus.DELETED) {
+        outcome.set(id, {
+          id,
+          title: null,
+          outcome: 'failed',
+          message: 'It’s no longer in the incoming list.',
+        });
+        continue;
+      }
+      const skip = itemBulkSkip(dto.action, item);
+      if (skip) {
+        outcome.set(id, {
+          id,
+          title: item.title,
+          outcome: 'skipped',
+          message: skip,
+        });
+      } else {
+        eligible.push(id);
+      }
+    }
+    const done = eligible.length
+      ? await this.prisma.$transaction(async (tx) => {
+          await tx.newsSourceItem.updateMany({
+            where: {
+              id: { in: eligible },
+              status: { in: rule.from },
+              ...rule.extra,
+            },
+            data: changeFor(dto.action, actor, new Date()),
+          });
+          const after = await tx.newsSourceItem.findMany({
+            where: { id: { in: eligible }, status: rule.to },
+            select: { id: true },
+          });
+          const ids = after.map((a) => a.id);
+          if (ids.length) {
+            await this.audit.record(
+              {
+                actor: { userId: actor.userId, email: actor.email },
+                action: `news.item.${dto.action}`,
+                entityType: 'NewsSourceItem',
+                ...(ids.length === 1 ? { entityId: ids[0] } : {}),
+                meta: { count: ids.length, ids, bulk: dto.ids.length > 1 },
+                ...client,
+              },
+              tx,
+            );
+          }
+          return new Set(ids);
+        })
+      : new Set<string>();
+    for (const id of eligible) {
+      const title = byId.get(id)?.title ?? null;
+      outcome.set(
+        id,
+        done.has(id)
+          ? { id, title, outcome: 'done' }
+          : {
+              id,
+              title,
+              outcome: 'failed',
+              message: 'Someone changed it meanwhile.',
+            },
+      );
+    }
+    return { results: dto.ids.map((id) => outcome.get(id) as ItemBulkOutcome) };
+  }
+
+  /**
+   * One action on everything the list's filters match that it applies to,
+   * up to `before` (when the list was counted): items that arrived since are
+   * left for a person to see. Says how many changed and how many matched
+   * but were left (a story was started from them, or already in that state).
+   */
+  async bulkAll(
+    actor: StaffPrincipal,
+    dto: ItemsBulkAllDto,
+    client: ClientInfo,
+  ) {
+    this.requireAction(actor, dto.action);
+    const rule = ACTIONS[dto.action];
+    const before = dto.before ? new Date(dto.before) : new Date();
+    const matching: Prisma.NewsSourceItemWhereInput = {
+      AND: [this.where(dto, true), { fetchedAt: { lte: before } }],
+    };
+    const { matched, changed } = await this.prisma.$transaction(
+      async (tx) => {
+        const matched = await tx.newsSourceItem.count({ where: matching });
+        const res = await tx.newsSourceItem.updateMany({
+          where: {
+            AND: [matching, { status: { in: rule.from }, ...rule.extra }],
+          },
+          data: changeFor(dto.action, actor, new Date()),
+        });
+        if (res.count) {
+          await this.audit.record(
+            {
+              actor: { userId: actor.userId, email: actor.email },
+              action: `news.item.${dto.action}`,
+              entityType: 'NewsSourceItem',
+              meta: {
+                count: res.count,
+                everythingMatching: {
+                  status: dto.status ?? NewsItemStatus.NEW,
+                  ...(dto.sourceId ? { sourceId: dto.sourceId } : {}),
+                  ...(dto.q ? { q: dto.q } : {}),
+                  ...(dto.stock ? { stock: dto.stock } : {}),
+                  ...(dto.topic ? { topic: dto.topic } : {}),
+                  before: before.toISOString(),
+                },
+              },
+              ...client,
+            },
+            tx,
+          );
+        }
+        return { matched, changed: res.count };
+      },
+      // A big inbox is thousands of rows in one statement.
+      { timeout: 60_000 },
+    );
+    return { changed, left: Math.max(0, matched - changed) };
+  }
+
   /** Step 10–11: a person turns the item into a draft story, which then goes through review. */
   async startStory(
     actor: StaffPrincipal,
@@ -248,7 +525,7 @@ export class SourceItemsService {
       where: { id },
       include: { source: { select: { name: true, categoryId: true } } },
     });
-    if (!item)
+    if (!item || item.status === NewsItemStatus.DELETED)
       throw new NotFoundException(
         'That item is no longer in the incoming list.',
       );
@@ -449,6 +726,7 @@ export class SourceItemsService {
         ? this.prisma.newsSourceItem.findMany({
             where: {
               fetchedAt: { gte: new Date(now - 7 * DAY) },
+              status: { not: NewsItemStatus.DELETED },
               OR: [{ articleId: null }, { articleId: { not: articleId } }],
             },
             select: {

@@ -7,6 +7,7 @@ import { Prisma, User } from '@prisma/client';
 import { uniqueViolationTargets } from '../common/prisma-errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { referralCodeFromUserId } from './referral-code';
+import { profileComplete } from './signup-stage';
 
 @Injectable()
 export class UsersService {
@@ -161,9 +162,8 @@ export class UsersService {
   isProfileComplete(
     user: Pick<User, 'displayName' | 'emailAlias' | 'phone'>,
   ): boolean {
-    const name = user.displayName?.trim() ?? '';
-    const hasRealName = name.length > 0 && !/^Trader-[A-Z0-9]{4}$/.test(name);
-    return hasRealName && !!user.emailAlias && !!user.phone;
+    // One rule for the app and the admin console's sign-up stages.
+    return profileComplete(user);
   }
 
   /**

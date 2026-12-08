@@ -903,7 +903,10 @@ export class IngestService {
     return rows.map((r) => r.id);
   }
 
-  /** Fetch logs kept 60 days; untouched items 120 days (items behind a story stay). */
+  /**
+   * Fetch logs kept 60 days; items not behind a story 120 days (deleted
+   * ones too: by then their feed has long dropped them).
+   */
   async cleanup(now = new Date()) {
     const logs = await this.prisma.newsFetchLog.deleteMany({
       where: { startedAt: { lt: new Date(now.getTime() - 60 * DAY) } },
@@ -917,6 +920,7 @@ export class IngestService {
             NewsItemStatus.NEW,
             NewsItemStatus.DISMISSED,
             NewsItemStatus.DUPLICATE,
+            NewsItemStatus.DELETED,
           ],
         },
       },

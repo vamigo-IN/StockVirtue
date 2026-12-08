@@ -22,6 +22,8 @@ import { CurrentStaff, StaffOnly } from '../staff/staff-auth.guard';
 import { clientInfo, StaffPrincipal } from '../staff/staff-request';
 import {
   AliasDto,
+  ItemsBulkAllDto,
+  ItemsBulkDto,
   ItemsQuery,
   LogsQuery,
   ManualItemDto,
@@ -171,7 +173,10 @@ export class SourcesController extends StaffController {
   }
 }
 
-/** Incoming news: sources.read to see it; news.create (checked in the service) to act on it. */
+/**
+ * Incoming news: sources.read to see it; news.create (checked in the
+ * service) to act on it, and sources.update as well to delete it.
+ */
 @Controller({ path: 'staff/source-items', version: '1' })
 export class SourceItemsController extends StaffController {
   constructor(
@@ -198,10 +203,45 @@ export class SourceItemsController extends StaffController {
     return this.items.submit(actor, dto, this.client(req));
   }
 
+  /** One action on the ticked items (the portal sends 100 at a time). */
+  @StaffOnly('sources.read')
+  @Post('bulk')
+  @HttpCode(200)
+  bulk(
+    @CurrentStaff() actor: StaffPrincipal,
+    @Body() dto: ItemsBulkDto,
+    @Req() req: Request,
+  ) {
+    return this.items.bulk(actor, dto, this.client(req));
+  }
+
+  /** One action on everything the list's filters match. */
+  @StaffOnly('sources.read')
+  @Post('bulk-all')
+  @HttpCode(200)
+  bulkAll(
+    @CurrentStaff() actor: StaffPrincipal,
+    @Body() dto: ItemsBulkAllDto,
+    @Req() req: Request,
+  ) {
+    return this.items.bulkAll(actor, dto, this.client(req));
+  }
+
   @StaffOnly('sources.read')
   @Get(':id')
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.items.get(id);
+  }
+
+  /** Deletes the item for good (news.create and sources.update, checked in the service). */
+  @StaffOnly('sources.read')
+  @Delete(':id')
+  remove(
+    @CurrentStaff() actor: StaffPrincipal,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
+  ) {
+    return this.items.remove(actor, id, this.client(req));
   }
 
   @StaffOnly('sources.read')

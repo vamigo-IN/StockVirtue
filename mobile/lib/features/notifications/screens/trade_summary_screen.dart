@@ -10,6 +10,8 @@ import '../../../widgets/error_retry_view.dart';
 import '../../orders/orders_repository.dart';
 import '../../settings/screens/settings_screen.dart';
 import '../trade_summary.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// The fills of a summary's window, oldest first (from the trade export).
 final tradeSummaryFillsProvider = FutureProvider.autoDispose
@@ -33,7 +35,7 @@ class TradeSummaryScreen extends ConsumerWidget {
     final muted = scheme.onSurface.withValues(alpha: 0.6);
     final window = (start: note.start, end: note.end);
     final fills = ref.watch(tradeSummaryFillsProvider(window));
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.tradeSummary, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Daily summary',
@@ -104,7 +106,7 @@ class TradeSummaryScreen extends ConsumerWidget {
           ),
         ],
       ),
-    );
+    ));
   }
 }
 

@@ -1,6 +1,10 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import {
+  SignupRemindersProcessor,
+  SignupRemindersService,
+} from '../admin/signup-reminders';
 import { AiAutoDraftService } from '../ai/ai-auto-draft.service';
 import { AiQueue } from '../ai/ai-queue';
 import { AiRunner } from '../ai/ai-runner.service';
@@ -78,7 +82,8 @@ import {
  * with just what it needs (Firebase for the push, RealtimeBusService to
  * reach an open app through the API's sockets over Redis), not the
  * notifications module, which belongs to the API. The worker also sends all
- * bulk email.
+ * bulk email, including the admin console's "finish signing up" reminders
+ * (Prisma and mail only, not the admin module).
  */
 @Module({
   imports: [
@@ -104,6 +109,7 @@ import {
     BullModule.registerQueue({ name: QUEUES.ai }),
     BullModule.registerQueue({ name: QUEUES.push }),
     BullModule.registerQueue({ name: QUEUES.tradeSummary }),
+    BullModule.registerQueue({ name: QUEUES.signupReminders }),
   ],
   providers: [
     MaintenanceProcessor,
@@ -164,6 +170,10 @@ import {
     TradeSummaryService,
     TradeSummaryProcessor,
     TradeSummaryScheduler,
+    // "Finish signing up" emails the admin console queued (Users page):
+    // one email per person on the bulk lane, counted in signup_reminders.
+    SignupRemindersService,
+    SignupRemindersProcessor,
   ],
 })
 export class WorkerModule {}

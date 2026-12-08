@@ -15,6 +15,8 @@ import '../../privacy/screens/privacy_screen.dart';
 import '../../rooms/screens/rooms_landing_screen.dart';
 import '../../settings/screens/settings_screen.dart';
 import '_profile_tiles_extra.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// View-and-edit profile. Reads/writes through [AuthController.updateProfile]
 /// which goes to PATCH /auth/me on the backend. Shown both from the home
@@ -35,7 +37,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.profile, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Profile',
@@ -81,7 +83,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ],
       ),
-    );
+    ));
   }
 
   Future<void> _showEditSheet(BuildContext context, AppUser user) async {

@@ -1,10 +1,13 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { AchievementsModule } from '../achievements/achievements.module';
+import { AppAdsModule } from '../app-ads/app-ads.module';
 import { LearnModule } from '../learn/learn.module';
 import { MarketModule } from '../market/market.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PnlModule } from '../pnl/pnl.module';
 import { PortfolioModule } from '../portfolio/portfolio.module';
+import { QueueModule, QUEUES } from '../queue/queue.module';
 import { RedisModule } from '../redis/redis.module';
 import { SiteModule } from '../site/site.module';
 import { SmartApiModule } from '../smartapi/smartapi.module';
@@ -15,6 +18,7 @@ import { AdminGuard } from './admin-auth.guard';
 import { AdminHealthService } from './admin-health.service';
 import { AdminShieldService } from './admin-shield.service';
 import { AdminStatsService } from './admin-stats.service';
+import { AdminUsersService } from './admin-users.service';
 import { AdminController } from './admin.controller';
 
 @Module({
@@ -25,11 +29,16 @@ import { AdminController } from './admin.controller';
     RedisModule,
     LearnModule,
     AchievementsModule,
+    // The App ads page: AdMob settings, the rewarded-ad callback's health.
+    AppAdsModule,
     SiteModule,
     NotificationsModule,
     PnlModule,
     // Newsroom Super Admins are managed here (SuperAdminsService).
     StaffModule,
+    // "Finish signing up" reminders: queued here, sent by the worker.
+    QueueModule,
+    BullModule.registerQueue({ name: QUEUES.signupReminders }),
   ],
   controllers: [AdminController],
   providers: [
@@ -41,6 +50,7 @@ import { AdminController } from './admin.controller';
     // needed for AdminShieldService to inject them.
     AdminShieldService,
     AdminStatsService,
+    AdminUsersService,
   ],
 })
 export class AdminModule {}

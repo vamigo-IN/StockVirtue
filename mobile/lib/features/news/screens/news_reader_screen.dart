@@ -14,6 +14,8 @@ import '../reader/doc_view.dart';
 import '../reader/story_links.dart';
 import '../reader/story_widgets.dart';
 import '../widgets/news_tiles.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// The newest document version this reader understands (see the server's
 /// APP_DOC_VERSION). A newer one opens the story on the website instead.
@@ -72,7 +74,7 @@ class _NewsReaderScreenState extends ConsumerState<NewsReaderScreen> {
   Widget build(BuildContext context) {
     final async = ref.watch(newsArticleProvider(widget.slug));
     final card = async.value?.card ?? widget.preview;
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.story, child: Scaffold(
       appBar: AppBar(
         title: Text(
           card?.category?.name ?? 'News',
@@ -119,7 +121,7 @@ class _NewsReaderScreenState extends ConsumerState<NewsReaderScreen> {
           child: _ReaderBody(card: a.card, article: a),
         ),
       ),
-    );
+    ));
   }
 }
 

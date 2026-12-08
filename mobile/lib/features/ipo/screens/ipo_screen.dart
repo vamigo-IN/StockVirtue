@@ -11,6 +11,8 @@ import '../../../widgets/ui/skeletons.dart';
 import '../../../widgets/ui/symbol_avatar.dart';
 import '../../symbol/screens/symbol_detail_screen.dart';
 import '../ipo_repository.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 const _months = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -46,7 +48,7 @@ class IpoScreen extends ConsumerWidget {
     return DefaultTabController(
       length: 3,
       initialIndex: initialTab,
-      child: Scaffold(
+      child: BottomAdBanner(place: AdPlaces.ipo, child: Scaffold(
         appBar: AppBar(
           title: const Text('IPOs'),
           bottom: TabBar(
@@ -115,7 +117,7 @@ class IpoScreen extends ConsumerWidget {
             );
           },
         ),
-      ),
+      )),
     );
   }
 }

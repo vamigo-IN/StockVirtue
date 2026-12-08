@@ -16,6 +16,8 @@ import '../watchlists_providers.dart';
 import '../watchlists_repository.dart';
 import '../../../widgets/ui/skeletons.dart';
 import '../../../core/error_mapper.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/ad_slot.dart';
 
 class WatchlistDetailScreen extends ConsumerStatefulWidget {
   const WatchlistDetailScreen({super.key, required this.watchlistId});
@@ -340,6 +342,12 @@ class _ItemList extends ConsumerWidget {
         buildDefaultDragHandles: !selectMode,
         itemCount: items.length,
         onReorderItem: onReorder,
+        // The admin's ad after the stocks (not one of the rows, so it never
+        // moves with a drag), ending clear of the Add stock button.
+        footer: const AdSlot(
+          place: AdPlaces.watchlist,
+          padding: EdgeInsets.fromLTRB(16, 12, 16, 40),
+        ),
         itemBuilder: (context, i) {
           final item = items[i];
           final initialQuote = quotes.value?.quotes[item.key];

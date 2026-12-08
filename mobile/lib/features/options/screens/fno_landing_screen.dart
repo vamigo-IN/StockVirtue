@@ -9,6 +9,8 @@ import '../../ticks/ticks_service.dart';
 import '../widgets/fno_insights.dart';
 import 'option_chain_screen.dart';
 import 'strategy_builder_screen.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// Picker that lets the user choose an F&O underlying before drilling into
 /// the option chain. Lives here (not under market/) because the destination
@@ -87,7 +89,7 @@ class _FnoLandingScreenState extends ConsumerState<FnoLandingScreen> {
     // landing screen share a cache for the same underlyings.
     final quotesAsync = ref.watch(allIndexQuotesProvider);
 
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.fno, child: Scaffold(
       appBar: AppBar(title: const Text('Futures & Options')),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -176,7 +178,7 @@ class _FnoLandingScreenState extends ConsumerState<FnoLandingScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

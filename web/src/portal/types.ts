@@ -1044,6 +1044,31 @@ export interface SourceItem {
 
 export interface SourceItemPage extends Paged<SourceItem> {
   counts: Record<ItemStatus, number>;
+  /** When the list was counted: "everything that matches" stops here. */
+  asOf: string;
+}
+
+/** What the Incoming news bulk bar can do (the API's ITEM_BULK_ACTIONS). */
+export type ItemBulkAction = 'dismiss' | 'restore' | 'delete';
+
+/** What one item in a bulk action came to. */
+export interface ItemBulkOutcome {
+  id: string;
+  /** Null when the item is gone. */
+  title: string | null;
+  outcome: 'done' | 'skipped' | 'failed';
+  message?: string;
+}
+
+/** POST staff/source-items/bulk */
+export interface ItemsBulkResult {
+  results: ItemBulkOutcome[];
+}
+
+/** POST staff/source-items/bulk-all: changed, and matched but left as they were. */
+export interface ItemsBulkAllResult {
+  changed: number;
+  left: number;
 }
 
 export interface SourceItemDetail extends SourceItem {

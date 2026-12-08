@@ -76,6 +76,17 @@ class LessonProgressNotifier extends AsyncNotifier<Set<String>> {
     unawaited(_sync(lessonId, score, total));
   }
 
+  /// Takes the server's completed set after a quiz the server graded (a
+  /// pass completed the lesson there already).
+  Future<void> applyServer(Set<String> serverSet) async {
+    final userId = _userId;
+    final current = state.value ?? const <String>{};
+    final merged = {...current, ...serverSet};
+    if (merged.length == current.length) return;
+    state = AsyncData(merged);
+    if (userId != null) await _persist(userId, merged);
+  }
+
   Future<void> _sync(String lessonId, int? score, int? total) async {
     try {
       final serverSet = await ref

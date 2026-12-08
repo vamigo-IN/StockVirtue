@@ -18,8 +18,8 @@ jest.mock('../achievements/achievements.service', () => ({
 
 /// End-to-end tests of the order engine's money paths against a small
 /// in-memory stand-in for Prisma (transactions roll back on throw, just like
-/// the real thing). Exercises the futures-on-margin model, MCX contract
-/// values, exact reservations and the per-exchange session gate.
+/// the real thing). Exercises the futures-on-margin model, commodity unit
+/// trading, exact reservations and the per-exchange session gate.
 
 const R = 100n; // paise per rupee
 const START_P = 1_000_000n * R; // ₹10 lakh
@@ -76,7 +76,7 @@ class FakePrisma {
           reservedP: 0n,
           marginReservedP: 0n,
           ...create,
-        };
+        } as Row;
         this.wallets.push(w);
       }
       return w;
@@ -172,7 +172,7 @@ const INSTRUMENTS: Row[] = [
     name: 'GOLDM',
     exchange: 'MCX',
     instrumentType: 'FUTCOM',
-    lotSize: 10,
+    lotSize: 1,
     rawLotSize: 100,
     isEquity: false,
     expiry: '04DEC2026',
@@ -183,7 +183,7 @@ const INSTRUMENTS: Row[] = [
     name: 'GOLD',
     exchange: 'MCX',
     instrumentType: 'FUTCOM',
-    lotSize: 100,
+    lotSize: 1,
     rawLotSize: 1,
     isEquity: false,
     expiry: '04DEC2026',
@@ -194,7 +194,7 @@ const INSTRUMENTS: Row[] = [
     name: 'SILVER100',
     exchange: 'MCX',
     instrumentType: 'FUTCOM',
-    lotSize: 100,
+    lotSize: 1,
     rawLotSize: 100,
     isEquity: false,
     expiry: '06NOV2026',
@@ -265,7 +265,7 @@ function fees(
   return computeFees({ side, exchange, notionalP, segment }).total;
 }
 
-describe('order engine — futures on margin & MCX contract values', () => {
+describe('order engine — commodities by the unit, equity futures on margin', () => {
   beforeEach(() => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
     // Tue 20 Oct 2026, 11:00 IST — equities and MCX both open.
@@ -273,40 +273,86 @@ describe('order engine — futures on margin & MCX contract values', () => {
   });
   afterEach(() => jest.useRealTimers());
 
-  it('buys one GOLDM lot by blocking margin, not the ₹16 lakh contract value', async () => {
+  it('buys GOLDM by the unit at full value — no lot, no margin', async () => {
     const { prisma, service } = setup();
     const order = await service.place({
       userId: 'u1',
       symbol: 'GOLDM04DEC26FUT',
       exchange: 'MCX',
       side: OrderSide.BUY,
-      quantity: 10,
+      quantity: 1,
       type: OrderType.MARKET,
     });
     expect(order.status).toBe(OrderStatus.FILLED);
-    expect(order.leveraged).toBe(true);
+    expect(order.leveraged).toBe(false);
 
-    const notionalP = 160_000n * R * 10n; // ₹16,00,000
-    const marginP = (notionalP * 900n) / 10_000n; // 9% = ₹1,44,000
-    const buyFeesP = fees('BUY', 'MCX', notionalP, 'COMMODITY_FUTURES');
-    expect(wallet(prisma).balanceP).toBe(START_P - buyFeesP);
-    expect(wallet(prisma).marginReservedP).toBe(marginP);
+    const notionalP = 160_000n * R; // one unit = the quoted 10 g
+    expect(wallet(prisma).balanceP).toBe(
+      START_P - notionalP - fees('BUY', 'MCX', notionalP, 'COMMODITY_FUTURES'),
+    );
+    expect(wallet(prisma).marginReservedP).toBe(0n);
     expect(position(prisma, '575011')).toMatchObject({
-      quantity: 10,
-      leveraged: true,
-      marginP,
+      quantity: 1,
+      leveraged: false,
+      marginP: 0n,
       avgPriceP: 160_000n * R,
     });
   });
 
-  it('settles only the P&L and unblocks margin when the futures long is sold', async () => {
+  it('accepts any whole number of units — GOLD no longer needs a 1 kg lot', async () => {
+    const { prisma, service } = setup();
+    const order = await service.place({
+      userId: 'u1',
+      symbol: 'GOLD04DEC26FUT',
+      exchange: 'MCX',
+      side: OrderSide.BUY,
+      quantity: 3,
+      type: OrderType.MARKET,
+    });
+    expect(order.status).toBe(OrderStatus.FILLED);
+    expect(position(prisma, '495213')?.quantity).toBe(3);
+  });
+
+  it('trades contracts the lot model could not value (SILVER100)', async () => {
+    const { service } = setup();
+    const order = await service.place({
+      userId: 'u1',
+      symbol: 'SILVER10006NOV26FUT',
+      exchange: 'MCX',
+      side: OrderSide.BUY,
+      quantity: 1,
+      type: OrderType.MARKET,
+    });
+    expect(order.status).toBe(OrderStatus.FILLED);
+  });
+
+  it('rejects a commodity buy the cash balance cannot cover', async () => {
+    const { prisma, service } = setup();
+    await expect(
+      service.place({
+        userId: 'u1',
+        symbol: 'GOLD04DEC26FUT',
+        exchange: 'MCX',
+        side: OrderSide.BUY,
+        quantity: 7, // 7 × ₹1,63,500 = ₹11.4 lakh, more than the ₹10 lakh
+        type: OrderType.MARKET,
+      }),
+    ).rejects.toThrow('INSUFFICIENT_FUNDS');
+    // The whole transaction rolled back — nothing was debited or blocked.
+    const w = prisma.wallets.find((x) => x.userId === 'u1');
+    expect(w?.balanceP ?? START_P).toBe(START_P);
+    expect(w?.marginReservedP ?? 0n).toBe(0n);
+    expect(prisma.positions).toHaveLength(0);
+  });
+
+  it('sells commodity units back at full value', async () => {
     const { prisma, service, prices } = setup();
     await service.place({
       userId: 'u1',
       symbol: 'GOLDM04DEC26FUT',
       exchange: 'MCX',
       side: OrderSide.BUY,
-      quantity: 10,
+      quantity: 2,
       type: OrderType.MARKET,
     });
     const afterBuy = wallet(prisma).balanceP;
@@ -316,74 +362,100 @@ describe('order engine — futures on margin & MCX contract values', () => {
       symbol: 'GOLDM04DEC26FUT',
       exchange: 'MCX',
       side: OrderSide.SELL,
+      quantity: 2,
+      type: OrderType.MARKET,
+    });
+    const proceedsP = 161_000n * R * 2n;
+    const sellFeesP = fees('SELL', 'MCX', proceedsP, 'COMMODITY_FUTURES');
+    expect(wallet(prisma).balanceP).toBe(afterBuy + proceedsP - sellFeesP);
+    expect(position(prisma, '575011')).toMatchObject({
+      quantity: 0,
+      realizedPnLP: 1_000n * R * 2n - sellFeesP,
+    });
+  });
+
+  it('closes a margined MCX long opened before unit trading on its original terms', async () => {
+    const { prisma, service, prices } = setup();
+    const marginP = 144_000n * R;
+    await prisma.wallet.upsert({
+      where: { userId: 'u1' },
+      create: { userId: 'u1', balanceP: START_P },
+    });
+    wallet(prisma).marginReservedP = marginP;
+    await prisma.position.create({
+      data: {
+        userId: 'u1',
+        symbol: 'GOLDM',
+        tradingsymbol: 'GOLDM04DEC26FUT',
+        symboltoken: '575011',
+        exchange: 'MCX',
+        product: 'DELIVERY',
+        quantity: 10,
+        avgPriceP: 160_000n * R,
+        marginP,
+        leveraged: true,
+      },
+    });
+    prices['575011'] = 161_000;
+    const exit = await service.place({
+      userId: 'u1',
+      symbol: 'GOLDM04DEC26FUT',
+      exchange: 'MCX',
+      side: OrderSide.SELL,
       quantity: 10,
       type: OrderType.MARKET,
     });
-    const pnlP = 1_000n * R * 10n; // ₹10,000 on one 100 g lot
+    expect(exit.leveraged).toBe(true);
+    const pnlP = 1_000n * R * 10n;
     const sellFeesP = fees(
       'SELL',
       'MCX',
       161_000n * R * 10n,
       'COMMODITY_FUTURES',
     );
-    expect(wallet(prisma).balanceP).toBe(afterBuy + pnlP - sellFeesP);
+    // Only the P&L settles; the contract value never left the balance.
+    expect(wallet(prisma).balanceP).toBe(START_P + pnlP - sellFeesP);
     expect(wallet(prisma).marginReservedP).toBe(0n);
     expect(position(prisma, '575011')).toMatchObject({
       quantity: 0,
       marginP: 0n,
-      realizedPnLP: pnlP - sellFeesP,
     });
-  });
-
-  it('rejects a GOLD lot (₹1.6 crore) whose margin exceeds the account', async () => {
-    const { prisma, service } = setup();
-    await expect(
-      service.place({
-        userId: 'u1',
-        symbol: 'GOLD04DEC26FUT',
-        exchange: 'MCX',
-        side: OrderSide.BUY,
-        quantity: 100,
-        type: OrderType.MARKET,
-      }),
-    ).rejects.toThrow('INSUFFICIENT_MARGIN');
-    // The whole transaction rolled back — nothing was debited or blocked.
-    const w = prisma.wallets.find((x) => x.userId === 'u1');
-    expect(w?.balanceP ?? START_P).toBe(START_P);
-    expect(w?.marginReservedP ?? 0n).toBe(0n);
-    expect(prisma.positions).toHaveLength(0);
-  });
-
-  it('enforces the normalised lot (GOLD trades in 100-unit lots)', async () => {
-    const { service } = setup();
-    await expect(
-      service.place({
-        userId: 'u1',
-        symbol: 'GOLD04DEC26FUT',
-        exchange: 'MCX',
-        side: OrderSide.BUY,
-        quantity: 1,
-        type: OrderType.MARKET,
-      }),
-    ).rejects.toThrow('multiple of lot size (100)');
-  });
-
-  it("won't open a contract it can't value", async () => {
-    const { service } = setup();
-    await expect(
-      service.place({
-        userId: 'u1',
-        symbol: 'SILVER10006NOV26FUT',
-        exchange: 'MCX',
-        side: OrderSide.BUY,
-        quantity: 100,
-        type: OrderType.MARKET,
-      }),
-    ).rejects.toThrow("can't be traded in the simulator");
   });
 
   it('makes NIFTY futures affordable on ₹10 lakh (12% margin)', async () => {
     const { prisma, service } = setup();
+    const order = await service.place({
+      userId: 'u1',
+      symbol: 'NIFTY29DEC26FUT',
+      exchange: 'NFO',
+      side: OrderSide.BUY,
+      quantity: 75,
+      type: OrderType.MARKET,
+    });
+    expect(order.leveraged).toBe(true);
+    const notionalP = 25_000n * R * 75n; // ₹18.75 lakh
+    expect(wallet(prisma).marginReservedP).toBe((notionalP * 1200n) / 10_000n);
+    expect(wallet(prisma).balanceP).toBe(
+      START_P - fees('BUY', 'NFO', notionalP, 'FUTURES'),
+    );
+  });
+
+  it('still enforces real lots on equity derivatives', async () => {
+    const { service } = setup();
+    await expect(
+      service.place({
+        userId: 'u1',
+        symbol: 'NIFTY29DEC26FUT',
+        exchange: 'NFO',
+        side: OrderSide.BUY,
+        quantity: 10,
+        type: OrderType.MARKET,
+      }),
+    ).rejects.toThrow('multiple of lot size (75)');
+  });
+
+  it('settles only the P&L and unblocks margin when a futures long is sold', async () => {
+    const { prisma, service, prices } = setup();
     await service.place({
       userId: 'u1',
       symbol: 'NIFTY29DEC26FUT',
@@ -392,8 +464,25 @@ describe('order engine — futures on margin & MCX contract values', () => {
       quantity: 75,
       type: OrderType.MARKET,
     });
-    const notionalP = 25_000n * R * 75n; // ₹18.75 lakh
-    expect(wallet(prisma).marginReservedP).toBe((notionalP * 1200n) / 10_000n);
+    const afterBuy = wallet(prisma).balanceP;
+    prices['35001'] = 25_100; // NIFTY up 100 points
+    await service.place({
+      userId: 'u1',
+      symbol: 'NIFTY29DEC26FUT',
+      exchange: 'NFO',
+      side: OrderSide.SELL,
+      quantity: 75,
+      type: OrderType.MARKET,
+    });
+    const pnlP = 100n * R * 75n; // ₹7,500 on one lot
+    const sellFeesP = fees('SELL', 'NFO', 25_100n * R * 75n, 'FUTURES');
+    expect(wallet(prisma).balanceP).toBe(afterBuy + pnlP - sellFeesP);
+    expect(wallet(prisma).marginReservedP).toBe(0n);
+    expect(position(prisma, '35001')).toMatchObject({
+      quantity: 0,
+      marginP: 0n,
+      realizedPnLP: pnlP - sellFeesP,
+    });
   });
 
   it('keeps cash equity on full value with unchanged delivery charges', async () => {
@@ -418,18 +507,17 @@ describe('order engine — futures on margin & MCX contract values', () => {
     const { prisma, service } = setup();
     const order = await service.place({
       userId: 'u1',
-      symbol: 'GOLDM04DEC26FUT',
-      exchange: 'MCX',
+      symbol: 'NIFTY29DEC26FUT',
+      exchange: 'NFO',
       side: OrderSide.BUY,
-      quantity: 10,
+      quantity: 75,
       type: OrderType.LIMIT,
-      limitPrice: 159_000,
+      limitPrice: 24_900,
     });
     expect(order.status).toBe(OrderStatus.PENDING);
-    const notionalP = 159_000n * R * 10n;
+    const notionalP = 24_900n * R * 75n;
     const expected =
-      (notionalP * 900n) / 10_000n +
-      fees('BUY', 'MCX', notionalP, 'COMMODITY_FUTURES');
+      (notionalP * 1200n) / 10_000n + fees('BUY', 'NFO', notionalP, 'FUTURES');
     expect(order.cashReservedP).toBe(expected);
     expect(wallet(prisma).reservedP).toBe(expected);
     await service.cancel('u1', order.id);
@@ -440,20 +528,48 @@ describe('order engine — futures on margin & MCX contract values', () => {
     const { prisma, service } = setup();
     const order = await service.place({
       userId: 'u1',
+      symbol: 'NIFTY29DEC26FUT',
+      exchange: 'NFO',
+      side: OrderSide.BUY,
+      quantity: 75,
+      type: OrderType.LIMIT,
+      limitPrice: 24_900,
+    });
+    const filled = await service.fillLimit(order.id, 24_850);
+    expect(filled?.status).toBe(OrderStatus.FILLED);
+    const notionalP = 24_850n * R * 75n;
+    expect(wallet(prisma).reservedP).toBe(0n);
+    expect(wallet(prisma).marginReservedP).toBe((notionalP * 1200n) / 10_000n);
+    expect(wallet(prisma).balanceP).toBe(
+      START_P - fees('BUY', 'NFO', notionalP, 'FUTURES'),
+    );
+  });
+
+  it('reserves full value + fees for a commodity LIMIT and fills it at full value', async () => {
+    const { prisma, service } = setup();
+    const order = await service.place({
+      userId: 'u1',
       symbol: 'GOLDM04DEC26FUT',
       exchange: 'MCX',
       side: OrderSide.BUY,
-      quantity: 10,
+      quantity: 2,
       type: OrderType.LIMIT,
       limitPrice: 159_000,
     });
+    expect(order.status).toBe(OrderStatus.PENDING);
+    const heldP = 159_000n * R * 2n;
+    const expected = heldP + fees('BUY', 'MCX', heldP, 'COMMODITY_FUTURES');
+    expect(order.cashReservedP).toBe(expected);
+    expect(wallet(prisma).reservedP).toBe(expected);
+
     const filled = await service.fillLimit(order.id, 158_500);
     expect(filled?.status).toBe(OrderStatus.FILLED);
-    const notionalP = 158_500n * R * 10n;
+    expect(filled?.leveraged).toBe(false);
+    const notionalP = 158_500n * R * 2n;
     expect(wallet(prisma).reservedP).toBe(0n);
-    expect(wallet(prisma).marginReservedP).toBe((notionalP * 900n) / 10_000n);
+    expect(wallet(prisma).marginReservedP).toBe(0n);
     expect(wallet(prisma).balanceP).toBe(
-      START_P - fees('BUY', 'MCX', notionalP, 'COMMODITY_FUTURES'),
+      START_P - notionalP - fees('BUY', 'MCX', notionalP, 'COMMODITY_FUTURES'),
     );
   });
 
@@ -488,7 +604,7 @@ describe('order engine — futures on margin & MCX contract values', () => {
       symbol: 'GOLDM04DEC26FUT',
       exchange: 'MCX',
       side: OrderSide.BUY,
-      quantity: 10,
+      quantity: 1,
       type: OrderType.LIMIT,
       limitPrice: 159_000,
     });

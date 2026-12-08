@@ -14,7 +14,19 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { AchievementsService } from '../achievements/achievements.service';
+import {
+  AD_PLACES,
+  APP_ADS_KEY,
+  MAX_RATINGS,
+  NO_AD_SCREENS,
+  settingsChanges,
+  settingsFromForm,
+  ssvCallbackUrl,
+} from '../app-ads/app-ads.config';
+import { AppAdsService, StaleAdsSettings } from '../app-ads/app-ads.service';
+import { RewardedTicketsService } from '../app-ads/rewarded-tickets.service';
 import { LearnService } from '../learn/learn.service';
+import { LearningRewardsService } from '../learn/learning-rewards.service';
 import { PortfolioSnapshotService } from '../portfolio/portfolio-snapshot.service';
 import {
   FeatureFlagsService,
@@ -28,6 +40,12 @@ import { AdminHealthService } from './admin-health.service';
 import { AdminStatsService } from './admin-stats.service';
 import { AdminShieldService } from './admin-shield.service';
 import {
+  AdminUsersService,
+  MAX_CHOSEN,
+  MAX_DELETE_ALL,
+} from './admin-users.service';
+import { chosenIds, plural, userFilterFrom, usersQuery } from './user-filters';
+import {
   ADMIN_COOKIE_NAME,
   ADMIN_PENDING_COOKIE_NAME,
   readCookie,
@@ -35,6 +53,8 @@ import {
   verifyPendingLogin,
 } from './admin-session';
 import {
+  AdsPageOpts,
+  adsBody,
   auditBody,
   esc,
   dashboardBody,
@@ -93,6 +113,10 @@ export class AdminController {
     private readonly monitoringSvc: MonitoringService,
     private readonly shield: AdminShieldService,
     private readonly superAdmins: SuperAdminsService,
+    private readonly userAdmin: AdminUsersService,
+    private readonly appAds: AppAdsService,
+    private readonly rewardedTickets: RewardedTicketsService,
+    private readonly learningRewards: LearningRewardsService,
   ) {}
 
   // ─── Login / logout ──────────────────────────────────────────────
@@ -473,20 +497,116 @@ export class AdminController {
   async users(
     @Req() req: Request,
     @Res() res: Response,
-    @Query('q') q?: string,
-    @Query('page') pageRaw?: string,
+    @Query() query: Record<string, unknown>,
   ) {
-    const page = pageRaw ? Math.max(1, parseInt(pageRaw, 10)) : 1;
-    const list = await this.stats.listUsers({ page, q });
-    const adminEmail = await this.currentAdminEmail(req);
-    res.type('html').send(
+    const filter = userFilterFrom(query);
+    const page =
+      parseInt(typeof query.page === 'string' ? query.page : '1', 10) || 1;
+    const [list, adminEmail] = await Promise.all([
+      this.userAdmin.list(filter, page),
+      this.currentAdminEmail(req),
+    ]);
+    const msg = typeof query.msg === 'string' ? query.msg : '';
+    this.sendHtml(
+      res,
       layout({
         title: 'Users',
         current: 'users',
         adminEmail,
-        body: usersBody(list),
+        body: usersBody({
+          ...list,
+          // Echoed from the action redirect; esc()'d in the view.
+          notice: msg
+            ? { ok: query.ok === '1', message: msg.slice(0, 400) }
+            : null,
+        }),
       }),
     );
+  }
+
+  /// The Users page's bulk actions: "finish signing up" reminder emails
+  /// (queued; the worker sends them) and deleting accounts that hold
+  /// nothing. For the ticked accounts, or everyone the filters match.
+  @Post('users/bulk')
+  @UseGuards(AdminGuard)
+  async usersBulk(
+    @Req() req: Request,
+    @Body() body: Record<string, unknown>,
+    @Res() res: Response,
+  ) {
+    const filter = userFilterFrom(body);
+    const back = (message: string, ok: boolean) =>
+      res.redirect(
+        `/admin/users?${usersQuery(filter, { msg: message, ok: ok ? '1' : '0' })}`,
+      );
+    // The pressed button: "remind:ticked", "remind:all", "delete:ticked"…
+    const [action, scope] = (typeof body.do === 'string' ? body.do : '').split(
+      ':',
+    );
+    const chosen = scope === 'all' ? null : chosenIds(body.ids);
+    if (chosen && chosen.length === 0) {
+      return back('Tick at least one account first.', false);
+    }
+    if (chosen && chosen.length > MAX_CHOSEN) {
+      return back(`Tick at most ${MAX_CHOSEN} accounts at a time.`, false);
+    }
+    const who = chosen
+      ? `${chosen.length} ticked`
+      : `everyone matching${filter.q ? ` "${filter.q}"` : ''}`;
+    try {
+      if (action === 'remind') {
+        const by = await this.currentAdminEmail(req);
+        const r = await this.userAdmin.remind(filter, chosen, by);
+        const recent = r.recent
+          ? ` ${plural(r.recent, 'account')} had one in the last 24 hours and ${r.recent === 1 ? 'is' : 'are'} skipped (one a day at most).`
+          : '';
+        await this.auditAction(
+          req,
+          'users.remind',
+          filter.stage,
+          `${who}: ${r.reachable} to email, ${r.recent} reminded in the last day${r.queued ? `; send ${r.queued}` : ''}`,
+        );
+        if (!r.queued) {
+          return back(`Nobody to email.${recent}`, false);
+        }
+        return back(
+          `Sending ${plural(r.reachable, 'reminder email')} through the mail queue.${recent} The Reminders column counts them as they go.`,
+          true,
+        );
+      }
+      if (action === 'delete') {
+        const r = await this.userAdmin.deleteEmpty(filter, chosen);
+        const shown = r.deleted.slice(0, 50).join(', ');
+        await this.auditAction(
+          req,
+          'users.delete-empty',
+          `${r.deleted.length} accounts`,
+          `${who}; kept ${r.kept}${shown ? `; deleted ${shown}${r.deleted.length > 50 ? ` and ${r.deleted.length - 50} more` : ''}` : ''}`,
+        );
+        if (r.deleted.length === 0) {
+          return back(
+            'Nothing deleted: none of these accounts is empty (each has a sign-in, trades, rooms, referrals or credits).',
+            false,
+          );
+        }
+        const kept = r.kept
+          ? ` ${plural(r.kept, 'account')} kept: ${r.kept === 1 ? 'it holds' : 'they hold'} a sign-in, trades, rooms, referrals or credits.`
+          : '';
+        const more =
+          !chosen && r.deleted.length >= MAX_DELETE_ALL
+            ? ' There are more: press Delete again.'
+            : '';
+        return back(
+          `Deleted ${plural(r.deleted.length, 'empty account')}.${kept}${more}`,
+          true,
+        );
+      }
+      return back('Choose an action.', false);
+    } catch (err) {
+      if (err instanceof HttpException) return back(err.message, false);
+      this.logger.error(`users bulk failed: ${(err as Error).message}`);
+      return back('Something went wrong. Try again.', false);
+    }
   }
 
   @Get('users/:id')
@@ -884,6 +1004,117 @@ export class AdminController {
       `${recipients} · ${title}`,
     );
     res.redirect(`/admin/notifications?sent=${recipients}`);
+  }
+
+  // ─── App ads (AdMob) ─────────────────────────────────────────────
+
+  /// Every AdMob setting the app reads: ad units, where ads show, and the
+  /// Trading Academy's rewarded-ad bonus with its AdMob callback's health.
+  @Get('ads')
+  @UseGuards(AdminGuard)
+  async adsPage(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('saved') saved?: string,
+  ) {
+    const current = await this.appAds.current();
+    await this.sendAdsPage(req, res, {
+      settings: current.settings,
+      version: current.version,
+      updatedAt: current.updatedAt,
+      problems: [],
+      saved: saved === '1',
+    });
+  }
+
+  /// Saves the App ads form. A form with problems, or one that lost a race
+  /// with someone else's save, comes back with nothing saved.
+  @Post('ads')
+  @UseGuards(AdminGuard)
+  async saveAds(
+    @Req() req: Request,
+    @Body() body: Record<string, unknown>,
+    @Res() res: Response,
+  ) {
+    const form = settingsFromForm(body ?? {});
+    const current = await this.appAds.current();
+    const sent = Number(body?.version);
+    // The version the form was drawn from; anything odd fails the stale check.
+    const version = Number.isInteger(sent) && sent >= 0 ? sent : -1;
+    if (form.problems.length) {
+      res.status(400);
+      await this.sendAdsPage(req, res, {
+        settings: form.settings,
+        live: current.settings,
+        version: version >= 0 ? version : current.version,
+        updatedAt: current.updatedAt,
+        typedUnits: form.typedUnits,
+        problems: form.problems,
+        saved: false,
+      });
+      return;
+    }
+    try {
+      await this.appAds.save(form.settings, version);
+    } catch (err) {
+      if (!(err instanceof StaleAdsSettings)) throw err;
+      const fresh = await this.appAds.current();
+      res.status(409);
+      await this.sendAdsPage(req, res, {
+        settings: fresh.settings,
+        version: fresh.version,
+        updatedAt: fresh.updatedAt,
+        problems: [],
+        stale: err.message,
+        saved: false,
+      });
+      return;
+    }
+    await this.auditAction(
+      req,
+      'app.ads.update',
+      APP_ADS_KEY,
+      settingsChanges(current.settings, form.settings),
+    );
+    res.redirect('/admin/ads?saved=1');
+  }
+
+  private async sendAdsPage(
+    req: Request,
+    res: Response,
+    page: Omit<
+      AdsPageOpts,
+      | 'places'
+      | 'noAdScreens'
+      | 'ratings'
+      | 'ssvUrl'
+      | 'lastCallback'
+      | 'tickets'
+      | 'bonuses'
+    >,
+  ): Promise<void> {
+    const [adminEmail, tickets, bonuses] = await Promise.all([
+      this.currentAdminEmail(req),
+      this.rewardedTickets.stats(),
+      this.learningRewards.adminStats(),
+    ]);
+    res.type('html').send(
+      layout({
+        title: 'App ads',
+        current: 'ads',
+        adminEmail,
+        body: adsBody({
+          ...page,
+          places: AD_PLACES,
+          noAdScreens: NO_AD_SCREENS,
+          ratings: MAX_RATINGS,
+          ssvUrl: ssvCallbackUrl(process.env.API_PUBLIC_URL),
+          lastCallback: this.rewardedTickets.lastCallback(),
+          tickets,
+          bonuses,
+        }),
+      }),
+    );
   }
 
   // ─── Monitoring / Traffic ────────────────────────────────────────

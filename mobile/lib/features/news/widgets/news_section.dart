@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/design/tokens.dart';
 import '../../../widgets/ui/market_widgets.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/ads_providers.dart';
+import '../../ads/widgets/ad_slot.dart';
 import '../news_format.dart';
 import '../news_repository.dart';
 import '../screens/article_screen.dart';
@@ -75,8 +78,13 @@ class NewsSection extends ConsumerWidget {
                       )
                   : null,
             ),
-            for (final c in feed.stories) NewsListTile(card: c),
-            for (final h in feed.headlines) _HeadlineTile(headline: h),
+            ..._withAd(
+              [
+                for (final c in feed.stories) NewsListTile(card: c),
+                for (final h in feed.headlines) _HeadlineTile(headline: h),
+              ],
+              ref.watch(adsProvider.select((s) => s.config.newsAfter)),
+            ),
             if (feed.hasMore)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
@@ -92,6 +100,19 @@ class NewsSection extends ConsumerWidget {
       },
     );
   }
+}
+
+/// The home feed's one ad, after [after] items (none in a shorter feed).
+List<Widget> _withAd(List<Widget> items, int after) {
+  if (items.length < after) return items;
+  return [
+    ...items.take(after),
+    const AdSlot(
+      place: AdPlaces.homeNews,
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
+    ),
+    ...items.skip(after),
+  ];
 }
 
 class _NewsShell extends StatelessWidget {

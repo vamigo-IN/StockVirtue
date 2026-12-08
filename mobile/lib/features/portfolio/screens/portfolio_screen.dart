@@ -27,6 +27,8 @@ import 'analytics_screen.dart';
 import 'portfolio_history_screen.dart';
 import 'sector_heatmap_screen.dart';
 import '../../../widgets/ui/skeletons.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/ad_slot.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -237,6 +239,11 @@ class _Body extends ConsumerWidget {
         _EquityHero(snap: snap),
         const SizedBox(height: 14),
         _WalletRow(wallet: snap.wallet),
+        // The admin's "Below the cash balance" ad (nothing when there's none).
+        const AdSlot(
+          place: AdPlaces.portfolioCash,
+          padding: EdgeInsets.only(top: 14),
+        ),
         const SizedBox(height: 14),
         _MetricsCard(snap: snap),
         if (snap.positions.isNotEmpty) ...[
@@ -308,6 +315,13 @@ class _Body extends ConsumerWidget {
             _PositionTile(position: p),
             const SizedBox(height: 10),
           ],
+        // After the holdings: the admin's native ad, when there are some.
+        if (positions.isNotEmpty)
+          const AdSlot(
+            place: AdPlaces.portfolioEnd,
+            largeNative: true,
+            padding: EdgeInsets.only(top: 6),
+          ),
       ],
     );
   }

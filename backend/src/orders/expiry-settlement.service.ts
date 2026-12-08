@@ -76,14 +76,15 @@ export class ExpirySettlementService {
     private readonly limitWatcher: LimitWatcherService,
   ) {}
 
-  /// Whether a contract is due for settlement: it expires today (IST) or has
-  /// already expired. A contract that no longer appears in the scrip master
-  /// at all has expired too — the master only lists live contracts.
+  /// Whether a contract is due for settlement: it expires on the run's day
+  /// (`asOf`, an IST date) or expired before it. A contract that no longer
+  /// appears in the scrip master at all has expired too — the master only
+  /// lists live contracts.
   private dueContract(
     exchange: string,
     tradingsymbol: string,
     token: string,
-    today: string,
+    asOf: string,
   ): { due: boolean; quotable: boolean; overdue: boolean } {
     if (!isExchange(exchange)) {
       return { due: false, quotable: false, overdue: false };
@@ -95,23 +96,36 @@ export class ExpirySettlementService {
     if (!inst.expiry) return { due: false, quotable: true, overdue: false };
     const iso = parseExpiryToIsoDate(inst.expiry);
     return {
-      due: iso !== null && iso <= today,
+      due: iso !== null && iso <= asOf,
       quotable: true,
-      overdue: iso !== null && iso < today,
+      overdue: iso !== null && iso < asOf,
     };
   }
 
   /**
-   * Settles every open derivative in `segment` that expires today or earlier.
+   * Settles every open derivative in `segment` that expires on `asOf` (an IST
+   * date, YYYY-MM-DD; today when not given) or earlier. A timed run passes
+   * the day it was planned for, so a run made up late — after midnight, when
+   * the API was down at the close — settles that day's expiries and never
+   * the next day's contracts, which still trade (8 Dec 2026: Monday's run,
+   * made up at the first start with the fills queue, closed every contract
+   * expiring that Tuesday at Monday's close).
+   *
    * The server's own job: its broker calls wait their turn (up to 2 minutes)
    * rather than being refused when the lane is busy. Safe to repeat: a
    * second run finds only what is still open.
    */
-  async run(segment: Segment = 'equity'): Promise<SettlementResult> {
-    return inBackgroundJob(() => this.settle(segment));
+  async run(
+    segment: Segment = 'equity',
+    asOf: string = todayInIst(),
+  ): Promise<SettlementResult> {
+    return inBackgroundJob(() => this.settle(segment, asOf));
   }
 
-  private async settle(segment: Segment): Promise<SettlementResult> {
+  private async settle(
+    segment: Segment,
+    asOf: string,
+  ): Promise<SettlementResult> {
     const result: SettlementResult = {
       cancelled: 0,
       closed: 0,
@@ -123,7 +137,6 @@ export class ExpirySettlementService {
     if (!this.scripMaster.isReady()) return { ...result, skipped: 'not-ready' };
     if (this.running) return { ...result, skipped: 'busy' };
     this.running = true;
-    const today = todayInIst();
     const exchanges = SEGMENT_EXCHANGES[segment];
     try {
       // Step 1: cancel resting orders on contracts that are expiring (or have
@@ -133,7 +146,7 @@ export class ExpirySettlementService {
         where: { status: OrderStatus.PENDING, exchange: { in: exchanges } },
       });
       for (const o of pending) {
-        if (!this.dueContract(o.exchange, o.tradingsymbol, o.symboltoken, today).due) {
+        if (!this.dueContract(o.exchange, o.tradingsymbol, o.symboltoken, asOf).due) {
           continue;
         }
         try {
@@ -153,7 +166,7 @@ export class ExpirySettlementService {
       });
       for (const p of positions) {
         result.scanned += 1;
-        const due = this.dueContract(p.exchange, p.tradingsymbol, p.symboltoken, today);
+        const due = this.dueContract(p.exchange, p.tradingsymbol, p.symboltoken, asOf);
         if (!due.due) continue;
         const qty = Math.abs(p.quantity) - p.reservedQty;
         if (qty <= 0) continue;
@@ -201,7 +214,7 @@ export class ExpirySettlementService {
         }
       }
       this.logger.log(
-        `Expiry settlement (${segment}) ${today}: scanned ${result.scanned}, closed ${result.closed}, cancelled ${result.cancelled}, failed ${result.failed}`,
+        `Expiry settlement (${segment}) as of ${asOf}: scanned ${result.scanned}, closed ${result.closed}, cancelled ${result.cancelled}, failed ${result.failed}`,
       );
       return result;
     } finally {

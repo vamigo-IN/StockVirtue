@@ -8,6 +8,8 @@ import '../../auth/auth_controller.dart';
 import '../privacy_repository.dart';
 import '../widgets/consent_box.dart';
 import 'delete_account_screen.dart';
+import '../../ads/ads_providers.dart';
+import '../../ads/ads_sdk.dart';
 
 String _day(BuildContext context, DateTime? d) => d == null
     ? '—'
@@ -71,6 +73,7 @@ class PrivacyScreen extends ConsumerWidget {
               ),
               const _Section('Your choices'),
               _AnalyticsSwitch(allowed: s.analytics),
+              const _AdChoicesTile(),
               const _Section('Your data'),
               const _DownloadTile(),
               _NomineeTile(nominee: s.nominee),
@@ -204,6 +207,25 @@ class _AnalyticsSwitchState extends ConsumerState<_AnalyticsSwitch> {
       subtitle:
           'Share which screens you use (Google Analytics for Firebase). Never your trades or identity.',
       trailing: Switch(value: _on, onChanged: _busy ? null : _set),
+    );
+  }
+}
+
+/// Where Google's ad consent rules apply (the EEA, the UK, Switzerland):
+/// change the ad consent given in Google's form. Hidden elsewhere.
+class _AdChoicesTile extends ConsumerWidget {
+  const _AdChoicesTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(adPrivacyOptionsProvider).value != true) {
+      return const SizedBox.shrink();
+    }
+    return _Tile(
+      icon: Icons.ads_click_outlined,
+      title: 'Ad privacy choices',
+      subtitle: 'Change the consent you gave for ads (Google’s form)',
+      onTap: () => AdsSdk.instance.showPrivacyOptions(),
     );
   }
 }

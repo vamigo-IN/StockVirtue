@@ -15,6 +15,7 @@ import {
 } from '@/components/portal/common';
 import { usePortalMe } from '@/components/portal/PortalShell';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { can } from '@/portal/access';
@@ -26,10 +27,25 @@ import {
   useSourceItems,
   useSources,
 } from '@/portal/queries';
-import type { ItemStatus, SourceItem } from '@/portal/types';
+import type { ItemBulkAction, ItemStatus, SourceItem } from '@/portal/types';
 import { DraftPreviewDialog } from './DraftPreviewDialog';
+import {
+  actionsFor,
+  items as itemsWord,
+  ItemsBulkBar,
+  ItemsBulkDialog,
+  type ItemsTarget,
+} from './InboxBulk';
 import { ItemCard } from './ItemCard';
 import { ManualItemDialog } from './ManualItemDialog';
+
+/** What's selected for bulk actions, and the filters it was chosen under. */
+interface Selection {
+  key: string;
+  ids: ReadonlySet<string>;
+  /** "Select everything that matches": the action goes by the filters. */
+  all: { total: number; asOf: string } | null;
+}
 
 const TABS: { value: ItemStatus | 'ALL'; label: string }[] = [
   { value: 'NEW', label: 'New' },
@@ -59,6 +75,7 @@ export function InboxView() {
   const [adding, setAdding] = useState(false);
 
   const canTriage = can(me, 'news.create');
+  const canDelete = canTriage && can(me, 'sources.update');
   const canSubmit = can(me, 'sources.create');
   const ai = useAiStatus(can(me, 'ai.use'));
   const canAiDraft =
@@ -90,6 +107,77 @@ export function InboxView() {
   });
   const sources = useSources();
   const manualSources = (sources.data ?? []).filter((s) => s.format === 'NONE');
+
+  // Bulk actions. A selection belongs to the filters it was made under:
+  // changing them clears it (state adjusted while rendering, as React
+  // advises for derived resets); turning pages keeps it.
+  const filters = {
+    status,
+    sourceId: sourceId === 'all' ? undefined : sourceId,
+    q: q || undefined,
+  };
+  const filtersKey = JSON.stringify(filters);
+  const [sel, setSel] = useState<Selection>(() => ({
+    key: filtersKey,
+    ids: new Set(),
+    all: null,
+  }));
+  if (sel.key !== filtersKey) {
+    setSel({ key: filtersKey, ids: new Set(), all: null });
+  }
+  const [running, setRunning] = useState<{
+    action: ItemBulkAction;
+    target: ItemsTarget;
+    /** A card's own Delete, not the bulk bar. */
+    card?: string;
+  } | null>(null);
+  const bulkActions =
+    canTriage && status !== 'DRAFTED' ? actionsFor(status, canDelete) : [];
+  // Items a story was started from take no bulk action.
+  const shown = (items.data?.items ?? []).filter(
+    (i) => i.status !== 'DRAFTED',
+  );
+  const shownIds = shown.map((i) => i.id);
+  const shownSelected = shownIds.filter((id) => sel.ids.has(id)).length;
+  const allShown = shown.length > 0 && shownSelected === shown.length;
+  const total = items.data?.total ?? 0;
+
+  function toggle(id: string, on: boolean) {
+    setSel((cur) => {
+      // Unticking one of "everything that matches" keeps the rest shown.
+      const ids = new Set(cur.all ? shownIds : cur.ids);
+      if (on) ids.add(id);
+      else ids.delete(id);
+      return { ...cur, ids, all: null };
+    });
+  }
+  function selectShown(on: boolean) {
+    setSel((cur) => ({
+      ...cur,
+      ids: on
+        ? new Set([...cur.ids, ...shownIds])
+        : new Set([...cur.ids].filter((id) => !shownIds.includes(id))),
+      all: null,
+    }));
+  }
+  function keepSelected(ids: Iterable<string>) {
+    setSel((cur) => ({ ...cur, ids: new Set(ids), all: null }));
+  }
+  function bulk(action: ItemBulkAction) {
+    if (sel.all) {
+      setRunning({
+        action,
+        target: {
+          kind: 'all',
+          total: sel.all.total,
+          filters,
+          before: sel.all.asOf,
+        },
+      });
+    } else {
+      setRunning({ action, target: { kind: 'ids', ids: [...sel.ids] } });
+    }
+  }
 
   // While an AI draft is being written, check back every few seconds.
   const drafting = items.data?.items.some(
@@ -161,8 +249,27 @@ export function InboxView() {
       toast.success('Restored to New.');
     });
 
+  /** The toast's Undo after a bulk dismissal: those items back to New. */
+  async function undoDismiss(ids: string[]) {
+    try {
+      for (let i = 0; i < ids.length; i += 100) {
+        await api('staff/source-items/bulk', {
+          method: 'POST',
+          body: { action: 'restore', ids: ids.slice(i, i + 100) },
+        });
+      }
+      toast.success(`Restored ${itemsWord(ids.length)} to New.`);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      invalidateIncoming(qc);
+    }
+  }
+
   const counts = items.data?.counts;
-  const total = counts ? Object.values(counts).reduce((a, b) => a + b, 0) : 0;
+  const countAll = counts
+    ? Object.values(counts).reduce((a, b) => a + b, 0)
+    : 0;
   const pages = items.data
     ? Math.ceil(items.data.total / items.data.pageSize)
     : 1;
@@ -197,7 +304,7 @@ export function InboxView() {
                 {t.label}
                 {counts && (
                   <span className="ml-1 text-xs text-muted-foreground tabular-nums">
-                    {t.value === 'ALL' ? total : counts[t.value]}
+                    {t.value === 'ALL' ? countAll : counts[t.value]}
                   </span>
                 )}
               </TabsTrigger>
@@ -261,6 +368,45 @@ export function InboxView() {
         </EmptyState>
       ) : (
         <div className="space-y-3">
+          {bulkActions.length > 0 && shown.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-muted/40 px-4 py-2 text-sm">
+              <Checkbox
+                checked={
+                  sel.all || allShown
+                    ? true
+                    : shownSelected > 0
+                      ? 'indeterminate'
+                      : false
+                }
+                onCheckedChange={(v) => selectShown(v === true)}
+                aria-label="Select every item on this page"
+              />
+              <span className="text-muted-foreground">
+                {sel.all
+                  ? `All ${itemsWord(sel.all.total)} that match are selected.`
+                  : sel.ids.size
+                    ? `${itemsWord(sel.ids.size)} selected`
+                    : `Select the ${itemsWord(shown.length)} on this page`}
+              </span>
+              {allShown && !sel.all && total > shown.length && (
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0"
+                  onClick={() =>
+                    setSel((cur) => ({
+                      ...cur,
+                      all: items.data
+                        ? { total, asOf: items.data.asOf }
+                        : null,
+                    }))
+                  }
+                >
+                  Select all {itemsWord(total)} that match
+                </Button>
+              )}
+            </div>
+          )}
           {items.data.items.map((item) => (
             <ItemCard
               key={item.id}
@@ -273,6 +419,20 @@ export function InboxView() {
               onPreview={() => setPreview(item.id)}
               onDismiss={() => void dismiss(item)}
               onRestore={() => void restore(item)}
+              canDelete={canDelete}
+              onDelete={() =>
+                setRunning({
+                  action: 'delete',
+                  target: { kind: 'ids', ids: [item.id] },
+                  card: item.id,
+                })
+              }
+              {...(bulkActions.length > 0 && item.status !== 'DRAFTED'
+                ? {
+                    selected: !!sel.all || sel.ids.has(item.id),
+                    onSelect: (on: boolean) => toggle(item.id, on),
+                  }
+                : {})}
             />
           ))}
           {pages > 1 && (
@@ -301,6 +461,35 @@ export function InboxView() {
         </div>
       )}
 
+      {bulkActions.length > 0 && (sel.all || sel.ids.size > 0) && (
+        <ItemsBulkBar
+          label={
+            sel.all
+              ? `All ${itemsWord(sel.all.total)} that match`
+              : `${itemsWord(sel.ids.size)} selected`
+          }
+          actions={bulkActions}
+          onAction={bulk}
+          onClear={() => keepSelected([])}
+        />
+      )}
+      {running && (
+        <ItemsBulkDialog
+          action={running.action}
+          target={running.target}
+          onClose={() => setRunning(null)}
+          onFinished={(keep) => {
+            const card = running.card;
+            if (card) {
+              // A card's own Delete: only that item leaves the selection.
+              if (!keep.includes(card)) toggle(card, false);
+            } else {
+              keepSelected(keep);
+            }
+          }}
+          onUndo={(ids) => void undoDismiss(ids)}
+        />
+      )}
       <DraftPreviewDialog
         itemId={preview}
         onOpenChange={(o) => !o && setPreview(null)}

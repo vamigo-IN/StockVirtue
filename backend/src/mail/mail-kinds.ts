@@ -20,6 +20,7 @@ export const MAIL_KIND_LABELS: Record<string, string> = {
   'inactivity-notice': 'Inactive account notice',
   'privacy-notice-update': 'Privacy notice update',
   'trade-summary': 'Daily trade summary',
+  'signup-reminder': 'Finish signing up reminder',
   referral: 'Referral bonus',
   achievement: 'Achievement unlocked',
   'editor-alert': 'New items alert (editors)',

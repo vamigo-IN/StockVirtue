@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// A curated reference of the terms that come up in this app — order types,
 /// option greeks, F&O jargon, technical-indicator names. Entirely static
@@ -30,7 +32,7 @@ class _GlossaryScreenState extends State<GlossaryScreen> {
                   terms: s.terms.where((t) => t.matches(q)).toList(),
                 ),
           ];
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.glossary, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Glossary',
@@ -84,7 +86,7 @@ class _GlossaryScreenState extends State<GlossaryScreen> {
           ),
         ],
       ),
-    );
+    ));
   }
 }
 

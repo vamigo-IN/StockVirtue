@@ -69,6 +69,13 @@ export function deliverySource(
       href: `/admin/privacy?request=${encodeURIComponent(r.contextId)}`,
     };
   }
+  if (r.contextType === 'User') {
+    // "Finish signing up" reminders (the only email about a User so far).
+    return {
+      label: 'Send another from the admin console (Users page)',
+      href: null,
+    };
+  }
   if (r.contextType === 'ContactMessage') {
     return {
       label: 'Reply again from the admin console (Messages page)',

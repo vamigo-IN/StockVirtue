@@ -386,12 +386,36 @@ model User {
   consents        ConsentRecord[]
   privacyNominee  PrivacyNominee?
   privacyRequests PrivacyRequest[]
+  signupReminders SignupReminder[]
+  learningRewards LearningReward[]
+  rewardedAdTickets RewardedAdTicket[]
 
   @@index([phone])
   @@index([referredById])
   @@index([status, eraseAfter])
   @@index([status, lastLoginAt])
   @@map("users")
+}
+
+/// A "finish signing up" email sent from the admin console (Users page): one
+/// row per email queued, so the console shows how many each person has had
+/// and when the last went. Deleted with the account.
+model SignupReminder {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String
+  /// What was unfinished: "unverified" (the emailed code was never entered)
+  /// or "incomplete" (signed in, but no real name or mobile number yet).
+  stage      String   @db.VarChar(20)
+  /// Its row in the email delivery log (kept 30 days, 90 if it failed).
+  deliveryId String?  @db.Uuid
+  /// The admin who sent it.
+  sentBy     String?  @db.VarChar(320)
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("signup_reminders")
 }
 
 // ─── Privacy (Digital Personal Data Protection Act, 2023) ───────────────────
@@ -627,6 +651,7 @@ enum WalletCreditKind {
   REFERRAL_REFERRER // bonus for inviting a friend who redeemed your code
   REFERRAL_REDEEMED // bonus for redeeming someone else's invite code
   ADJUSTMENT // operator / promotional credit
+  LEARNING_BONUS // Trading Academy: bonus for passing a lesson's quick quiz
 }
 
 /// Append-only ledger of every NON-TRADING credit to a wallet (referral
@@ -880,6 +905,61 @@ model QuizAttempt {
 
   @@index([userId, lessonId])
   @@map("quiz_attempts")
+}
+
+/// Bonus money for learning (owner, 8 Dec 2026). Earned by passing a Trading
+/// Academy lesson's quick quiz, graded on the server; claimed once, after a
+/// rewarded ad in the app, into the wallet as a LEARNING_BONUS credit (so
+/// room and leaderboard returns leave it out). [rewardKey] is
+/// 'lesson:<lessonId>' (later 'quiz:<id>' for bonus quizzes); one row per
+/// user per key, so each bonus is paid at most once.
+model LearningReward {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String
+  rewardKey  String    @db.VarChar(80)
+  /// Fixed when earned, so changing the bonus later doesn't move it.
+  amountP    BigInt
+  earnedAt   DateTime  @default(now())
+  claimedAt  DateTime?
+  /// How the ad was confirmed: "ssv" (AdMob's server-side verification),
+  /// "app" (the app reported the reward) or "no_ad" (no ad could be shown).
+  claimedVia String?   @db.VarChar(10)
+  /// The wallet_credits row the claim wrote.
+  creditId   String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, rewardKey])
+  @@map("learning_rewards")
+}
+
+/// One rewarded-ad view the server is waiting for. Issued to the app before
+/// it shows the ad (the id travels as the ad's custom_data); confirmed by
+/// AdMob's server-side verification callback (SSV), or by the app when SSV
+/// isn't required. Single use.
+model RewardedAdTicket {
+  /// Random hex, sent to AdMob as custom_data.
+  id            String    @id @db.VarChar(64)
+  userId        String
+  /// "lesson_bonus".
+  purpose       String    @db.VarChar(20)
+  /// What the ad unlocks, e.g. "lesson:candles".
+  rewardKey     String    @db.VarChar(80)
+  createdAt     DateTime  @default(now())
+  expiresAt     DateTime
+  /// When AdMob's signed callback for this ticket arrived.
+  verifiedAt    DateTime?
+  /// AdMob's id for the reward event, so a repeated callback counts once.
+  transactionId String?   @unique @db.VarChar(128)
+  adUnit        String?   @db.VarChar(64)
+  /// When the reward was paid with this ticket.
+  usedAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([expiresAt])
+  @@map("rewarded_ad_tickets")
 }
 
 /// Singleton settings for the marketing website (stockvirtue.com), edited from
@@ -2023,6 +2103,10 @@ enum NewsItemStatus {
   DRAFTED
   DISMISSED
   DUPLICATE
+  /// Removed from Incoming news by a person. Only what identifies it stays
+  /// (headline, link and their hashes), so the source's feed can't bring it
+  /// back; the 120-day cleanup removes the row like any other.
+  DELETED
 }
 
 enum NewsFetchStatus {

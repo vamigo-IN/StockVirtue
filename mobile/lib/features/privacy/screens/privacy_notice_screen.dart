@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/error_mapper.dart';
 import '../../../data/models/user.dart';
 import '../../auth/auth_controller.dart';
+import '../../auth/widgets/auth_ui.dart';
 import '../privacy_repository.dart';
 import '../widgets/consent_box.dart';
 import 'delete_account_screen.dart';
@@ -135,6 +137,9 @@ class _PrivacyNoticeScreenState extends ConsumerState<PrivacyNoticeScreen> {
   bool _busy = false;
   String? _error;
 
+  /// The agreement box is outlined: "Agree" was tapped without it.
+  bool _nudge = false;
+
   @override
   void initState() {
     super.initState();
@@ -150,11 +155,24 @@ class _PrivacyNoticeScreenState extends ConsumerState<PrivacyNoticeScreen> {
     _showHindi = false;
   }
 
+  static const _tickFirst =
+      'Tick the first box to confirm you are 18 or older.';
+
+  void _setAdult(bool v) => setState(() {
+        _adult = v;
+        if (v) {
+          _nudge = false;
+          if (_error == _tickFirst) _error = null;
+        }
+      });
+
   Future<void> _accept() async {
     if (!_adult) {
-      setState(
-        () => _error = 'Tick the first box to confirm you are 18 or older.',
-      );
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _nudge = true;
+        _error = _tickFirst;
+      });
       return;
     }
     final setup = _setup;
@@ -188,125 +206,229 @@ class _PrivacyNoticeScreenState extends ConsumerState<PrivacyNoticeScreen> {
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
     final muted = scheme.onSurface.withValues(alpha: 0.7);
     final updated = _setup.mode == NoticeMode.updated;
-    final headline = theme.textTheme.headlineSmall?.copyWith(
+    final headline = theme.textTheme.titleLarge?.copyWith(
       fontWeight: FontWeight.w800,
+      letterSpacing: -0.2,
+    );
+    final still = MediaQuery.disableAnimationsOf(context);
+    final small = theme.textTheme.labelLarge?.copyWith(
+      fontWeight: FontWeight.w700,
+    );
+
+    final card = AuthCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Seal(icon: updated ? Icons.update_rounded : Icons.privacy_tip_outlined),
+          const SizedBox(height: 12),
+          if (updated)
+            ..._updatedIntro(headline, muted, scheme)
+          else
+            ..._firstTimeIntro(headline, muted, scheme),
+          Wrap(
+            spacing: 4,
+            children: [
+              TextButton.icon(
+                onPressed: () => openWebPage(context, privacyNoticeUrl),
+                icon: const Icon(Icons.open_in_new, size: 16),
+                label: const Text('Full privacy notice'),
+              ),
+              TextButton(
+                onPressed: () => openWebPage(context, privacyNoticeHindiUrl),
+                child: const Text('हिंदी में पढ़ें'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _choices(scheme, dark, muted, updated),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            alignment: Alignment.topCenter,
+            child: _error == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: AuthErrorNote(message: _error!),
+                  ),
+          ),
+          const SizedBox(height: 16),
+          AuthPrimaryButton(
+            label: 'Agree and continue',
+            loading: _busy,
+            onPressed: _busy ? null : _accept,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => ref.read(authControllerProvider.notifier).logout(),
+                  style: TextButton.styleFrom(
+                    foregroundColor: muted,
+                    textStyle: small,
+                  ),
+                  child: const Text('Sign out'),
+                ),
+              ),
+              Expanded(
+                child: TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const DeleteAccountScreen(),
+                            ),
+                          ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.redAccent,
+                    textStyle: small,
+                  ),
+                  child: const Text('Delete my account'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
 
     return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-          children: [
-            Icon(Icons.privacy_tip_outlined, size: 40, color: scheme.primary),
-            const SizedBox(height: 12),
-            if (updated)
-              ..._updatedIntro(headline, muted, scheme)
-            else
-              ..._firstTimeIntro(headline, muted, scheme),
-            Wrap(
-              spacing: 8,
-              children: [
-                TextButton.icon(
-                  onPressed: () => openWebPage(context, privacyNoticeUrl),
-                  icon: const Icon(Icons.open_in_new, size: 16),
-                  label: const Text('Full privacy notice'),
-                ),
-                TextButton(
-                  onPressed: () => openWebPage(context, privacyNoticeHindiUrl),
-                  child: const Text('हिंदी में पढ़ें'),
-                ),
-              ],
-            ),
-            const Divider(height: 28),
-            CheckboxListTile(
-              value: _adult,
-              onChanged: _busy ? null : (v) => setState(() => _adult = v ?? false),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                updated
-                    ? 'I am 18 or older, and I agree to the updated privacy '
-                        'notice and the terms of use.'
-                    : 'I am 18 or older, and I agree to the privacy notice and '
-                        'the terms of use.',
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            CheckboxListTile(
-              value: _analytics,
-              onChanged:
-                  _busy ? null : (v) => setState(() => _analytics = v ?? false),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Optional: help improve the app by sharing which screens I '
-                'use (Google Analytics for Firebase). Never my trades or my '
-                'identity.',
-                style: TextStyle(fontSize: 13),
-              ),
-              subtitle: _setup.hadAllowed
-                  ? Text(
-                      'You had allowed this before.',
-                      style: TextStyle(fontSize: 12.5, color: muted),
-                    )
-                  : null,
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 8),
-              Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-            ],
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _busy ? null : _accept,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(50),
-              ),
-              child: Text(_busy ? 'Saving…' : 'Agree and continue'),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => ref
-                            .read(authControllerProvider.notifier)
-                            .logout(),
-                    child: const Text('Sign out'),
-                  ),
-                ),
-                Expanded(
-                  child: TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const DeleteAccountScreen(),
-                              ),
-                            ),
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.redAccent,
+      body: Stack(
+        children: [
+          // The sign-in screen's backdrop, held still: this card follows it.
+          const Positioned.fill(
+            child: AuthBackdrop(ambient: AlwaysStoppedAnimation(0.12)),
+          ),
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  // Rises into place once, like a dialog opening.
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: still ? 1 : 0, end: 1),
+                    duration: const Duration(milliseconds: 420),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, v, child) => Opacity(
+                      opacity: v,
+                      child: Transform.translate(
+                        offset: Offset(0, (1 - v) * 28),
+                        child: child,
+                      ),
                     ),
-                    child: const Text('Delete my account'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Center(child: AuthLogo(size: 52)),
+                        const SizedBox(height: 16),
+                        card,
+                        const SizedBox(height: 8),
+                        // The app's own Privacy & your data screen is behind
+                        // this gate, so the request form on the website.
+                        Center(
+                          child: TextButton.icon(
+                            onPressed: () =>
+                                openWebPage(context, privacyRequestsUrl),
+                            style: TextButton.styleFrom(
+                              foregroundColor: muted,
+                              textStyle: small,
+                            ),
+                            icon: const Icon(Icons.open_in_new, size: 16),
+                            label: const Text('Ask for a copy of your data'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ],
-            ),
-            // The app's own Privacy & your data screen is behind this gate,
-            // so the request form on the website.
-            Center(
-              child: TextButton.icon(
-                onPressed: () => openWebPage(context, privacyRequestsUrl),
-                icon: const Icon(Icons.open_in_new, size: 16),
-                label: const Text('Ask for a copy of your data'),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The two choices on a soft panel: the agreement (outlined when "Agree"
+  /// was tapped without it) and the optional analytics. A Material, so the
+  /// rows' ink shows on it.
+  Widget _choices(ColorScheme scheme, bool dark, Color muted, bool updated) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+    );
+    const padding = EdgeInsets.symmetric(horizontal: 4);
+    final agreement = CheckboxListTile(
+      value: _adult,
+      onChanged: _busy ? null : (v) => _setAdult(v ?? false),
+      controlAffinity: ListTileControlAffinity.leading,
+      contentPadding: padding,
+      shape: shape,
+      title: Text(
+        updated
+            ? 'I am 18 or older, and I agree to the updated privacy notice '
+                'and the terms of use.'
+            : 'I am 18 or older, and I agree to the privacy notice and the '
+                'terms of use.',
+        style: const TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+          height: 1.35,
+        ),
+      ),
+    );
+    final analytics = CheckboxListTile(
+      value: _analytics,
+      onChanged:
+          _busy ? null : (v) => setState(() => _analytics = v ?? false),
+      controlAffinity: ListTileControlAffinity.leading,
+      contentPadding: padding,
+      shape: shape,
+      title: Text(
+        'Optional: help improve the app by sharing which screens I use '
+        '(Google Analytics for Firebase). Never my trades or my identity.',
+        style: TextStyle(
+          fontSize: 13,
+          height: 1.35,
+          fontWeight: FontWeight.w400,
+          color: muted,
+        ),
+      ),
+      subtitle: _setup.hadAllowed
+          ? Text(
+              'You had allowed this before.',
+              style: TextStyle(fontSize: 12.5, color: muted),
+            )
+          : null,
+    );
+    return Material(
+      color: scheme.surfaceContainerHighest.withValues(
+        alpha: dark ? 0.28 : 0.5,
+      ),
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Column(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _nudge
+                      ? Colors.redAccent.withValues(alpha: 0.7)
+                      : Colors.transparent,
+                  width: 1.4,
+                ),
+              ),
+              child: agreement,
+            ),
+            analytics,
           ],
         ),
       ),
@@ -320,11 +442,19 @@ class _PrivacyNoticeScreenState extends ConsumerState<PrivacyNoticeScreen> {
     ColorScheme scheme,
   ) {
     Widget point(IconData icon, String title, String body) => Padding(
-          padding: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.only(bottom: 12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 20, color: scheme.primary),
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 18, color: scheme.primary),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Text.rich(
@@ -464,5 +594,36 @@ class _PrivacyNoticeScreenState extends ConsumerState<PrivacyNoticeScreen> {
       ],
       const SizedBox(height: 12),
     ];
+  }
+}
+
+/// The card's emblem: an icon in a glowing ring.
+class _Seal extends StatelessWidget {
+  const _Seal({required this.icon});
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        width: 46,
+        height: 46,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              scheme.primary.withValues(alpha: 0.22),
+              scheme.tertiary.withValues(alpha: 0.12),
+            ],
+          ),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.35)),
+        ),
+        child: Icon(icon, size: 24, color: scheme.primary),
+      ),
+    );
   }
 }

@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../achievements_provider.dart';
 import '../badge_definitions.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 class AchievementsScreen extends ConsumerWidget {
   const AchievementsScreen({super.key});
@@ -14,7 +16,7 @@ class AchievementsScreen extends ConsumerWidget {
     final unlocked = async.value ?? const <String>{};
     final total = allBadges.length;
     final progress = total == 0 ? 0.0 : unlocked.length / total;
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.achievements, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Achievements',
@@ -117,7 +119,7 @@ class AchievementsScreen extends ConsumerWidget {
           ),
         ],
       ),
-    );
+    ));
   }
 }
 

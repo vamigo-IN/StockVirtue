@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/market_hours.dart';
 import '../../core/response_cache.dart';
+import '../auth/auth_controller.dart';
 import 'market_repository.dart';
 
 /// How far ahead the app keeps the market calendar.
@@ -91,6 +92,9 @@ class MarketCalendarLoader {
     await _restore();
     await refresh(force: true);
   }();
+
+  /// Whether [start] has run.
+  bool get started => _started != null;
 
   /// Re-reads the server. [force] re-reads the full calendar too; [minGap]
   /// skips the call when the last one was more recent than that.
@@ -269,13 +273,19 @@ final marketCalendarLoaderProvider = Provider<MarketCalendarLoader>((ref) {
   return loader;
 });
 
-/// Keeps the market calendar current while the app runs: the saved copy at
-/// start, then the server's; the status again every [kMarketStatusRefresh]
-/// while the app is in front, and on coming back to it. Watch once from the
-/// widget tree, like the socket and push lifecycles.
+/// Keeps the market calendar current while the app is in use: the saved copy
+/// at start, then the server's; the status again every
+/// [kMarketStatusRefresh] while the app is in front, and on coming back to
+/// it. Signed out (or before the privacy notice is accepted) it asks the
+/// server nothing: no screen shown then needs the market's hours. Watch once
+/// from the widget tree, like the socket and push lifecycles.
 final marketCalendarLifecycleProvider = Provider<void>((ref) {
+  if (!ref.watch(appInUseProvider)) return;
   final loader = ref.watch(marketCalendarLoaderProvider);
-  unawaited(loader.start());
+  // Signed in again: a fresh status, unless one came in the last minute.
+  unawaited(
+    loader.started ? loader.refresh(minGap: kMarketResumeGap) : loader.start(),
+  );
   final timer = Timer.periodic(kMarketStatusRefresh, (_) {
     final state = WidgetsBinding.instance.lifecycleState;
     if (state == null || state == AppLifecycleState.resumed) {

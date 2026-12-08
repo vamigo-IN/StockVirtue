@@ -25,6 +25,12 @@ export const QUEUES = {
   /** The daily trade summary run (16:00 IST on trading days). */
   tradeSummary: 'trade-summary',
   /**
+   * "Finish signing up" reminders from the admin console's Users page: one
+   * job per send, which the worker turns into one email per person on the
+   * bulk mail lane. See admin/signup-reminders.ts.
+   */
+  signupReminders: 'signup-reminders',
+  /**
    * The server's own fills: the intraday square-off and the expiry
    * settlement runs, one at a time. Worked by the API only (they need the
    * order engine and live prices); see orders/fills.processor.ts.

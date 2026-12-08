@@ -6,6 +6,8 @@ import '../../../core/market_hours.dart';
 import '../../../widgets/ui/market_widgets.dart';
 import '../market_calendar_loader.dart';
 import '../market_calendar_text.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// Opens the market calendar.
 Future<void> openMarketCalendar(BuildContext context) => Navigator.of(
@@ -30,7 +32,7 @@ class MarketCalendarScreen extends ConsumerWidget {
     for (final e in events) {
       months.putIfAbsent(e.date.substring(0, 7), () => []).add(e);
     }
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.marketCalendar, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Market calendar',
@@ -86,7 +88,7 @@ class MarketCalendarScreen extends ConsumerWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

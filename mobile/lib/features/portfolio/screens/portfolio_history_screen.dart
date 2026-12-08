@@ -5,6 +5,8 @@ import '../../../core/money_format.dart';
 import '../../../data/models/portfolio_history.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../portfolio_providers.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -43,7 +45,7 @@ class _PortfolioHistoryScreenState
   @override
   Widget build(BuildContext context) {
     final history = ref.watch(portfolioHistoryProvider(_days));
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.portfolioHistory, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Portfolio history',
@@ -69,7 +71,7 @@ class _PortfolioHistoryScreenState
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

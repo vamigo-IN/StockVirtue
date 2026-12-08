@@ -36,6 +36,7 @@ import { RoomsModule } from './rooms/rooms.module';
 import { ReferralsModule } from './referrals/referrals.module';
 import { AchievementsModule } from './achievements/achievements.module';
 import { LearnModule } from './learn/learn.module';
+import { AppAdsModule } from './app-ads/app-ads.module';
 import { AdminModule } from './admin/admin.module';
 import { SiteModule } from './site/site.module';
 import { MonitoringModule } from './monitoring/monitoring.module';
@@ -89,6 +90,8 @@ import { NoticeGateModule } from './privacy/notice-gate.module';
     ReferralsModule,
     AchievementsModule,
     LearnModule,
+    // AdMob in the app: ad settings, rewarded-ad tickets, SSV callback.
+    AppAdsModule,
     AdminModule,
     SiteModule,
     MonitoringModule,

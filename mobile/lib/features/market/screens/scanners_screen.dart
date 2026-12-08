@@ -7,6 +7,8 @@ import '../../../widgets/error_retry_view.dart';
 import '../../symbol/screens/symbol_detail_screen.dart';
 import '../market_repository.dart';
 import '../../../widgets/ui/skeletons.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 enum _ScannerKind { volume, near52High, near52Low }
 
@@ -68,7 +70,7 @@ class _ScannersScreenState extends ConsumerState<ScannersScreen> {
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(_scannerProvider(_kind));
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.scanners, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Scanners',
@@ -138,7 +140,7 @@ class _ScannersScreenState extends ConsumerState<ScannersScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

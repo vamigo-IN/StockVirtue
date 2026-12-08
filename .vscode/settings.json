@@ -1,6 +1,6 @@
 {
     "postman.settings.dotenv-detection-notification-visibility": false,
-    "java.configuration.updateBuildConfiguration": "interactive",
+    "java.configuration.updateBuildConfiguration": "automatic",
     "typescript.tsdk": "backend/node_modules/typescript/lib",
     "typescript.enablePromptUseWorkspaceTsdk": true
 }

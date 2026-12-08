@@ -6,6 +6,8 @@ import '../notifications_provider.dart';
 import '../../../widgets/ui/skeletons.dart';
 import '../trade_summary.dart';
 import 'trade_summary_screen.dart';
+import '../../ads/ad_places.dart';
+import '../../ads/widgets/bottom_ad_banner.dart';
 
 class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
@@ -55,7 +57,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   @override
   Widget build(BuildContext context) {
     final async = ref.watch(notificationsProvider);
-    return Scaffold(
+    return BottomAdBanner(place: AdPlaces.notifications, child: Scaffold(
       appBar: AppBar(
         title: const Text(
           'Notifications',
@@ -128,7 +130,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           );
         },
       ),
-    );
+    ));
   }
 }
 
