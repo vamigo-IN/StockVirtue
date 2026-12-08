@@ -15,6 +15,9 @@ import '../reader/story_links.dart';
 import '../reader/story_widgets.dart';
 import '../widgets/news_tiles.dart';
 import '../../ads/ad_places.dart';
+import '../../ads/ads_config.dart';
+import '../../ads/ads_providers.dart';
+import '../../ads/widgets/ad_slot.dart';
 import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// The newest document version this reader understands (see the server's
@@ -157,7 +160,7 @@ class _BookmarkButton extends ConsumerWidget {
   }
 }
 
-class _ReaderBody extends StatelessWidget {
+class _ReaderBody extends ConsumerWidget {
   const _ReaderBody({required this.card, required this.article});
   final NewsCard card;
 
@@ -165,7 +168,7 @@ class _ReaderBody extends StatelessWidget {
   final NewsArticle? article;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final a = article;
@@ -246,14 +249,55 @@ class _ReaderBody extends StatelessWidget {
           else if (a.doc == null || a.docVersion > kReaderDocVersion)
             Padding(padding: side, child: StoryFallbackCard(url: url))
           else
-            Padding(
-              padding: side,
-              child: StoryDocView(doc: a.doc!, articleUrl: url),
-            ),
+            ..._story(ref, a.doc!, url),
           if (a != null) ..._after(context, a),
         ],
       ),
     );
+  }
+
+  /// The story's text, with the in-story ads the admin set between its
+  /// paragraphs (see storyAdBreaks). Each part and each ad is its own list
+  /// item, so an ad further down loads only as the reader nears it.
+  List<Widget> _story(WidgetRef ref, Map<String, dynamic> doc, String url) {
+    const side = EdgeInsets.symmetric(horizontal: 16);
+    final (on, every, max) = ref.watch(
+      adsProvider.select(
+        (s) => (
+          s.formatFor(AdPlaces.storyInline) != AdFormat.off,
+          s.config.storyEvery,
+          s.config.storyMax,
+        ),
+      ),
+    );
+    final breaks = on
+        ? storyAdBreaks(doc, every: every, max: max)
+        : const <int>[];
+    Widget part(int from, [int? to]) => Padding(
+      padding: side,
+      child: StoryDocView(doc: doc, articleUrl: url, from: from, to: to),
+    );
+    final out = <Widget>[];
+    var from = 0;
+    for (var n = 0; n < breaks.length; n++) {
+      final to = breaks[n] + 1;
+      out
+        ..add(part(from, to))
+        // Kept out of a text selection, so copying the story never picks
+        // up the ad's label.
+        ..add(
+          SelectionContainer.disabled(
+            key: ValueKey('story-ad-$n'),
+            child: const AdSlot(
+              place: AdPlaces.storyInline,
+              largeNative: true,
+              padding: EdgeInsets.fromLTRB(16, 2, 16, 18),
+            ),
+          ),
+        );
+      from = to;
+    }
+    return out..add(part(from));
   }
 
   List<Widget> _after(BuildContext context, NewsArticle a) {

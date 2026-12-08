@@ -8,6 +8,7 @@ import '../../../core/error_mapper.dart';
 import '../../../core/market_hours.dart';
 import '../../../core/money_format.dart';
 import '../../../data/models/user.dart';
+import '../../academy/academy_bonus_tag.dart';
 import '../../academy/lesson_progress.dart';
 import '../../academy/screens/academy_screen.dart';
 import '../../market/market_calendar_loader.dart';
@@ -60,12 +61,23 @@ class AcademyTile extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Trading Academy',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Trading Academy',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: 6),
+                      // While a lesson bonus is there to earn or claim.
+                      AcademyBonusTag(),
+                    ],
                   ),
                   SizedBox(height: 2),
                   Text(

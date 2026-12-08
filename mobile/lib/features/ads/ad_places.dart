@@ -17,6 +17,14 @@ abstract final class AdPlaces {
   static const stock = 'stock';
   static const watchlist = 'watchlist';
 
+  /// Between a story's paragraphs, as often as the admin set (storyEvery,
+  /// storyMax).
+  static const storyInline = 'story_inline';
+
+  /// Between the stories on the All news screen, after every newsListEvery
+  /// stories.
+  static const newsList = 'news_list';
+
   // Bottom: a banner anchored under the screen.
   static const story = 'story';
   static const news = 'news';

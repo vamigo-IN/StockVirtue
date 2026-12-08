@@ -9,9 +9,10 @@ import '../ads_config.dart';
 import '../ads_providers.dart';
 import '../ads_sdk.dart';
 
-/// Inline banners stay banner-sized inside the content (an ad never takes
-/// over a list).
-const _maxInlineBannerHeight = 100;
+/// Inline banners are the standard 320×50 banner, as the anchored ones are
+/// (the owner found taller ones too big, 8 Dec 2026): an ad never takes
+/// over a list.
+const _bannerSize = AdSize.banner;
 
 /// An ad inside a screen's scrolling content, in the format the admin picked
 /// for [place]: a banner, a native ad, or nothing. It takes no space until an
@@ -93,27 +94,27 @@ class _InlineBanner extends ConsumerStatefulWidget {
 class _InlineBannerState extends ConsumerState<_InlineBanner>
     with AutomaticKeepAliveClientMixin {
   BannerAd? _ad;
-  AdSize? _size;
+  bool _loaded = false;
   bool _started = false;
 
   // Scrolled out of a list and back is the same ad, not a new request.
   @override
   bool get wantKeepAlive => true;
 
-  void _load(int width) {
+  void _load() {
     final ads = ref.read(adsProvider);
     final unit = ads.unitFor(AdUnitKind.banner);
     if (unit == null) return;
     late final BannerAd banner;
     banner = BannerAd(
       adUnitId: unit,
-      size: AdSize.getInlineAdaptiveBannerAdSize(width, _maxInlineBannerHeight),
+      size: _bannerSize,
       request: ads.request(),
       listener: BannerAdListener(
-        onAdLoaded: (_) async {
-          final size = await banner.getPlatformAdSize();
-          if (!mounted || !identical(_ad, banner) || size == null) return;
-          setState(() => _size = size);
+        onAdLoaded: (_) {
+          if (mounted && identical(_ad, banner)) {
+            setState(() => _loaded = true);
+          }
         },
         onAdFailedToLoad: (ad, _) {
           disposeAd(ad);
@@ -140,15 +141,15 @@ class _InlineBannerState extends ConsumerState<_InlineBanner>
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        if (!_started && width.isFinite && width >= 50) {
+        // A slot narrower than the banner shows none.
+        if (!_started && width.isFinite && width >= _bannerSize.width) {
           _started = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _load(width.truncate());
+            if (mounted) _load();
           });
         }
         final ad = _ad;
-        final size = _size;
-        if (ad == null || size == null) return const SizedBox.shrink();
+        if (ad == null || !_loaded) return const SizedBox.shrink();
         return Padding(
           padding: widget.padding,
           child: Column(
@@ -157,8 +158,8 @@ class _InlineBannerState extends ConsumerState<_InlineBanner>
               const _AdLabel(),
               ClipRect(
                 child: SizedBox(
-                  width: math.min(size.width.toDouble(), width),
-                  height: size.height.toDouble(),
+                  width: math.min(_bannerSize.width.toDouble(), width),
+                  height: _bannerSize.height.toDouble(),
                   child: AdWidget(ad: ad),
                 ),
               ),
