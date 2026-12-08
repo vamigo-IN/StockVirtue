@@ -19,6 +19,17 @@
 # Flutter finds the plugin registrant by name (cheap insurance: one class).
 -keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
 
+# The ads SDK (play-services-ads-api) brings WorkManager 2.7.0 and Room
+# 2.2.5, which create two kinds of class by reflection through their
+# no-argument constructor: Room's generated database (WorkDatabase_Impl,
+# at every launch) and WorkManager's input mergers (for every background
+# job). Their own rules keep those classes but not the constructors, and
+# R8's full mode (AGP's default) keeps no constructor it isn't told to.
+# Without these two rules the release app crashed at launch (8 Dec 2026:
+# "Failed to create an instance of androidx.work.impl.WorkDatabase").
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class * extends androidx.work.InputMerger { public <init>(); }
+
 # Compile-only annotations referenced by Tink and Firebase.
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
