@@ -1,7 +1,7 @@
 name: stockvirtue
 description: "StockVirtue — Indian stock market simulator with virtual money."
 publish_to: 'none'
-version: 1.4.3+11
+version: 1.4.4+12
 
 environment:
   sdk: ^3.11.5
@@ -42,14 +42,17 @@ dependencies:
 
   # Real SMS OTP + Google sign-in via Firebase. Init is gated so the app
   # still runs in dev-OTP mode without firebase_options.dart present.
-  firebase_core: ^4.11.0
-  firebase_auth: ^6.5.3
+  # The FlutterFire majors from Nov 2026 (core 5, auth 7, analytics 13,
+  # messaging 17) build with Flutter's built-in Kotlin; older ones apply
+  # the Kotlin Gradle Plugin, which future Flutter versions refuse.
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
   google_sign_in: ^7.2.0
-  firebase_analytics: ^12.4.3
+  firebase_analytics: ^13.1.0
 
   # Push: FCM for background delivery + local notifications to display them
   # (foreground FCM messages and realtime socket events).
-  firebase_messaging: ^16.0.4
+  firebase_messaging: ^17.1.0
   flutter_local_notifications: ^19.4.2
   flutter_animate: ^4.5.2
   skeletonizer: ^3.0.0

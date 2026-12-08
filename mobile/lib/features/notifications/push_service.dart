@@ -17,6 +17,13 @@ import 'notifications_repository.dart';
 import 'screens/trade_summary_screen.dart';
 import 'trade_summary.dart';
 
+// FCM tokens: firebase_messaging 17 deprecates getToken, deleteToken and
+// onTokenRefresh in favour of register() and onRegistered, which hand out a
+// Firebase Installation ID (FID) instead of a registration token. The server
+// stores and sends to registration tokens (FCM HTTP v1), so the app keeps
+// the token calls, still supported in 17.x, until the server can send to
+// FIDs. Each use is marked `ignore: deprecated_member_use`.
+
 const _androidChannel = AndroidNotificationChannel(
   'stockvirtue_default',
   'StockVirtue',
@@ -155,6 +162,7 @@ class PushService {
   Future<void> forgetDevice(NotificationsRepository repo) async {
     try {
       final token = await FirebaseMessaging.instance
+          // ignore: deprecated_member_use
           .getToken()
           .timeout(const Duration(seconds: 3));
       if (token != null) {
@@ -169,6 +177,7 @@ class PushService {
       // Even if the server didn't hear us, FCM now refuses the old token,
       // so the next send drops it there.
       await FirebaseMessaging.instance
+          // ignore: deprecated_member_use
           .deleteToken()
           .timeout(const Duration(seconds: 3));
     } catch (_) {}
@@ -180,6 +189,7 @@ class PushService {
   Future<void> dropLocalToken() async {
     try {
       await FirebaseMessaging.instance
+          // ignore: deprecated_member_use
           .deleteToken()
           .timeout(const Duration(seconds: 3));
     } catch (_) {}
@@ -191,6 +201,7 @@ class PushService {
     try {
       final m = FirebaseMessaging.instance;
       await m.requestPermission();
+      // ignore: deprecated_member_use
       return await m.getToken();
     } catch (e) {
       if (kDebugMode) debugPrint('[Push] getToken failed: $e');
@@ -297,6 +308,7 @@ final pushLifecycleProvider = Provider<void>((ref) {
     openLaunchTap();
     // FCM token rotation → re-register.
     try {
+      // ignore: deprecated_member_use
       subs.add(FirebaseMessaging.instance.onTokenRefresh.listen((_) {
         registeredToken = null;
         registerToken();
