@@ -1,5 +1,21 @@
 package com.vamigo.stockvirtue
 
-import io.flutter.embedding.android.FlutterActivity
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+import io.flutter.embedding.android.FlutterFragmentActivity
 
-class MainActivity : FlutterActivity()
+// Edge to edge on every Android version. From Android 15 an app targeting
+// SDK 35+ is drawn edge to edge anyway; enableEdgeToEdge() (what Play asks
+// for) makes older versions match: the app draws behind the status and
+// navigation bars, and Flutter hands it their insets (MediaQuery padding,
+// SafeArea, Scaffold) to keep content clear of them. main.dart turns on
+// Flutter's own edge-to-edge mode so the engine keeps it that way.
+//
+// enableEdgeToEdge() needs a ComponentActivity, hence FlutterFragmentActivity
+// (a FragmentActivity) rather than FlutterActivity.
+class MainActivity : FlutterFragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+    }
+}

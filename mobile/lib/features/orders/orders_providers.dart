@@ -90,22 +90,22 @@ class OrdersPager extends AsyncNotifier<OrdersPage> {
       return;
     }
     final generation = _generation;
+    final last = page.orders.last;
     state = AsyncData(
       OrdersPage(orders: page.orders, hasMore: true, loadingMore: true),
     );
     try {
       final batch = await ref
           .read(ordersRepositoryProvider)
-          .list(
-            limit: kOrdersPageSize + 1,
-            status: status,
-            before: page.orders.last.id,
-          );
+          .list(limit: kOrdersPageSize + 1, status: status, before: last.id);
       if (!ref.mounted || generation != _generation) return;
       final ids = {for (final o in page.orders) o.id};
+      // Only older orders: a server that ignores `before` sends the newest
+      // again, and one placed since the list loaded belongs at the top (the
+      // next refresh puts it there), not at the bottom.
       final fresh = [
         for (final o in batch)
-          if (ids.add(o.id)) o,
+          if (!o.createdAt.isAfter(last.createdAt) && ids.add(o.id)) o,
       ];
       final orders = [...page.orders, ...fresh.take(kOrdersPageSize)];
       _want = orders.length;

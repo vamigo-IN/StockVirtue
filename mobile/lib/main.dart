@@ -17,6 +17,13 @@ Future<void> _firebaseMessagingBackground(RemoteMessage message) async {}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Edge to edge on every Android version, as Android 15+ draws it anyway.
+  // MainActivity turns it on natively; this keeps the engine from undoing
+  // it. Screens keep clear of the system bars with their insets, and
+  // systemBarsStyle (core/theme.dart) keeps the bars clear.
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
   await initFirebase();
   try {
     FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackground);

@@ -23,7 +23,9 @@ class ChartScreen extends StatelessWidget {
         tradingViewChartUrl(tvSymbol: tvSymbolFor(symbol, exchange));
     return Scaffold(
       appBar: AppBar(title: Text('$symbol on TradingView')),
-      body: ChartView(url: url),
+      // A web page can't see the system navigation bar the app draws behind
+      // (edge to edge): keep the chart above the bar.
+      body: SafeArea(top: false, child: ChartView(url: url)),
     );
   }
 }

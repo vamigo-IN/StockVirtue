@@ -119,8 +119,12 @@ class _NewAccountSheetState extends ConsumerState<NewAccountSheet> {
     return PopScope(
       canPop: !_busy,
       child: Padding(
+        // Clear of the keyboard, or else of the system navigation bar (the
+        // app draws edge to edge).
         padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
+          bottom:
+              MediaQuery.viewInsetsOf(context).bottom +
+              MediaQuery.paddingOf(context).bottom,
         ),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),

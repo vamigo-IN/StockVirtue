@@ -72,6 +72,11 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
   /// An ad was watched but AdMob's confirmation hadn't reached the server.
   String? _pendingTicket;
 
+  /// The result panel and the question cards, to scroll them into view: the
+  /// result shows up below the questions, often below the fold.
+  final _resultKey = GlobalKey();
+  List<GlobalKey> _questionKeys = const [];
+
   String get _lessonId => widget.lesson.id;
 
   @override
@@ -111,6 +116,7 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
           }
         }
         _answers = List<int?>.filled(_questions.length, null);
+        _questionKeys = [for (final _ in _questions) GlobalKey()];
         _loading = false;
       });
     } catch (e) {
@@ -137,6 +143,26 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// Scrolls [key]'s widget into view after this frame: the result once
+  /// graded (just enough to show it under the last question), or the first
+  /// question to answer again (to the top).
+  void _reveal(GlobalKey key, {bool atTop = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = key.currentContext;
+      if (!mounted || target == null) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          target,
+          duration: AppMotion.medium,
+          curve: Curves.easeOutCubic,
+          alignmentPolicy: atTop
+              ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+              : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ),
+      );
+    });
+  }
+
   Future<void> _check() async {
     if (_answers.contains(null) || _submitting) return;
     final answers = [for (final a in _answers) a!];
@@ -158,6 +184,7 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
           ];
           _bonus = result.bonus;
         });
+        _reveal(_resultKey);
       }
     } catch (e) {
       if (mounted) _say(friendlyError(e));
@@ -175,6 +202,7 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
     ];
     if (right.contains(false)) {
       setState(() => _marks = right);
+      _reveal(_resultKey);
       return;
     }
     final firstTime = !_isDone();
@@ -186,6 +214,7 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
       ),
     );
     if (firstTime) _notifyLessonDone(null);
+    _reveal(_resultKey);
     setState(() {
       _pass = QuizResult(
         passed: true,
@@ -218,6 +247,7 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
       _bonus = result.bonus;
       _marks = null;
     });
+    _reveal(_resultKey);
   }
 
   void _notifyLessonDone(LessonBonus? bonus) {
@@ -260,6 +290,10 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
       }
       _marks = null;
     });
+    final first = marks.indexOf(false);
+    if (first >= 0 && first < _questionKeys.length) {
+      _reveal(_questionKeys[first], atTop: true);
+    }
   }
 
   void _readAgain() {
@@ -407,56 +441,64 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
     }
     final pass = _pass;
     final marks = _marks;
-    return ListView(
+    // A short quiz, built whole (not a lazy list), so the result and the
+    // questions can be scrolled to.
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         AppSpace.lg,
         AppSpace.sm,
         AppSpace.lg,
         AppSpace.xl,
       ),
-      children: [
-        _Intro(
-          lesson: lesson,
-          count: _questions.length,
-          bonus: _local ? null : _bonus,
-        ),
-        const SizedBox(height: AppSpace.md),
-        if (!_passedEarlier)
-          for (var i = 0; i < _questions.length; i++) ...[
-            _QuestionCard(
-              number: i + 1,
-              total: _questions.length,
-              question: _questions[i],
-              tint: lesson.tint,
-              selected: _answers[i],
-              mark: pass != null
-                  ? true
-                  : marks != null
-                  ? marks[i]
-                  : _kept.contains(i)
-                  ? true
-                  : null,
-              why: pass != null && i < pass.marks.length
-                  ? pass.marks[i].why
-                  : null,
-              onSelect: pass != null || marks != null || _kept.contains(i)
-                  ? null
-                  : (option) => setState(() => _answers[i] = option),
-            ),
-            const SizedBox(height: AppSpace.sm),
-          ],
-        if (marks != null)
-          _ResultPanel.failed(
-            right: marks.where((m) => m).length,
-            total: marks.length,
-          ),
-        if (pass != null)
-          _ResultPanel.passed(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Intro(
+            lesson: lesson,
+            count: _questions.length,
             bonus: _local ? null : _bonus,
-            note: _claimNote,
-            earlier: _passedEarlier,
           ),
-      ],
+          const SizedBox(height: AppSpace.md),
+          if (!_passedEarlier)
+            for (var i = 0; i < _questions.length; i++) ...[
+              _QuestionCard(
+                key: i < _questionKeys.length ? _questionKeys[i] : null,
+                number: i + 1,
+                total: _questions.length,
+                question: _questions[i],
+                tint: lesson.tint,
+                selected: _answers[i],
+                mark: pass != null
+                    ? true
+                    : marks != null
+                    ? marks[i]
+                    : _kept.contains(i)
+                    ? true
+                    : null,
+                why: pass != null && i < pass.marks.length
+                    ? pass.marks[i].why
+                    : null,
+                onSelect: pass != null || marks != null || _kept.contains(i)
+                    ? null
+                    : (option) => setState(() => _answers[i] = option),
+              ),
+              const SizedBox(height: AppSpace.sm),
+            ],
+          if (pass != null)
+            _ResultPanel.passed(
+              key: _resultKey,
+              bonus: _local ? null : _bonus,
+              note: _claimNote,
+              earlier: _passedEarlier,
+            )
+          else if (marks != null)
+            _ResultPanel.failed(
+              key: _resultKey,
+              right: marks.where((m) => m).length,
+              total: marks.length,
+            ),
+        ],
+      ),
     );
   }
 
@@ -662,12 +704,15 @@ class _Intro extends StatelessWidget {
                     color: chipColor,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    chip,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: chipColor,
+                  // Wraps rather than overflows (large text, a big bonus).
+                  Flexible(
+                    child: Text(
+                      chip,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: chipColor,
+                      ),
                     ),
                   ),
                 ],
@@ -684,6 +729,7 @@ enum _OptionLook { idle, chosen, right, wrong }
 
 class _QuestionCard extends StatelessWidget {
   const _QuestionCard({
+    super.key,
     required this.number,
     required this.total,
     required this.question,
@@ -910,16 +956,23 @@ class _Option extends StatelessWidget {
 
 /// Under the questions once graded: how it went, and the bonus.
 class _ResultPanel extends StatelessWidget {
-  const _ResultPanel.failed({required this.right, required this.total})
-    : passed = false,
-      earlier = false,
-      bonus = null,
-      note = null;
+  const _ResultPanel.failed({
+    super.key,
+    required this.right,
+    required this.total,
+  }) : passed = false,
+       earlier = false,
+       bonus = null,
+       note = null;
 
-  const _ResultPanel.passed({this.bonus, this.note, this.earlier = false})
-    : passed = true,
-      right = 0,
-      total = 0;
+  const _ResultPanel.passed({
+    super.key,
+    this.bonus,
+    this.note,
+    this.earlier = false,
+  }) : passed = true,
+       right = 0,
+       total = 0;
 
   final bool passed;
 

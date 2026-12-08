@@ -829,9 +829,12 @@ class _NoteRow extends ConsumerWidget {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) {
-        final viewInsets = MediaQuery.viewInsetsOf(ctx);
+        // Clear of the keyboard, or else of the navigation bar (edge to edge).
+        final bottom =
+            MediaQuery.viewInsetsOf(ctx).bottom +
+            MediaQuery.paddingOf(ctx).bottom;
         return Padding(
-          padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + viewInsets.bottom),
+          padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1061,9 +1064,12 @@ class _ModifyOrderSheetState extends ConsumerState<_ModifyOrderSheet> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final viewInsets = MediaQuery.viewInsetsOf(context);
+    // Clear of the keyboard, or else of the navigation bar (edge to edge).
+    final bottom =
+        MediaQuery.viewInsetsOf(context).bottom +
+        MediaQuery.paddingOf(context).bottom;
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 4, 20, 24 + viewInsets.bottom),
+      padding: EdgeInsets.fromLTRB(20, 4, 20, 24 + bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

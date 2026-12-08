@@ -20,7 +20,9 @@ class ArticleScreen extends StatelessWidget {
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
         ),
       ),
-      body: ChartView(url: url),
+      // A web page can't see the system navigation bar the app draws behind
+      // (edge to edge): keep it above the bar.
+      body: SafeArea(top: false, child: ChartView(url: url)),
     );
   }
 }

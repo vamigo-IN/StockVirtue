@@ -81,7 +81,13 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Delete my account')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        // The button ends the list: keep it above the navigation bar.
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          32 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           Text(
             'What happens',
