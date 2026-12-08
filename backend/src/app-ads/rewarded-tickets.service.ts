@@ -10,7 +10,7 @@ import {
 } from './admob-ssv';
 
 /** What a rewarded ad can be watched for. */
-export type RewardPurpose = 'lesson_bonus';
+export type RewardPurpose = 'lesson_bonus' | 'quiz_bonus';
 
 /** Pays out a ticket AdMob confirmed; marks the ticket used as it does. */
 export type RewardHandler = (ticket: RewardedAdTicket) => Promise<void>;

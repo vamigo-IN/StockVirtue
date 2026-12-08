@@ -389,6 +389,8 @@ model User {
   signupReminders SignupReminder[]
   learningRewards LearningReward[]
   rewardedAdTickets RewardedAdTicket[]
+  bonusQuizAttempts BonusQuizAttempt[]
+  bonusQuizEntries  BonusQuizEntry[]
 
   @@index([phone])
   @@index([referredById])
@@ -911,8 +913,9 @@ model QuizAttempt {
 /// Academy lesson's quick quiz, graded on the server; claimed once, after a
 /// rewarded ad in the app, into the wallet as a LEARNING_BONUS credit (so
 /// room and leaderboard returns leave it out). [rewardKey] is
-/// 'lesson:<lessonId>' (later 'quiz:<id>' for bonus quizzes); one row per
-/// user per key, so each bonus is paid at most once.
+/// 'lesson:<lessonId>', 'quiz:<bonus quiz id>' (passing a bonus quiz) or
+/// 'quiz:<bonus quiz id>:prize' (a top-three prize, paid when the quiz ends,
+/// with no ad); one row per user per key, so each is paid at most once.
 model LearningReward {
   id         String    @id @default(uuid()) @db.Uuid
   userId     String
@@ -922,7 +925,8 @@ model LearningReward {
   earnedAt   DateTime  @default(now())
   claimedAt  DateTime?
   /// How the ad was confirmed: "ssv" (AdMob's server-side verification),
-  /// "app" (the app reported the reward) or "no_ad" (no ad could be shown).
+  /// "app" (the app reported the reward) or "no_ad" (no ad could be shown);
+  /// "prize" for a bonus quiz prize (no ad).
   claimedVia String?   @db.VarChar(10)
   /// The wallet_credits row the claim wrote.
   creditId   String?
@@ -941,9 +945,9 @@ model RewardedAdTicket {
   /// Random hex, sent to AdMob as custom_data.
   id            String    @id @db.VarChar(64)
   userId        String
-  /// "lesson_bonus".
+  /// "lesson_bonus" or "quiz_bonus".
   purpose       String    @db.VarChar(20)
-  /// What the ad unlocks, e.g. "lesson:candles".
+  /// What the ad unlocks, e.g. "lesson:candles" or "quiz:<bonus quiz id>".
   rewardKey     String    @db.VarChar(80)
   createdAt     DateTime  @default(now())
   expiresAt     DateTime
@@ -960,6 +964,159 @@ model RewardedAdTicket {
   @@index([userId, createdAt(sort: Desc)])
   @@index([expiresAt])
   @@map("rewarded_ad_tickets")
+}
+
+/// A Trading Academy module (owner, 8 Dec 2026: lessons and their quizzes
+/// are written in the admin console now, not built into the app). Seeded
+/// with the seven modules the app used to carry. Only published modules,
+/// with their published lessons, reach the app.
+model AcademyModule {
+  /// Slug, e.g. "patterns". Fixed once created.
+  id        String   @id @db.VarChar(40)
+  title     String   @db.VarChar(80)
+  blurb     String   @db.VarChar(240)
+  /// Order in the Academy (lowest first).
+  position  Int
+  published Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lessons AcademyLesson[]
+
+  @@map("academy_modules")
+}
+
+/// A Trading Academy lesson: reading cards, then a quick quiz the server
+/// grades (passing it completes the lesson and earns the Academy bonus).
+model AcademyLesson {
+  /// Slug, e.g. "candles". Progress, quiz attempts and bonuses are keyed by
+  /// it, so it's fixed once created.
+  id        String   @id @db.VarChar(40)
+  moduleId  String   @db.VarChar(40)
+  title     String   @db.VarChar(80)
+  blurb     String   @db.VarChar(240)
+  /// A name from the app's icon list (src/learn/academy-content.ts).
+  icon      String   @db.VarChar(40)
+  /// "#RRGGBB".
+  tint      String   @db.VarChar(7)
+  /// Order within its module (lowest first).
+  position  Int
+  published Boolean  @default(true)
+  /// The reading cards: [{ kind: "note" | "example", heading, body, icon?, tint? }].
+  cards     Json
+  /// The quick quiz, answers included, so never sent to the app as it is:
+  /// [{ question, options: [...], answer, why }].
+  quiz      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  module AcademyModule @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+
+  @@index([moduleId, position])
+  @@map("academy_lessons")
+}
+
+/// A bonus quiz (owner, 8 Dec 2026), made in the admin console. Open from
+/// startsAt to endsAt. Passing it earns [rewardP], claimed once like an
+/// Academy bonus (after a rewarded ad when ads are on). When it ends, the
+/// top three passers by score (bonus-quiz-rules.ts) are paid the prizes.
+/// Money is a LEARNING_BONUS wallet credit, so room and leaderboard returns
+/// leave it out.
+model BonusQuiz {
+  id           String    @id @default(uuid()) @db.Uuid
+  title        String    @db.VarChar(100)
+  description  String    @db.VarChar(1000)
+  published    Boolean   @default(false)
+  startsAt     DateTime
+  endsAt       DateTime
+  /// Seconds for one try.
+  timeLimitSec Int
+  /// Tries per person (1: no retry).
+  maxAttempts  Int
+  /// Percent of the questions to get right in one try to pass.
+  passPercent  Int
+  /// Paise: the reward for passing.
+  rewardP      BigInt
+  /// Paise: the prizes for 1st, 2nd and 3rd, paid when the quiz ends.
+  prize1P      BigInt
+  prize2P      BigInt
+  prize3P      BigInt
+  /// Ranking points: per right answer (best try), per wrong or skipped
+  /// answer (every try), per retry, and the most for speed.
+  pointsRight  Int
+  penaltyWrong Int
+  penaltyRetry Int
+  speedBonus   Int
+  /// [{ question, options: [...], answer, why }]. The answers stay here.
+  questions    Json
+  /// When the results were settled and the prizes paid.
+  finalizedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  attempts BonusQuizAttempt[]
+  entries  BonusQuizEntry[]
+
+  @@index([published, endsAt])
+  @@map("bonus_quizzes")
+}
+
+/// One try at a bonus quiz. Every try started counts, finished or not.
+model BonusQuizAttempt {
+  id          String    @id @default(uuid()) @db.Uuid
+  quizId      String    @db.Uuid
+  userId      String
+  /// 1 for the first try.
+  number      Int
+  startedAt   DateTime  @default(now())
+  /// When the try runs out: its time limit, or the quiz's end if sooner.
+  deadline    DateTime
+  /// When the answers came in; null while open, and for a try that ran out.
+  submittedAt DateTime?
+  /// The option chosen per question (-1: skipped). Empty until graded.
+  answers     Int[]
+  /// Set when graded: on submit, or when the try ran out (all wrong).
+  right       Int?
+  wrong       Int?
+  /// Time taken, at most the try's time.
+  durationMs  Int?
+
+  quiz BonusQuiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([quizId, userId, number])
+  @@index([userId])
+  @@map("bonus_quiz_attempts")
+}
+
+/// One person's standing in a bonus quiz, updated with every try.
+model BonusQuizEntry {
+  quizId         String   @db.Uuid
+  userId         String
+  /// Tries started.
+  attempts       Int
+  /// The most right answers in one try, that try's time, and when it was
+  /// handed in (earlier wins a tie).
+  bestRight      Int
+  bestDurationMs Int
+  bestAt         DateTime
+  /// Wrong or skipped answers over every graded try.
+  totalWrong     Int
+  passed         Boolean
+  score          Int
+  /// Set when the quiz is finalized, for those who passed: 1, 2, 3...
+  rank           Int?
+  /// Paise: the prize paid for that rank.
+  prizeP         BigInt?
+  updatedAt      DateTime @updatedAt
+
+  quiz BonusQuiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([quizId, userId])
+  @@index([quizId, score(sort: Desc)])
+  @@index([userId])
+  @@map("bonus_quiz_entries")
 }
 
 /// Singleton settings for the marketing website (stockvirtue.com), edited from

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../widgets/error_retry_view.dart';
+import '../../academy/bonus_quiz_models.dart';
+import '../../academy/screens/bonus_quiz_screen.dart';
 import '../notifications_provider.dart';
 import '../../../widgets/ui/skeletons.dart';
 import '../trade_summary.dart';
@@ -147,6 +149,8 @@ class _NotificationTile extends StatelessWidget {
     final summary = notification.kind == AppNotificationKind.tradeSummary
         ? TradeSummaryNote.tryParse(notification.data)
         : null;
+    // A bonus quiz's prize note opens the quiz (its results).
+    final quizId = summary == null ? bonusQuizIdOf(notification.data) : null;
     // Ink, not Container: the tap ripple shows over the tile's background.
     final tile = Ink(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -226,7 +230,7 @@ class _NotificationTile extends StatelessWidget {
               ],
             ),
           ),
-          if (summary != null)
+          if (summary != null || quizId != null)
             Padding(
               padding: const EdgeInsets.only(left: 6, top: 8),
               child: Icon(
@@ -238,12 +242,14 @@ class _NotificationTile extends StatelessWidget {
         ],
       ),
     );
-    if (summary == null) return tile;
+    if (summary == null && quizId == null) return tile;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => TradeSummaryScreen(note: summary),
+          builder: (_) => summary != null
+              ? TradeSummaryScreen(note: summary)
+              : BonusQuizScreen(quizId: quizId!),
         ),
       ),
       child: tile,

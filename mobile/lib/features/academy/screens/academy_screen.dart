@@ -3,24 +3,56 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/design/tokens.dart';
 import '../../../core/money_format.dart';
+import '../academy_catalog.dart';
 import '../learn_models.dart';
 import '../learn_repository.dart';
 import '../lesson_definitions.dart';
 import '../lesson_progress.dart';
+import '../widgets/bonus_quizzes_section.dart';
 import 'lesson_quiz_screen.dart';
 import 'lesson_screen.dart';
 import '../../ads/ad_places.dart';
 import '../../ads/widgets/bottom_ad_banner.dart';
 
-class AcademyScreen extends ConsumerWidget {
+/// The Trading Academy: the admin's bonus quizzes, then the lessons, module
+/// by module, as the admin console lists them.
+class AcademyScreen extends ConsumerStatefulWidget {
   const AcademyScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AcademyScreen> createState() => _AcademyScreenState();
+}
+
+class _AcademyScreenState extends ConsumerState<AcademyScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // The lessons and quizzes may have changed in the admin console since
+    // they were last loaded: ask again as the Academy opens. (Quizzes not
+    // loaded yet, e.g. by Home's tag, load as this screen asks for them.)
+    final quizzesLoaded = ref.read(bonusQuizzesProvider.exists);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (quizzesLoaded) ref.invalidate(bonusQuizzesProvider);
+      ref.read(academyCatalogProvider.notifier).refreshIfStale();
+    });
+  }
+
+  Future<void> _refresh() async {
+    ref.invalidate(academyBonusesProvider);
+    ref.invalidate(bonusQuizzesProvider);
+    await ref.read(academyCatalogProvider.notifier).refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final done = ref.watch(lessonProgressProvider).value ?? const {};
     final (completed, total) = ref.watch(lessonProgressSummaryProvider);
     final progress = total == 0 ? 0.0 : completed / total;
+    final catalog = ref.watch(academyCatalogProvider).value;
+    final modules = catalog?.modules ?? const <LessonModule>[];
+    final anyQuiz = modules.any((m) => m.lessons.any((l) => l.hasQuiz));
     // Bonuses for passing each lesson's quiz (none on an older server).
     final bonuses =
         ref.watch(academyBonusesProvider).value ?? const AcademyBonuses();
@@ -31,7 +63,10 @@ class AcademyScreen extends ConsumerWidget {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
       ),
-      body: ListView(
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           Container(
@@ -109,19 +144,27 @@ class AcademyScreen extends ConsumerWidget {
               ],
             ),
           ),
-          if (bonuses.offer > 0) ...[
+          if (bonuses.offer > 0 && anyQuiz) ...[
             const SizedBox(height: 12),
             _BonusNote(amount: bonuses.offer),
           ],
           const SizedBox(height: 22),
-          for (final module in academyModules) ...[
+          const BonusQuizzesSection(),
+          if (catalog == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 32),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (modules.isEmpty)
+            const _NoLessons(),
+          for (final module in modules) ...[
             _ModuleHeader(module: module),
             const SizedBox(height: 10),
             for (final lesson in module.lessons) ...[
               _LessonTile(
                 lesson: lesson,
                 completed: done.contains(lesson.id),
-                bonus: _bonusFor(bonuses, lesson.id),
+                bonus: _bonusFor(bonuses, lesson),
               ),
               const SizedBox(height: 10),
             ],
@@ -129,21 +172,61 @@ class AcademyScreen extends ConsumerWidget {
           ],
         ],
       ),
+      ),
     ));
   }
 }
 
-/// A lesson's bonus chip: on offer (pass to earn), earned (claim it) or
-/// claimed; null when there's no bonus.
-({int amount, String state})? _bonusFor(AcademyBonuses b, String lessonId) {
-  final earned = b.earned[lessonId];
+/// A lesson's bonus chip: on offer (pass its quiz to earn), earned (claim
+/// it) or claimed; null when there's no bonus (or no quiz to pass).
+({int amount, String state})? _bonusFor(AcademyBonuses b, Lesson lesson) {
+  final earned = b.earned[lesson.id];
   if (earned != null) {
     return (
       amount: earned.amount,
       state: earned.claimed ? 'claimed' : 'earned',
     );
   }
-  return b.offer > 0 ? (amount: b.offer, state: 'available') : null;
+  return b.offer > 0 && lesson.hasQuiz
+      ? (amount: b.offer, state: 'available')
+      : null;
+}
+
+/// No lessons are published right now.
+class _NoLessons extends StatelessWidget {
+  const _NoLessons();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+      child: Column(
+        children: [
+          Icon(
+            Icons.menu_book_outlined,
+            size: 36,
+            color: scheme.onSurface.withValues(alpha: 0.45),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'New lessons are on their way',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Pull down to check again.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: scheme.onSurface.withValues(alpha: 0.6),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 String _rupees(int amount) => formatInr(amount.toDouble(), decimals: 0);
@@ -288,7 +371,7 @@ class _LessonTile extends StatelessWidget {
     final chip = bonus;
     // An earned bonus waiting to be claimed opens the claim, not the lesson.
     final claim = chip?.state == 'earned';
-    final readable = lesson.cards.where((c) => c is! LessonQuiz).length;
+    final readable = lesson.readableCount;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () => Navigator.of(context).push(

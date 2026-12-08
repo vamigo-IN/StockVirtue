@@ -91,6 +91,11 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
     try {
       final quiz = await _repo.quiz(_lessonId);
       if (!mounted) return;
+      // The quiz was taken off the lesson (admin console) after it was
+      // passed: the bonus earned on it can still be claimed.
+      final unclaimed = quiz == null
+          ? ref.read(academyBonusesProvider).value?.unclaimed(_lessonId)
+          : null;
       setState(() {
         if (quiz == null) {
           _local = true;
@@ -102,6 +107,17 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
             for (final c in _localCards)
               QuizQuestion(question: c.question, options: c.options),
           ];
+          if (_localCards.isEmpty && unclaimed != null) {
+            _local = false;
+            _bonus = unclaimed;
+            _passedEarlier = true;
+            _pass = const QuizResult(
+              passed: true,
+              score: 0,
+              total: 0,
+              marks: [],
+            );
+          }
         } else {
           _questions = quiz.questions;
           _bonus = quiz.bonus;
@@ -439,6 +455,10 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
         child: ErrorRetryView(error: error, onRetry: _reload),
       );
     }
+    if (_questions.isEmpty && _pass == null) {
+      // The lesson lost its quiz since the Academy's list was loaded.
+      return const _NoQuiz();
+    }
     final pass = _pass;
     final marks = _marks;
     // A short quiz, built whole (not a lazy list), so the result and the
@@ -520,6 +540,14 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
     );
     void close() => Navigator.of(context).pop();
 
+    if (_questions.isEmpty && _pass == null) {
+      return FilledButton(
+        style: primary,
+        onPressed: close,
+        child: const Text('Back to Academy'),
+      );
+    }
+
     if (_pass != null) {
       final claimable = !_local && _bonus.claimable;
       if (!claimable) {
@@ -599,6 +627,50 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
   }
 }
 
+/// The lesson has no quiz now (it was taken off in the admin console).
+class _NoQuiz extends StatelessWidget {
+  const _NoQuiz();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpace.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.quiz_outlined,
+                size: 40,
+                color: scheme.onSurface.withValues(alpha: 0.5),
+              ),
+              const SizedBox(height: AppSpace.sm),
+              const Text(
+                'This lesson has no quiz right now',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'The lesson was changed after the Academy loaded. Pull down '
+                'on the Academy to see the latest lessons.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: scheme.onSurface.withValues(alpha: 0.7),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Intro extends StatelessWidget {
   const _Intro({required this.lesson, required this.count, this.bonus});
   final Lesson lesson;
@@ -662,7 +734,11 @@ class _Intro extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      count == 1 ? '1 question' : '$count questions',
+                      count == 0
+                          ? 'Quick quiz'
+                          : count == 1
+                          ? '1 question'
+                          : '$count questions',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,

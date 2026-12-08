@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
+import { urlencoded } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -116,6 +117,22 @@ async function bootstrap() {
     };
     next();
   });
+  // The admin console's Academy and Bonus quiz forms send a whole lesson or
+  // quiz (as JSON in one field): past the default 100 kB form limit once a
+  // quiz is long or written in Hindi. Only those pages get a higher limit;
+  // Nest's own parser, registered later, skips a body already read. (Named
+  // so Nest doesn't take it for its global form parser and skip that.)
+  const bigForms = urlencoded({ extended: true, limit: '1mb' });
+  app.use(
+    ['/admin/academy', '/admin/quizzes'],
+    function academyFormParser(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ) {
+      bigForms(req, res, next);
+    },
+  );
   // gzip/deflate JSON responses. The mobile app pulls large payloads
   // (portfolios, option chains, leaderboards, scanners) over mobile networks;
   // compressing them cuts transfer size ~70-85% for a big latency win.

@@ -98,6 +98,8 @@ export interface LayoutOpts {
     | 'rooms'
     | 'referrals'
     | 'learning'
+    | 'academy'
+    | 'quizzes'
     | 'messages'
     | 'notifications'
     | 'ads'
@@ -117,6 +119,13 @@ const NAV_ITEMS = [
   { key: 'rooms', label: 'Rooms', href: '/admin/rooms', icon: '◌' },
   { key: 'referrals', label: 'Referrals', href: '/admin/referrals', icon: '↗' },
   { key: 'learning', label: 'Learning', href: '/admin/learning', icon: '◆' },
+  {
+    key: 'academy',
+    label: 'Academy lessons',
+    href: '/admin/academy',
+    icon: '◇',
+  },
+  { key: 'quizzes', label: 'Bonus quizzes', href: '/admin/quizzes', icon: '★' },
   { key: 'messages', label: 'Messages', href: '/admin/messages', icon: '✉' },
   {
     key: 'notifications',

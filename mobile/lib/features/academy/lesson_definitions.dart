@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'academy_icons.dart';
+
 /// A single page inside a lesson. Three shapes:
 ///   * [LessonNote]   — concept paragraph the user reads
 ///   * [LessonExample] — labelled visual / chart-style mock-up
@@ -47,6 +49,12 @@ class Lesson {
   final IconData icon;
   final Color tint;
   final List<LessonCard> cards;
+
+  /// Questions in the lesson's quick quiz as the server counts them (a
+  /// lesson from the server carries no quiz cards: its questions are fetched
+  /// when the quiz opens). Null: count this lesson's own quiz cards.
+  final int? quizCount;
+
   const Lesson({
     required this.id,
     required this.title,
@@ -54,11 +62,45 @@ class Lesson {
     required this.icon,
     required this.tint,
     required this.cards,
+    this.quizCount,
   });
+
+  /// A lesson as GET /learn/catalog sends it (written in the admin console).
+  factory Lesson.fromJson(Map<dynamic, dynamic> j) => Lesson(
+    id: '${j['id'] ?? ''}',
+    title: '${j['title'] ?? ''}',
+    blurb: '${j['blurb'] ?? ''}',
+    icon: academyIcon(j['icon'] as String?),
+    tint: academyTint(j['tint']),
+    cards: [
+      for (final c in (j['cards'] as List? ?? const []))
+        if (c is Map && c['body'] is String)
+          c['kind'] == 'example'
+              ? LessonExample(
+                  heading: '${c['heading'] ?? ''}',
+                  body: c['body'] as String,
+                  icon: academyIcon(c['icon'] as String?),
+                  tint: academyTint(c['tint']),
+                )
+              : LessonNote(
+                  heading: '${c['heading'] ?? ''}',
+                  body: c['body'] as String,
+                ),
+    ],
+    quizCount: (j['quizSize'] as num?)?.toInt() ?? 0,
+  );
+
+  /// Questions in the quick quiz; 0: the lesson completes once read.
+  int get quizSize => quizCount ?? cards.whereType<LessonQuiz>().length;
+
+  bool get hasQuiz => quizSize > 0;
+
+  /// The cards read before the quiz.
+  int get readableCount => cards.where((c) => c is! LessonQuiz).length;
 
   Duration get estimatedTime {
     // ~30 s per card is a comfortable read+answer cadence.
-    return Duration(seconds: 30 * cards.length);
+    return Duration(seconds: 30 * (readableCount + quizSize));
   }
 }
 
@@ -73,11 +115,23 @@ class LessonModule {
     required this.blurb,
     required this.lessons,
   });
+
+  factory LessonModule.fromJson(Map<dynamic, dynamic> j) => LessonModule(
+    id: '${j['id'] ?? ''}',
+    title: '${j['title'] ?? ''}',
+    blurb: '${j['blurb'] ?? ''}',
+    lessons: [
+      for (final l in (j['lessons'] as List? ?? const []))
+        if (l is Map && l['id'] is String) Lesson.fromJson(l),
+    ],
+  );
 }
 
-/// Curated curriculum. Lessons stay short (5–7 cards) so a session feels
-/// like one Duolingo unit, not a textbook chapter. New material lands here
-/// as a new Lesson — no need to touch the screens.
+/// The lessons this version of the app shipped with. Lessons are now
+/// written in the admin console, which started from these (the server's
+/// academy migration seeds them); the app shows the server's list
+/// (academy_catalog.dart) and falls back to this one only before that list
+/// has ever loaded. New material goes in the admin console, not here.
 const academyModules = <LessonModule>[
   _foundationsModule,
   _sectorsModule,
@@ -1060,10 +1114,3 @@ const _derivativesModule = LessonModule(
       ),
   ],
 );
-
-
-List<Lesson> get allLessons => [
-      for (final m in academyModules) ...m.lessons,
-    ];
-
-int get totalLessonCount => allLessons.length;
