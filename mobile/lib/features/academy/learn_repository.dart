@@ -3,15 +3,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/api_client.dart';
 import '../auth/auth_controller.dart';
+import 'bonus_quiz_models.dart';
 import 'learn_models.dart';
 
-/// Syncs Academy progress with the server. Lesson *content* is bundled in the
-/// app; *completion* + quiz attempts live server-side so progress follows the
-/// user across devices and feeds learning achievements. Each lesson's quick
-/// quiz is served and graded by the server, which pays its bonus.
+/// Syncs Academy progress with the server. Lesson *content* is written in
+/// the admin console and listed by the server (the app keeps a copy, and
+/// ships with the lessons it was built with); *completion* + quiz attempts
+/// live server-side so progress follows the user across devices and feeds
+/// learning achievements. Each lesson's quick quiz is served and graded by
+/// the server, which pays its bonus; so are the admin's bonus quizzes.
 class LearnRepository {
   LearnRepository(this._dio);
   final Dio _dio;
+
+  /// GET /learn/catalog → the published modules and lessons, in order
+  /// (each lesson's quiz stays on the server: the list gives its size).
+  Future<Map<String, dynamic>> catalog() async {
+    final res = await _dio.get<Map<String, dynamic>>('/learn/catalog');
+    return res.data ?? const {};
+  }
 
   /// GET /learn/progress → completed lesson ids.
   Future<Set<String>> fetchCompleted() async {
@@ -94,6 +104,82 @@ class LearnRepository {
     );
     return BonusClaim.fromJson(res.data ?? const {});
   }
+
+  // ─── Bonus quizzes ─────────────────────────────────────────────────
+
+  /// GET /learn/bonus-quizzes → live and upcoming quizzes, then those that
+  /// ended this past week; none on a server from before them.
+  Future<BonusQuizList> bonusQuizzes() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>('/learn/bonus-quizzes');
+      return BonusQuizList.fromJson(res.data ?? const {});
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return BonusQuizList.empty;
+      rethrow;
+    }
+  }
+
+  /// GET /learn/bonus-quizzes/:id → the quiz, this person's standing, the
+  /// leaders and, once it's over, their best try with the answers.
+  Future<BonusQuizDetail> bonusQuiz(String id) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/learn/bonus-quizzes/$id',
+    );
+    return BonusQuizDetail.fromJson(res.data ?? const {});
+  }
+
+  /// POST /learn/bonus-quizzes/:id/start → a new try, or the one still
+  /// running: its questions (no answers) and when its time is up.
+  Future<StartedTry> startBonusTry(String id) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/learn/bonus-quizzes/$id/start',
+    );
+    final started = StartedTry.fromJson(res.data ?? const {});
+    if (started.attemptId.isEmpty || started.questions.isEmpty) {
+      throw StateError('The server sent no questions.');
+    }
+    return started;
+  }
+
+  /// POST /learn/bonus-quizzes/:id/attempts/:attemptId: hands in a try,
+  /// one answer per question (0-based; -1 skips it).
+  Future<TryResult> submitBonusTry(
+    String id,
+    String attemptId,
+    List<int> answers,
+  ) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/learn/bonus-quizzes/$id/attempts/$attemptId',
+      data: {'answers': answers},
+    );
+    return TryResult.fromJson(res.data ?? const {});
+  }
+
+  /// POST /learn/bonus-quizzes/:id/reward/ticket → the ticket for the
+  /// rewarded ad that claims the reward for passing.
+  Future<String> quizRewardTicket(String id) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/learn/bonus-quizzes/$id/reward/ticket',
+    );
+    final ticket = res.data?['ticket'];
+    if (ticket is! String || ticket.isEmpty) {
+      throw StateError('The server sent no ticket.');
+    }
+    return ticket;
+  }
+
+  /// POST /learn/bonus-quizzes/:id/reward/claim, as [claimBonus].
+  Future<BonusClaim> claimQuizReward(
+    String id, {
+    String? ticket,
+    bool noAd = false,
+  }) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/learn/bonus-quizzes/$id/reward/claim',
+      data: {'ticket': ?ticket, if (noAd) 'noAd': true},
+    );
+    return BonusClaim.fromJson(res.data ?? const {});
+  }
 }
 
 final learnRepositoryProvider = Provider<LearnRepository>((ref) {
@@ -111,4 +197,16 @@ final academyBonusesProvider = FutureProvider.autoDispose<AcademyBonuses>((
   );
   if (userId == null) return const AcademyBonuses();
   return ref.watch(learnRepositoryProvider).bonuses();
+});
+
+/// The bonus quizzes, for the Academy's list and the "Bonus" tag. Asked
+/// again for each account signed in, and each time the Academy opens.
+final bonusQuizzesProvider = FutureProvider.autoDispose<BonusQuizList>((
+  ref,
+) {
+  final userId = ref.watch(
+    authControllerProvider.select((s) => s.value?.id),
+  );
+  if (userId == null) return BonusQuizList.empty;
+  return ref.watch(learnRepositoryProvider).bonusQuizzes();
 });

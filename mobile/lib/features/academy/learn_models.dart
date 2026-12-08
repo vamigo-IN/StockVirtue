@@ -158,7 +158,11 @@ class BonusClaim {
 /// The Academy's bonuses: what passing a lesson earns, and each one earned.
 @immutable
 class AcademyBonuses {
-  const AcademyBonuses({this.offer = 0, this.earned = const {}});
+  const AcademyBonuses({
+    this.offer = 0,
+    this.earned = const {},
+    this.terms = LessonBonus.none,
+  });
 
   factory AcademyBonuses.fromJson(Map<String, dynamic> j) {
     final bonus = j['bonus'] is Map ? j['bonus'] as Map : const {};
@@ -172,10 +176,30 @@ class AcademyBonuses {
               claimed: r['claimed'] == true,
             ),
       },
+      terms: LessonBonus.fromJson(bonus),
     );
   }
 
   /// Rupees for passing a lesson's quiz now; 0 when there's no bonus.
   final int offer;
   final Map<String, ({int amount, bool claimed})> earned;
+
+  /// How a bonus is claimed now (an ad or not, how it's checked); its state
+  /// is none.
+  final LessonBonus terms;
+
+  /// The bonus earned on [lessonId] and not claimed yet, as the quiz screen
+  /// claims it; null when there's none.
+  LessonBonus? unclaimed(String lessonId) {
+    final e = earned[lessonId];
+    if (e == null || e.claimed) return null;
+    return LessonBonus(
+      amount: e.amount,
+      state: 'earned',
+      needsAd: terms.needsAd,
+      verify: terms.verify,
+      noAdFallback: terms.noAdFallback,
+      retryWithAd: terms.retryWithAd,
+    );
+  }
 }

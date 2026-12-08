@@ -7,8 +7,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../core/secure_storage.dart';
 import '../auth/auth_controller.dart';
+import 'academy_catalog.dart';
 import 'learn_repository.dart';
-import 'lesson_definitions.dart';
 
 /// Per-device cache of which Academy lessons the user has finished, keyed PER
 /// USER. Progress is server-authoritative (synced via /learn) so it follows the
@@ -117,8 +117,11 @@ final lessonProgressProvider =
   LessonProgressNotifier.new,
 );
 
-/// `(completed, total)` — drives the Profile tile + Academy header.
+/// `(completed, total)` over the lessons the Academy lists now (one taken
+/// down in the admin console no longer counts) — drives the Profile tile +
+/// Academy header.
 final lessonProgressSummaryProvider = Provider<(int, int)>((ref) {
   final done = ref.watch(lessonProgressProvider).value ?? const {};
-  return (done.length, totalLessonCount);
+  final lessons = ref.watch(academyLessonsProvider);
+  return (lessons.where((l) => done.contains(l.id)).length, lessons.length);
 });

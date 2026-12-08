@@ -2,28 +2,43 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/design/tokens.dart';
+import 'academy_catalog.dart';
 import 'learn_models.dart';
 import 'learn_repository.dart';
-import 'lesson_definitions.dart';
 
-/// Whether [bonuses] hold something for this person among [lessonIds]: a
-/// bonus earned and not yet claimed, or, while bonuses are on offer, a
-/// lesson they haven't earned theirs on yet (the Academy's lesson list shows
-/// "Claim" or "Earn" chips for the same lessons).
-bool academyBonusWaiting(AcademyBonuses bonuses, Iterable<String> lessonIds) =>
-    bonuses.earned.values.any((e) => !e.claimed) ||
-    (bonuses.offer > 0 &&
-        lessonIds.any((id) => !bonuses.earned.containsKey(id)));
+/// Whether [bonuses] hold something for this person: a bonus earned and not
+/// yet claimed on a lesson the Academy lists ([listed], all of
+/// [lessonIds] when not given: one taken down can't be claimed from the
+/// list), or, while bonuses are on offer, one of [lessonIds] (the lessons
+/// with a quiz) they haven't earned theirs on yet. The Academy's lesson
+/// list shows "Claim" or "Earn" chips for the same lessons.
+bool academyBonusWaiting(
+  AcademyBonuses bonuses,
+  Iterable<String> lessonIds, {
+  Iterable<String>? listed,
+}) {
+  final shown = (listed ?? lessonIds).toSet();
+  return bonuses.earned.entries.any(
+        (e) => !e.value.claimed && shown.contains(e.key),
+      ) ||
+      (bonuses.offer > 0 &&
+          lessonIds.any((id) => !bonuses.earned.containsKey(id)));
+}
 
-/// [academyBonusWaiting] for the app's lessons. False while loading, on a
-/// server without bonuses, and when the bonus is set to 0 with none left to
-/// claim.
+/// [academyBonusWaiting] for the Academy's lessons, or a bonus quiz with a
+/// reward to claim, a try to finish, or a reward or prize still to play
+/// for. False while loading, on a server without bonuses, and when the
+/// bonus is set to 0 with none left to claim.
 final academyBonusWaitingProvider = Provider.autoDispose<bool>((ref) {
+  final quizzes = ref.watch(bonusQuizzesProvider).value;
   final bonuses = ref.watch(academyBonusesProvider).value;
+  final lessons = ref.watch(academyLessonsProvider);
+  if (quizzes != null && quizzes.quizzes.any((q) => q.waiting)) return true;
   if (bonuses == null) return false;
   return academyBonusWaiting(
     bonuses,
-    academyModules.expand((m) => m.lessons).map((l) => l.id),
+    lessons.where((l) => l.hasQuiz).map((l) => l.id),
+    listed: lessons.map((l) => l.id),
   );
 });
 

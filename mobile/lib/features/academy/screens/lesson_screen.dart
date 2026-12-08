@@ -29,7 +29,9 @@ class _LessonScreenState extends ConsumerState<LessonScreen> {
     for (final c in widget.lesson.cards)
       if (c is! LessonQuiz) c,
   ];
-  late final bool _hasQuiz = widget.lesson.cards.any((c) => c is LessonQuiz);
+
+  /// A lesson from the server carries no quiz cards, only their count.
+  late final bool _hasQuiz = widget.lesson.hasQuiz;
 
   @override
   void dispose() {
@@ -109,7 +111,9 @@ class _LessonScreenState extends ConsumerState<LessonScreen> {
                 itemCount: _cards.length,
                 itemBuilder: (_, i) {
                   final card = _cards[i];
-                  return Padding(
+                  // Scrolls when the text runs long (admin-written cards
+                  // can be up to 1,500 characters, or large text is on).
+                  return SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                     child: switch (card) {
                       LessonNote() => _NoteCard(card: card),
