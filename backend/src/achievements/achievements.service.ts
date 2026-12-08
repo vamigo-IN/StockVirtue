@@ -4,7 +4,7 @@ import { MailService } from '../mail/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PnlService } from '../pnl/pnl.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { TOTAL_LESSONS } from '../learn/lesson-catalog';
+import { AcademyCatalogService } from '../learn/academy-catalog.service';
 import { distinctSectorCount } from './company-sectors';
 import { BADGES, BADGE_BY_ID, UserStats } from './badge-catalog';
 import { traderTag } from './badge-tag';
@@ -26,11 +26,15 @@ export class AchievementsService {
     private readonly notifications: NotificationsService,
     private readonly mail: MailService,
     private readonly pnl: PnlService,
+    private readonly catalog: AcademyCatalogService,
   ) {}
 
   /// Computes the authoritative metrics behind every badge predicate. Cheap
   /// aggregate queries run in parallel; safe to call on every hook.
   async computeStats(userId: string): Promise<UserStats> {
+    // Lessons count while published (admin console): one deleted or hidden
+    // no longer counts towards "every lesson", either way.
+    const lessonIds = await this.catalog.publishedLessonIds();
     const [
       filledCount,
       pnl,
@@ -76,7 +80,9 @@ export class AchievementsService {
         where: { userId, quantity: { not: 0 } },
         select: { symbol: true },
       }),
-      this.prisma.lessonProgress.count({ where: { userId } }),
+      this.prisma.lessonProgress.count({
+        where: { userId, lessonId: { in: lessonIds } },
+      }),
       this.prisma.quizAttempt.findFirst({
         where: { userId, passed: true, total: { gt: 0 } },
         select: { id: true },
@@ -93,7 +99,7 @@ export class AchievementsService {
       hasOption: option !== null,
       distinctSectors: distinctSectorCount(openPositions.map((p) => p.symbol)),
       lessonsCompleted,
-      totalLessons: TOTAL_LESSONS,
+      totalLessons: lessonIds.length,
       hasPerfectQuiz: perfectQuiz !== null,
     };
   }

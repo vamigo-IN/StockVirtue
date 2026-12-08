@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AcademyContentModule } from '../learn/academy-content.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PnlModule } from '../pnl/pnl.module';
 import { AchievementsController } from './achievements.controller';
@@ -8,7 +9,8 @@ import { AchievementsService } from './achievements.service';
 /// Exports AchievementsService so OrdersService, ReferralsService, the daily
 /// snapshot, and LearnService can trigger re-evaluation on their hooks.
 @Module({
-  imports: [NotificationsModule, PnlModule],
+  // AcademyContentModule: the published lessons (the graduate badge).
+  imports: [NotificationsModule, PnlModule, AcademyContentModule],
   controllers: [AchievementsController],
   providers: [AchievementsService],
   exports: [AchievementsService],

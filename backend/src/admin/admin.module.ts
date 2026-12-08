@@ -19,6 +19,7 @@ import { AdminHealthService } from './admin-health.service';
 import { AdminShieldService } from './admin-shield.service';
 import { AdminStatsService } from './admin-stats.service';
 import { AdminUsersService } from './admin-users.service';
+import { AcademyAdminController } from './academy-admin.controller';
 import { AdminController } from './admin.controller';
 
 @Module({
@@ -40,7 +41,8 @@ import { AdminController } from './admin.controller';
     QueueModule,
     BullModule.registerQueue({ name: QUEUES.signupReminders }),
   ],
-  controllers: [AdminController],
+  // The Academy's lessons and bonus quizzes are edited on their own pages.
+  controllers: [AdminController, AcademyAdminController],
   providers: [
     AdminAuditService,
     AdminAuthService,

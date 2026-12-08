@@ -6,16 +6,20 @@ import {
 } from '@nestjs/common';
 import { AchievementsService } from '../achievements/achievements.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { TOTAL_LESSONS, isLessonId } from './lesson-catalog';
-import { LESSON_QUIZZES, LessonQuiz } from './lesson-quizzes';
+import {
+  AcademyCatalogService,
+  GradableLesson,
+} from './academy-catalog.service';
+import { withoutAnswers } from './academy-content';
 import { BonusView, LearningRewardsService } from './learning-rewards.service';
 
 /**
- * Server-side Academy progress. Lesson content lives in the mobile app; this
- * service persists *completion* and *quiz attempts* so progress is
- * server-authoritative, syncs across devices, and feeds learning achievements.
- * Since 8 Dec 2026 it also serves and grades each lesson's quick quiz
- * (lesson-quizzes.ts): passing one completes the lesson and earns its bonus.
+ * Server-side Academy progress. This service persists *completion* and *quiz
+ * attempts* so progress is server-authoritative, syncs across devices, and
+ * feeds learning achievements. Since 8 Dec 2026 it also serves and grades
+ * each lesson's quick quiz: passing one completes the lesson and earns its
+ * bonus. The lessons themselves are written in the admin console
+ * (AcademyCatalogService); only published ones count.
  */
 @Injectable()
 export class LearnService {
@@ -25,6 +29,7 @@ export class LearnService {
     private readonly prisma: PrismaService,
     private readonly achievements: AchievementsService,
     private readonly rewards: LearningRewardsService,
+    private readonly catalog: AcademyCatalogService,
   ) {}
 
   /// The caller's completed lessons + best quiz score per lesson, the bonus
@@ -36,7 +41,7 @@ export class LearnService {
     bonus: Omit<BonusView, 'state'>;
     rewards: { lessonId: string; amount: number; claimed: boolean }[];
   }> {
-    const [completed, bestScores, rewards] = await Promise.all([
+    const [completed, bestScores, rewards, totalLessons] = await Promise.all([
       this.completedIds(userId),
       this.prisma.quizAttempt.groupBy({
         by: ['lessonId', 'total'],
@@ -44,10 +49,11 @@ export class LearnService {
         _max: { score: true },
       }),
       this.rewards.progress(userId),
+      this.catalog.totalLessons(),
     ]);
     return {
       completedLessons: completed,
-      totalLessons: TOTAL_LESSONS,
+      totalLessons,
       quizzes: bestScores.map((q) => ({
         lessonId: q.lessonId,
         bestScore: q._max.score ?? 0,
@@ -57,22 +63,22 @@ export class LearnService {
     };
   }
 
-  private quizFor(lessonId: string): LessonQuiz {
-    const quiz = isLessonId(lessonId) ? LESSON_QUIZZES[lessonId] : undefined;
-    if (!quiz) throw new NotFoundException(`No quiz for lesson "${lessonId}"`);
-    return quiz;
+  /// A published lesson with a quiz; 404 otherwise.
+  private async quizFor(lessonId: string): Promise<GradableLesson> {
+    const lesson = await this.catalog.lesson(lessonId);
+    if (!lesson || lesson.quiz.length === 0) {
+      throw new NotFoundException(`No quiz for lesson "${lessonId}"`);
+    }
+    return lesson;
   }
 
   /// A lesson's quick quiz, without the answers, and its bonus.
   async getQuiz(userId: string, lessonId: string) {
-    const quiz = this.quizFor(lessonId);
+    const lesson = await this.quizFor(lessonId);
     return {
       lessonId,
-      title: quiz.title,
-      questions: quiz.questions.map((q) => ({
-        question: q.question,
-        options: q.options,
-      })),
+      title: lesson.title,
+      questions: withoutAnswers(lesson.quiz),
       bonus: await this.rewards.view(userId, lessonId),
     };
   }
@@ -84,19 +90,19 @@ export class LearnService {
    * a retry is still a test.
    */
   async submitQuiz(userId: string, lessonId: string, answers: number[]) {
-    const quiz = this.quizFor(lessonId);
-    const total = quiz.questions.length;
+    const questions = (await this.quizFor(lessonId)).quiz;
+    const total = questions.length;
     if (answers.length !== total) {
       throw new BadRequestException(`Answer all ${total} questions.`);
     }
-    quiz.questions.forEach((q, i) => {
+    questions.forEach((q, i) => {
       if (answers[i] >= q.options.length) {
         throw new BadRequestException(
           `Question ${i + 1} has no option ${answers[i] + 1}.`,
         );
       }
     });
-    const right = quiz.questions.map((q, i) => answers[i] === q.answer);
+    const right = questions.map((q, i) => answers[i] === q.answer);
     const score = right.filter(Boolean).length;
     const passed = score === total;
     await this.prisma.quizAttempt.create({
@@ -122,7 +128,7 @@ export class LearnService {
       passed,
       score,
       total,
-      results: quiz.questions.map((q, i) =>
+      results: questions.map((q, i) =>
         passed
           ? { correct: right[i], answer: q.answer, why: q.why }
           : { correct: right[i] },
@@ -152,7 +158,7 @@ export class LearnService {
     score?: number,
     total?: number,
   ): Promise<{ completedLessons: string[] }> {
-    if (!isLessonId(lessonId)) {
+    if (!(await this.catalog.lesson(lessonId))) {
       throw new BadRequestException(`Unknown lesson "${lessonId}"`);
     }
     if (total != null && score != null && score > total) {
@@ -194,8 +200,8 @@ export class LearnService {
     quizPassRate: number;
     totalLessons: number;
   }> {
-    const [completions, learners, quizAttempts, quizPasses] = await Promise.all(
-      [
+    const [completions, learners, quizAttempts, quizPasses, totalLessons] =
+      await Promise.all([
         this.prisma.lessonProgress.count(),
         this.prisma.lessonProgress
           .findMany({ distinct: ['userId'], select: { userId: true } })
@@ -204,14 +210,14 @@ export class LearnService {
         this.prisma.quizAttempt.count({
           where: { passed: true, total: { gt: 0 } },
         }),
-      ],
-    );
+        this.catalog.totalLessons(),
+      ]);
     return {
       completions,
       learners,
       quizAttempts,
       quizPassRate: quizAttempts === 0 ? 0 : quizPasses / quizAttempts,
-      totalLessons: TOTAL_LESSONS,
+      totalLessons,
     };
   }
 }

@@ -36,3 +36,15 @@ export class ClaimBonusDto {
   @IsBoolean()
   noAd?: boolean;
 }
+
+/// Body for POST /learn/bonus-quizzes/:id/attempts/:attemptId: the chosen
+/// option per question, in order (0-based; -1 for one left unanswered).
+export class SubmitBonusTryDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(30)
+  @IsInt({ each: true })
+  @Min(-1, { each: true })
+  @Max(9, { each: true })
+  answers!: number[];
+}
