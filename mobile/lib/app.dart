@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -62,14 +63,20 @@ class StockVirtueApp extends ConsumerWidget {
         // would otherwise overflow fixed layouts across the app. Users still
         // get noticeably larger text (up to 1.3×), just within a safe bound.
         final mq = MediaQuery.of(context);
-        return MediaQuery(
-          data: mq.copyWith(
-            textScaler: mq.textScaler.clamp(
-              minScaleFactor: 1.0,
-              maxScaleFactor: 1.3,
+        // Edge to edge (main.dart): clear system bars on every screen. App
+        // bars set the status bar for their screens; this sets the
+        // navigation bar, and the status bar where there's no app bar.
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: systemBarsStyle(Theme.of(context).brightness),
+          child: MediaQuery(
+            data: mq.copyWith(
+              textScaler: mq.textScaler.clamp(
+                minScaleFactor: 1.0,
+                maxScaleFactor: 1.3,
+              ),
             ),
+            child: child ?? const SizedBox.shrink(),
           ),
-          child: child ?? const SizedBox.shrink(),
         );
       },
       home: const _AuthGate(),

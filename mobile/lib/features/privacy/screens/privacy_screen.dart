@@ -357,7 +357,10 @@ class _NomineeSheetState extends ConsumerState<_NomineeSheet> {
         20,
         0,
         20,
-        20 + MediaQuery.of(context).viewInsets.bottom,
+        // Clear of the keyboard, or else of the navigation bar (edge to edge).
+        20 +
+            MediaQuery.viewInsetsOf(context).bottom +
+            MediaQuery.paddingOf(context).bottom,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -610,7 +613,10 @@ class _NewRequestSheetState extends ConsumerState<_NewRequestSheet> {
         20,
         0,
         20,
-        20 + MediaQuery.of(context).viewInsets.bottom,
+        // Clear of the keyboard, or else of the navigation bar (edge to edge).
+        20 +
+            MediaQuery.viewInsetsOf(context).bottom +
+            MediaQuery.paddingOf(context).bottom,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,

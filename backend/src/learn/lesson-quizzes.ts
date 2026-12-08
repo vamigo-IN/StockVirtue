@@ -1,10 +1,12 @@
 /**
  * The Trading Academy's quick quizzes, one per lesson (owner, 8 Dec 2026:
  * pass a lesson's quiz to earn a bonus). They used to sit inside the app's
- * lesson cards; the server now serves and grades them, so the app never holds
- * the answers and a bonus is paid only for a pass the server checked. Lesson
- * ids match lesson-catalog.ts and the app's lesson_definitions.dart. Content
- * moved over word for word on 8 Dec 2026.
+ * lesson cards; the server now serves and grades them, so the answers never
+ * leave the server with a quiz, and a bonus is paid only for a pass the server
+ * checked. (The app still carries its old cards, answers included, only to
+ * grade on the phone against a server without these quizzes: no bonus there.)
+ * Lesson ids match lesson-catalog.ts and the app's lesson_definitions.dart.
+ * Content moved over word for word on 8 Dec 2026.
  */
 
 export interface QuizQuestion {

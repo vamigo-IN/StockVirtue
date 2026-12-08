@@ -668,9 +668,12 @@ class _EditProfileSheetState extends ConsumerState<_EditProfileSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final viewInsets = MediaQuery.viewInsetsOf(context);
+    // Clear of the keyboard, or else of the navigation bar (edge to edge).
+    final bottom =
+        MediaQuery.viewInsetsOf(context).bottom +
+        MediaQuery.paddingOf(context).bottom;
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + viewInsets.bottom),
+      padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + bottom),
       child: Form(
         key: _formKey,
         child: Column(

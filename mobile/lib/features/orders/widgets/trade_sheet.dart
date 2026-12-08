@@ -109,7 +109,13 @@ Future<OrderRecord?> showTradeSheet(
       maxHeight: MediaQuery.of(context).size.height * 0.94,
     ),
     builder: (ctx) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+      // Clear of the keyboard, or else of the system navigation bar: the app
+      // draws edge to edge, and a sheet's SafeArea leaves the bottom alone.
+      padding: EdgeInsets.only(
+        bottom:
+            MediaQuery.viewInsetsOf(ctx).bottom +
+            MediaQuery.paddingOf(ctx).bottom,
+      ),
       child: _TradeSheet(
         side: side,
         symbol: symbol,

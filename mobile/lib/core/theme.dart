@@ -100,6 +100,24 @@ ThemeData buildLightTheme() {
 /// Back-compat alias for the old default theme name.
 ThemeData buildStockVirtueTheme() => buildDarkTheme();
 
+/// The system bars, edge to edge: both clear (the app draws behind them),
+/// with icons that read on the theme's background. On 3-button navigation
+/// Android keeps a light scrim behind the buttons for contrast. Used by the
+/// app bars (status bar) and app.dart (navigation bar, screens without an
+/// app bar). `SystemUiOverlayStyle.light`/`.dark` alone would paint the
+/// navigation bar black on Android 14 and older.
+SystemUiOverlayStyle systemBarsStyle(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final icons = dark ? Brightness.light : Brightness.dark;
+  return (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+      .copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarIconBrightness: icons,
+      );
+}
+
 TextTheme _textTheme(ColorScheme scheme) {
   TextStyle s(
     double size,
@@ -186,13 +204,9 @@ ThemeData _build(ColorScheme scheme, MarketColors market, Color background) {
       centerTitle: false,
       titleSpacing: 16,
       titleTextStyle: text.titleLarge,
-      systemOverlayStyle: isDark
-          ? SystemUiOverlayStyle.light.copyWith(
-              statusBarColor: Colors.transparent,
-            )
-          : SystemUiOverlayStyle.dark.copyWith(
-              statusBarColor: Colors.transparent,
-            ),
+      systemOverlayStyle: systemBarsStyle(
+        isDark ? Brightness.dark : Brightness.light,
+      ),
     ),
     cardTheme: CardThemeData(
       color: scheme.surface,

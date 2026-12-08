@@ -77,11 +77,14 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
   Widget build(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
     return Padding(
+      // Clear of the keyboard, or else of the navigation bar (edge to edge).
       padding: EdgeInsets.fromLTRB(
         24,
         16,
         24,
-        24 + MediaQuery.of(context).viewInsets.bottom,
+        24 +
+            MediaQuery.viewInsetsOf(context).bottom +
+            MediaQuery.paddingOf(context).bottom,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
