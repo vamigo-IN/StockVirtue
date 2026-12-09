@@ -10,8 +10,15 @@ export const MAIL_KIND_LABELS: Record<string, string> = {
   'staff-login-code': 'Newsroom sign-in code',
   'staff-reset-code': 'Newsroom password reset code',
   'admin-login-code': 'Admin console sign-in code',
+  'organizer-apply-code': 'Organizer application code',
+  'organizer-login-code': 'Organizer sign-in code',
   // Private links (bulk lane, body removed when it fails).
   'staff-invite': 'Newsroom invitation',
+  'organizer-access': 'Organizer password link',
+  // Hosted tournaments (bulk lane).
+  'organizer-application': 'Organizer application update',
+  'organizer-alert': 'New organizer application (to the team)',
+  'tournament-results': 'Tournament results (to its organizer)',
   // Everything else (bulk lane).
   'privacy-received': 'Privacy request received',
   'privacy-answer': 'Privacy request answer',

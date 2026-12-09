@@ -62,7 +62,21 @@ export class PortfolioSnapshotService
     let failed = 0;
     try {
       const users = await this.prisma.user.findMany({
-        where: { status: 'ACTIVE' },
+        where: {
+          status: 'ACTIVE',
+          // People, and hosted tournament accounts until a day after their
+          // tournament ends (the account's history; nothing moves after).
+          OR: [
+            { accountOfId: null },
+            {
+              tournamentAccount: {
+                tournament: {
+                  endsAt: { gt: new Date(Date.now() - 24 * 3_600_000) },
+                },
+              },
+            },
+          ],
+        },
         select: { id: true },
       });
       for (const u of users) {

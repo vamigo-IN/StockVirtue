@@ -1,0 +1,21 @@
+-- Hosted tournaments (owner, 9 Dec 2026): organizers (colleges, clubs,
+-- companies) apply at stockvirtue.com/organizer, an admin approves them, and
+-- they host tournaments that people join in the app.
+--
+-- organizers / organizer_sessions / organizer_login_challenges: the
+-- organizer portal's own sign-in (password, then an emailed code every
+-- time), apart from app accounts and newsroom staff.
+--
+-- tournaments / tournament_entries: the tournaments and who is in them. Each
+-- entry has its own trading account: a users row whose new "accountOfId"
+-- names the person, with a wallet holding the tournament's capital. The
+-- order engine trades it like any account.
+--
+-- Additive: five new tables, three enums, and users."accountOfId" (null on
+-- every existing row).
+-- Rollback: DROP TABLE "tournament_entries", "tournaments",
+-- "organizer_login_challenges", "organizer_sessions", "organizers"; DELETE
+-- FROM "users" WHERE "accountOfId" IS NOT NULL; ALTER TABLE "users" DROP
+-- COLUMN "accountOfId"; DROP TYPE "TournamentEntryStatus",
+-- "TournamentStatus", "OrganizerStatus"; and delete this migration's row from
+-- _prisma_migrations.

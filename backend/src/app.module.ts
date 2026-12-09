@@ -49,6 +49,7 @@ import { StaffModule } from './staff/staff.module';
 import { StorageModule } from './storage/storage.module';
 import { SiteContentModule } from './site-content/site-content.module';
 import { NoticeGateModule } from './privacy/notice-gate.module';
+import { TournamentsModule } from './tournaments/tournaments.module';
 
 @Module({
   imports: [
@@ -88,6 +89,8 @@ import { NoticeGateModule } from './privacy/notice-gate.module';
     NewsModule,
     HealthModule,
     RoomsModule,
+    // Hosted tournaments: organizers on the website, participants in the app.
+    TournamentsModule,
     ReferralsModule,
     AchievementsModule,
     LearnModule,

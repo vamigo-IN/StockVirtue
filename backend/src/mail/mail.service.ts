@@ -376,6 +376,111 @@ export class MailService {
   }
 
   /**
+   * Organizer portal codes: confirming the email on an application, and the
+   * second step of every sign-in.
+   */
+  async sendOrganizerCode(
+    to: string,
+    code: string,
+    ttlSeconds: number,
+    purpose: 'apply' | 'login',
+  ): Promise<void> {
+    const minutes = this.minutes(ttlSeconds);
+    const apply = purpose === 'apply';
+    await this.sendCode(
+      {
+        to,
+        subject: apply
+          ? 'Confirm your email for StockVirtue tournaments'
+          : 'Your StockVirtue organizer sign-in code',
+        html: this.codeEmail({
+          heading: apply ? 'Confirm your email' : 'Organizer sign-in',
+          intro: apply
+            ? 'Enter this code on the application form to confirm this email address. We’ll write to it about your application.'
+            : "Enter this code to finish signing in to the StockVirtue organizer portal. If you didn't just sign in, reset your password now — someone else knows it.",
+          code,
+          minutes,
+          preheader: `${code} is your StockVirtue ${apply ? 'confirmation' : 'organizer sign-in'} code (expires in ${minutes} min).`,
+        }),
+        text: apply
+          ? `Your StockVirtue confirmation code is ${code}. It expires in ${minutes} minute(s).`
+          : `Your StockVirtue organizer sign-in code is ${code}. It expires in ${minutes} minute(s). If you didn't just sign in, reset your password now.`,
+      },
+      {
+        kind: apply ? 'organizer-apply-code' : 'organizer-login-code',
+        expiresInSeconds: ttlSeconds,
+        devNote: `organizer ${purpose} code ${code}`,
+      },
+    );
+  }
+
+  /**
+   * The organizer portal's link to choose a password: after an approval (or
+   * access restored without one), or to reset it. The link is a credential,
+   * so a failed job drops its body, as a newsroom invitation's.
+   */
+  async sendOrganizerPasswordLink(
+    to: string,
+    opts: {
+      orgName: string;
+      url: string;
+      expiresAt: Date;
+      purpose: 'approved' | 'reset';
+    },
+  ): Promise<MailReceipt> {
+    const expires = opts.expiresAt.toLocaleString('en-IN', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'Asia/Kolkata',
+    });
+    const approved = opts.purpose === 'approved';
+    const heading = approved
+      ? 'You can host tournaments on StockVirtue'
+      : 'Reset your organizer password';
+    const bodyHtml = [
+      this.para(
+        approved
+          ? `Good news: <b>${escapeHtml(opts.orgName)}</b> is approved to host trading tournaments on StockVirtue. Choose a password to sign in to the organizer portal.`
+          : `Someone asked to reset the organizer portal password for <b>${escapeHtml(opts.orgName)}</b>. Choose a new password with the button below.`,
+      ),
+      this.button(
+        approved ? 'Choose your password' : 'Choose a new password',
+        opts.url,
+      ),
+      this.detailTable([
+        { label: 'Sign-in email', value: to },
+        { label: 'Link expires', value: `${expires} IST` },
+      ]),
+      this.para(
+        approved
+          ? 'Each time you sign in, we’ll also email you a one-time code. Once signed in, create a tournament, share its code, and follow the leaderboard live.'
+          : "If you didn't ask for this, ignore this email: your password stays as it is.",
+      ),
+    ].join('');
+    const bodyText = approved
+      ? `${opts.orgName} is approved to host trading tournaments on StockVirtue. Choose your password here: ${opts.url} (the link expires ${expires} IST). Each sign-in also needs a code we email you.`
+      : `Reset the organizer portal password for ${opts.orgName} here: ${opts.url} (the link expires ${expires} IST). If you didn't ask for this, ignore this email.`;
+    const dispatch = await this.enqueue(
+      'bulk',
+      this.compose({
+        to,
+        subject: approved
+          ? 'Approved: host tournaments on StockVirtue'
+          : 'Reset your StockVirtue organizer password',
+        heading,
+        bodyHtml,
+        bodyText,
+      }),
+      {
+        kind: 'organizer-access',
+        sensitive: true,
+        devNote: `organizer link ${opts.url}`,
+      },
+    );
+    return receiptOf(dispatch);
+  }
+
+  /**
    * Generic notification (no code), sent on the bulk lane. Used by referral,
    * achievement, privacy, newsroom and admin emails. `bodyHtml` is trusted
    * HTML the caller built from escaped values; pass plain text in `bodyText`

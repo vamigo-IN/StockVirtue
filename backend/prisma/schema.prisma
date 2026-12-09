@@ -137,8 +137,8 @@ model AdminLoginSession {
   otpHash            String?
   otpExpiresAt       DateTime?
   otpVerifiedAt      DateTime?
-  otpAttempts        Int       @default(0)
-  otpResends         Int       @default(0)
+  otpAttempts        Int              @default(0)
+  otpResends         Int              @default(0)
   /// Whether the verification email actually reached SMTP. Surfaced on the
   /// verification screen so a silent mail failure is visible rather than
   /// looking like a code that never arrives.
@@ -147,9 +147,9 @@ model AdminLoginSession {
   passcodeHash       String?
   passcodeExpiresAt  DateTime?
   passcodeVerifiedAt DateTime?
-  passcodeAttempts   Int       @default(0)
-  passcodeResends    Int       @default(0)
-  passwordAttempts   Int       @default(0)
+  passcodeAttempts   Int              @default(0)
+  passcodeResends    Int              @default(0)
+  passwordAttempts   Int              @default(0)
 
   ip          String?
   userAgent   String?
@@ -299,103 +299,116 @@ model RequestLog {
 }
 
 model User {
-  id          String     @id @default(cuid())
-  phone       String?    @unique
-  displayName String?
-  emailAlias  String?    @unique
-  firebaseUid String?    @unique
+  id                      String     @id @default(cuid())
+  phone                   String?    @unique
+  displayName             String?
+  emailAlias              String?    @unique
+  firebaseUid             String?    @unique
   /// scrypt hash for server-side email/password accounts (PHC-ish format,
   /// same scheme as Admin). Null for Firebase-only users (Google/phone).
-  passwordHash String?
+  passwordHash            String?
   /// True once the email/password user has confirmed ownership via the
   /// emailed OTP. Firebase identities (Google) are considered verified by
   /// the provider and set this true on creation.
-  emailVerified Boolean  @default(false)
+  emailVerified           Boolean    @default(false)
   /// Profile photo URL from a federated provider (e.g. Google `picture`
   /// claim). Backfilled on each sign-in; null for users without one.
-  avatarUrl   String?
+  avatarUrl               String?
   /// The daily trade summary by EMAIL (the name is kept for older apps): one
   /// email after the market closes (16:00 IST) on days with trades, listing
   /// them all with the day's P&L. Default OFF. (It used to be an email per
   /// fill.) High-signal emails (referral redeemed, password reset) are always
   /// sent.
-  tradeEmailsOptIn Boolean @default(false)
+  tradeEmailsOptIn        Boolean    @default(false)
   /// The daily trade summary IN THE APP: the same summary as a notification
   /// (inbox, and a push to their phones). Default OFF; on days they trade.
-  tradeSummaryInApp Boolean @default(false)
+  tradeSummaryInApp       Boolean    @default(false)
   /// Set the first time achievements are evaluated for this account. New
   /// accounts get it stamped at creation (so their genuine first unlock
   /// notifies). Existing accounts are null until their first evaluation,
   /// which silently snapshots historical unlocks instead of spamming push/
   /// email — see AchievementsService.evaluate.
   achievementsBaselinedAt DateTime?
-  status      UserStatus @default(ACTIVE)
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
-  lastLoginAt DateTime?
+  status                  UserStatus @default(ACTIVE)
+  createdAt               DateTime   @default(now())
+  updatedAt               DateTime   @updatedAt
+  lastLoginAt             DateTime?
   /// Public invite code — same FNV-1a hash the client used to display
   /// before the redemption flow shipped, so codes already in the wild
   /// keep working. Nullable for backfill safety; new users always get
   /// one populated at creation time.
-  referralCode String?  @unique
+  referralCode            String?    @unique
   /// FK to the user whose code I redeemed. Set once on successful
   /// redemption and never changed. Each user can redeem at most one
   /// code in their lifetime.
-  referredById String?
+  referredById            String?
   /// The privacy notice version this person last accepted (null: accounts
   /// from before notices were recorded) and when.
-  noticeVersion    String?
-  noticeAcceptedAt DateTime?
+  noticeVersion           String?
+  noticeAcceptedAt        DateTime?
   /// When they confirmed being 18 or older (the service is for adults only).
-  adultConfirmedAt DateTime?
+  adultConfirmedAt        DateTime?
   /// Consent to app usage analytics. Off unless they say yes.
-  analyticsConsent Boolean   @default(false)
+  analyticsConsent        Boolean    @default(false)
   /// Account deletion: when it was asked for, and when the restricted copy
   /// is erased for good (a year later).
-  deletionRequestedAt DateTime?
-  eraseAfter          DateTime?
+  deletionRequestedAt     DateTime?
+  eraseAfter              DateTime?
   /// What identified them ({ email, phone, displayName, firebaseUid }), kept
   /// out of use for that year so the address and number are free again.
-  retainedIdentity    Json?
+  retainedIdentity        Json?
   /// Inactive accounts are erased after a notice at least 48 hours ahead
   /// (rule 8(2)); this is when the notice went out.
-  inactivityNoticeAt  DateTime?
+  inactivityNoticeAt      DateTime?
 
-  watchlists Watchlist[]
-  wallet     Wallet?
-  orders     Order[]
-  positions  Position[]
-  leaderboard LeaderboardEntry?
-  deviceTokens DeviceToken[]
-  priceAlerts  PriceAlert[]
-  notifications Notification[]
+  watchlists         Watchlist[]
+  wallet             Wallet?
+  orders             Order[]
+  positions          Position[]
+  leaderboard        LeaderboardEntry?
+  deviceTokens       DeviceToken[]
+  priceAlerts        PriceAlert[]
+  notifications      Notification[]
   portfolioSnapshots PortfolioSnapshot[]
-  ownedRooms      Room[]       @relation("RoomOwner")
-  roomMemberships RoomMember[]
-  walletCredits   WalletCredit[]
-  referredBy      User?        @relation("UserReferrals", fields: [referredById], references: [id], onDelete: SetNull)
-  referrals       User[]       @relation("UserReferrals")
-  achievements    UserAchievement[]
-  lessonProgress  LessonProgress[]
-  quizAttempts    QuizAttempt[]
+  ownedRooms         Room[]               @relation("RoomOwner")
+  roomMemberships    RoomMember[]
+  walletCredits      WalletCredit[]
+  referredBy         User?                @relation("UserReferrals", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals          User[]               @relation("UserReferrals")
+  achievements       UserAchievement[]
+  lessonProgress     LessonProgress[]
+  quizAttempts       QuizAttempt[]
   /// Present only for newsroom staff (see StaffProfile).
-  staffProfile    StaffProfile?
-  roles           UserRole[]
-  newsBookmarks   NewsBookmark[]
-  newsAlerts      NewsAlertPreference?
-  consents        ConsentRecord[]
-  privacyNominee  PrivacyNominee?
-  privacyRequests PrivacyRequest[]
-  signupReminders SignupReminder[]
-  learningRewards LearningReward[]
-  rewardedAdTickets RewardedAdTicket[]
-  bonusQuizAttempts BonusQuizAttempt[]
-  bonusQuizEntries  BonusQuizEntry[]
+  staffProfile       StaffProfile?
+  roles              UserRole[]
+  newsBookmarks      NewsBookmark[]
+  newsAlerts         NewsAlertPreference?
+  consents           ConsentRecord[]
+  privacyNominee     PrivacyNominee?
+  privacyRequests    PrivacyRequest[]
+  signupReminders    SignupReminder[]
+  learningRewards    LearningReward[]
+  rewardedAdTickets  RewardedAdTicket[]
+  bonusQuizAttempts  BonusQuizAttempt[]
+  bonusQuizEntries   BonusQuizEntry[]
+
+  /// Set only on a hosted tournament's trading account (see TournamentEntry):
+  /// the person it belongs to. Such a row has its own wallet (the
+  /// tournament's capital), orders and positions, so the order engine trades
+  /// it like any account; it never signs in, is left out of user lists,
+  /// counts, sweeps and the global leaderboard, its notifications go to the
+  /// person, and it is deleted with them.
+  accountOfId       String?
+  accountOf         User?             @relation("TradingAccounts", fields: [accountOfId], references: [id], onDelete: Cascade)
+  tradingAccounts   User[]            @relation("TradingAccounts")
+  tournamentEntries TournamentEntry[] @relation("TournamentEntrant")
+  tournamentAccount TournamentEntry?  @relation("TournamentAccount")
 
   @@index([phone])
   @@index([referredById])
   @@index([status, eraseAfter])
   @@index([status, lastLoginAt])
+  @@index([accountOfId])
   @@map("users")
 }
 
@@ -676,35 +689,35 @@ model WalletCredit {
 }
 
 model Order {
-  id            String      @id @default(cuid())
-  userId        String
-  symbol        String
-  tradingsymbol String
-  symboltoken   String
-  exchange      String
-  side          OrderSide
-  type          OrderType    @default(MARKET)
-  product       OrderProduct @default(DELIVERY)
-  origin        OrderOrigin  @default(USER)
-  quantity      Int
-  limitPriceP   BigInt?
-  triggerPriceP BigInt?
-  trailAmountP  BigInt?     // immutable distance for TRAILING_STOP
-  fillPriceP    BigInt?
-  feesP         BigInt      @default(0) // total brokerage + taxes + charges at fill time
-  shortIntent   Boolean     @default(false) // SELL triggered orders that open a F&O short
-  reservedMarginP BigInt    @default(0) // margin locked by this pending short-open order
+  id              String       @id @default(cuid())
+  userId          String
+  symbol          String
+  tradingsymbol   String
+  symboltoken     String
+  exchange        String
+  side            OrderSide
+  type            OrderType    @default(MARKET)
+  product         OrderProduct @default(DELIVERY)
+  origin          OrderOrigin  @default(USER)
+  quantity        Int
+  limitPriceP     BigInt?
+  triggerPriceP   BigInt?
+  trailAmountP    BigInt? // immutable distance for TRAILING_STOP
+  fillPriceP      BigInt?
+  feesP           BigInt       @default(0) // total brokerage + taxes + charges at fill time
+  shortIntent     Boolean      @default(false) // SELL triggered orders that open a F&O short
+  reservedMarginP BigInt       @default(0) // margin locked by this pending short-open order
   /// BUY of a futures contract on margin (SPAN-style): only the initial
   /// margin is blocked, not the full contract value.
-  leveraged     Boolean     @default(false)
+  leveraged       Boolean      @default(false)
   /// Exact cash this pending BUY holds in wallet.reservedP (notional or
   /// margin, plus a fee buffer). 0 on orders placed before this column
   /// existed — those fall back to threshold × quantity.
-  cashReservedP BigInt      @default(0)
-  status        OrderStatus @default(PENDING)
-  rejectReason  String?
-  createdAt     DateTime    @default(now())
-  filledAt      DateTime?
+  cashReservedP   BigInt       @default(0)
+  status          OrderStatus  @default(PENDING)
+  rejectReason    String?
+  createdAt       DateTime     @default(now())
+  filledAt        DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -790,31 +803,31 @@ model Position {
 /// [endsAt] bounds. The leaderboard freezes at endsAt; new joiners are
 /// rejected after a tournament starts so the ladder stays fair.
 model Room {
-  id          String   @id @default(cuid())
+  id           String    @id @default(cuid())
   /// 6-character invite code (uppercase A-Z + 2-9, ambiguous chars
   /// removed). Shared verbatim — joining flows hit /rooms/join/:code.
-  code        String   @unique
-  name        String
-  description String?
-  ownerId     String
-  isPublic    Boolean  @default(false)
-  isTournament Boolean @default(false)
+  code         String    @unique
+  name         String
+  description  String?
+  ownerId      String
+  isPublic     Boolean   @default(false)
+  isTournament Boolean   @default(false)
   /// Tournament window. Null for evergreen rooms; both required when
   /// isTournament is true. Stored as full timestamps so we can show
   /// IST-localized start/end on the client without ambiguity.
-  startsAt    DateTime?
-  endsAt      DateTime?
+  startsAt     DateTime?
+  endsAt       DateTime?
   /// Soft cap. The service enforces this on join; UI shows X/Y members.
   /// 0 = unlimited.
-  maxMembers  Int      @default(0)
+  maxMembers   Int       @default(0)
   /// Tournament lifecycle stamps, set by RoomsLifecycleService. At startsAt
   /// every member is re-baselined so the race is measured from the bell, not
   /// from whenever each member happened to join; at endsAt every member's
   /// equity is captured so the final ranking can no longer move.
-  startedAt   DateTime?
-  finalizedAt DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  startedAt    DateTime?
+  finalizedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   owner   User         @relation("RoomOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   members RoomMember[]
@@ -831,18 +844,18 @@ model Room {
 /// so a referral bonus that lands mid-room grows the balance but never the
 /// ranking. Fair across members who joined at different times.
 model RoomMember {
-  id               String   @id @default(cuid())
-  roomId           String
-  userId           String
-  baselineEquityP  BigInt
+  id              String   @id @default(cuid())
+  roomId          String
+  userId          String
+  baselineEquityP BigInt
   /// When [baselineEquityP] was captured. Credits after this are excluded.
-  baselineAt       DateTime @default(now())
+  baselineAt      DateTime @default(now())
   /// Equity captured when a tournament ended (null until finalized).
-  finalEquityP     BigInt?
+  finalEquityP    BigInt?
   /// Wallet credits between baselineAt and the tournament end, captured with
   /// [finalEquityP] so the frozen return stays trading-only.
-  finalCreditsP    BigInt?
-  joinedAt         DateTime @default(now())
+  finalCreditsP   BigInt?
+  joinedAt        DateTime @default(now())
 
   room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1560,22 +1573,22 @@ model NewsArticle {
   createdAt            DateTime   @default(now())
   updatedAt            DateTime   @updatedAt
 
-  category      NewsCategory?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  author        NewsAuthor?          @relation(fields: [authorId], references: [id], onDelete: SetNull)
-  createdBy     StaffProfile?        @relation("ArticleCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  featuredImage MediaAsset?          @relation(fields: [featuredImageId], references: [id], onDelete: SetNull)
+  category      NewsCategory?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  author        NewsAuthor?            @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  createdBy     StaffProfile?          @relation("ArticleCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  featuredImage MediaAsset?            @relation(fields: [featuredImageId], references: [id], onDelete: SetNull)
   tags          NewsArticleTag[]
   versions      NewsVersion[]
   reviews       NewsReview[]
   assignments   NewsAssignment[]
   comments      NewsComment[]
   stocks        NewsArticleStock[]
-  related       NewsRelatedArticle[] @relation("RelatedFrom")
-  relatedBy     NewsRelatedArticle[] @relation("RelatedTo")
+  related       NewsRelatedArticle[]   @relation("RelatedFrom")
+  relatedBy     NewsRelatedArticle[]   @relation("RelatedTo")
   dailyStats    NewsDailyStat[]
   widgets       NewsWidgetInstance[]
-  sourceItems   NewsSourceItem[]     @relation("ItemArticle")
-  repeatedBy    NewsSourceItem[]     @relation("ItemDuplicateOfArticle")
+  sourceItems   NewsSourceItem[]       @relation("ItemArticle")
+  repeatedBy    NewsSourceItem[]       @relation("ItemDuplicateOfArticle")
   aiJobs        AiJob[]
   bookmarks     NewsBookmark[]
   pushCampaigns NotificationCampaign[]
@@ -1593,7 +1606,7 @@ model NewsArticle {
   /// with enough words (public-articles.ts MIN_INDEXABLE_WORDS); the portal
   /// filters short stories with it. The default mirrors the generation
   /// expression from the article_word_count migration (no drift).
-  wordCount    Int                      @default(dbgenerated("length(regexp_replace(regexp_replace(\"contentText\", '\\S+'::text, 'x'::text, 'g'::text), '\\s+'::text, ''::text, 'g'::text))"))
+  wordCount Int @default(dbgenerated("length(regexp_replace(regexp_replace(\"contentText\", '\\S+'::text, 'x'::text, 'g'::text), '\\s+'::text, ''::text, 'g'::text))"))
 
   @@index([status, publishedAt(sort: Desc)])
   @@index([categoryId, status, publishedAt(sort: Desc)])
@@ -1981,9 +1994,9 @@ model SiteContentRevision {
   publishedByEmail String             @default("")
   publishedAt      DateTime           @default(now())
 
-  item       SiteContent           @relation("ItemRevisions", fields: [contentId], references: [id], onDelete: Restrict)
-  liveFor    SiteContent?          @relation("LiveRevision")
-  notice     PrivacyNoticeVersion? @relation(fields: [noticeVersion], references: [id], onDelete: Restrict)
+  item    SiteContent           @relation("ItemRevisions", fields: [contentId], references: [id], onDelete: Restrict)
+  liveFor SiteContent?          @relation("LiveRevision")
+  notice  PrivacyNoticeVersion? @relation(fields: [noticeVersion], references: [id], onDelete: Restrict)
 
   @@unique([contentId, number])
   @@index([contentId, publishedAt(sort: Desc)])
@@ -2642,4 +2655,215 @@ model EmailDelivery {
   @@index([contextType, contextId])
   @@index([recipient])
   @@map("email_deliveries")
+}
+
+// ─── Hosted tournaments (owner, 9 Dec 2026) ─────────────────────────────
+//
+// Colleges, clubs and companies apply at stockvirtue.com/organizer; an admin
+// approves them in the admin console; they then sign in there (password and
+// an emailed code every time) and host tournaments. People join in the app
+// with a code (or from the public list) and trade a separate account funded
+// with the tournament's capital; the ranking is the return on that capital.
+
+/// Where an organizer's access stands.
+enum OrganizerStatus {
+  /// Applied; waiting for an admin.
+  PENDING
+  /// May sign in (once a password is set) and host tournaments.
+  APPROVED
+  /// Turned down; they may apply again.
+  REJECTED
+  /// Access withdrawn by an admin: signed out, tournaments stay as they are.
+  SUSPENDED
+}
+
+/// An organization that hosts tournaments, and its sign-in for the
+/// organizer portal. Separate from app accounts and newsroom staff: the
+/// email here is the organizer's login, checked with a code when they apply.
+model Organizer {
+  id                     String          @id @default(uuid()) @db.Uuid
+  email                  String          @unique @db.VarChar(160)
+  status                 OrganizerStatus @default(PENDING)
+  orgName                String          @db.VarChar(120)
+  /// college | club | company | community | other
+  orgType                String          @db.VarChar(20)
+  contactName            String          @db.VarChar(80)
+  /// The contact's role, e.g. "Coordinator, Finance Club".
+  contactRole            String?         @db.VarChar(80)
+  phone                  String?         @db.VarChar(20)
+  website                String?         @db.VarChar(200)
+  city                   String?         @db.VarChar(80)
+  expectedParticipants   Int?
+  /// What they plan to host, in their words.
+  about                  String          @db.VarChar(2000)
+  /// Shown to the organizer: why it was turned down or suspended.
+  decisionNote           String?         @db.VarChar(500)
+  /// The admins' own note, never shown to the organizer.
+  adminNote              String?         @db.VarChar(1000)
+  /// Tournaments not yet ended (or cancelled) at once.
+  maxActiveTournaments   Int             @default(3)
+  /// Participants per tournament, at most.
+  maxParticipants        Int             @default(500)
+  /// scrypt, as the app's and the admins' passwords. Null until they use the
+  /// link in the approval email.
+  passwordHash           String?
+  /// The one-time link to set (or reset) the password: its SHA-256 and
+  /// expiry. Cleared when used.
+  passwordTokenHash      String?         @unique
+  passwordTokenExpiresAt DateTime?
+  appliedAt              DateTime        @default(now())
+  reviewedAt             DateTime?
+  /// The admin who decided (their email).
+  reviewedBy             String?         @db.VarChar(160)
+  lastLoginAt            DateTime?
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+
+  sessions    OrganizerSession[]
+  challenges  OrganizerLoginChallenge[]
+  tournaments Tournament[]
+
+  @@index([status, appliedAt])
+  @@map("organizers")
+}
+
+/// A signed-in organizer portal session. The token is a random bearer value
+/// kept in the website's httpOnly cookie; only its SHA-256 is stored.
+model OrganizerSession {
+  id            String    @id @default(uuid()) @db.Uuid
+  organizerId   String    @db.Uuid
+  tokenHash     String    @unique
+  ip            String?
+  userAgent     String?
+  createdAt     DateTime  @default(now())
+  lastSeenAt    DateTime  @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  revokedReason String?
+
+  organizer Organizer @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+
+  @@index([organizerId, revokedAt])
+  @@index([expiresAt])
+  @@map("organizer_sessions")
+}
+
+/// The emailed-code step of an organizer sign-in (the same states as the
+/// newsroom's).
+model OrganizerLoginChallenge {
+  id          String               @id @default(uuid()) @db.Uuid
+  organizerId String               @db.Uuid
+  codeHash    String
+  attempts    Int                  @default(0)
+  resends     Int                  @default(0)
+  status      StaffChallengeStatus @default(PENDING)
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime             @default(now())
+  expiresAt   DateTime
+  verifiedAt  DateTime?
+
+  organizer Organizer @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+
+  @@index([organizerId, createdAt])
+  @@index([expiresAt])
+  @@map("organizer_login_challenges")
+}
+
+/// Whether a hosted tournament runs. Upcoming, live and ended come from its
+/// times; cancelled is a decision.
+enum TournamentStatus {
+  ACTIVE
+  /// Called off by its organizer or an admin: no trading, no results.
+  CANCELLED
+}
+
+/// A tournament hosted by an organizer.
+model Tournament {
+  id              String           @id @default(uuid()) @db.Uuid
+  organizerId     String           @db.Uuid
+  /// What people type in the app to find it: 6–12 letters and digits,
+  /// unique among tournaments.
+  code            String           @unique @db.VarChar(12)
+  name            String           @db.VarChar(80)
+  description     String?          @db.VarChar(1000)
+  /// The organizer's rules, accepted by everyone who joins.
+  rules           String           @db.VarChar(5000)
+  prizes          String?          @db.VarChar(1000)
+  /// Listed in the app for anyone to join; otherwise the code is needed.
+  isPublic        Boolean          @default(false)
+  /// Every participant's starting capital, in paise.
+  capitalP        BigInt
+  startsAt        DateTime
+  endsAt          DateTime
+  /// Joining closes then: the start, unless the organizer allows late joins.
+  joinUntil       DateTime
+  maxParticipants Int
+  /// What may be traded: EQUITY, FNO, COMMODITY, CURRENCY.
+  segments        String[]
+  /// Trades (own filled orders) needed to be ranked.
+  minTrades       Int              @default(0)
+  /// One question every participant answers when joining, e.g. "Roll
+  /// number": only the organizer sees the answers.
+  joinQuestion    String?          @db.VarChar(80)
+  status          TournamentStatus @default(ACTIVE)
+  cancelledAt     DateTime?
+  cancelReason    String?          @db.VarChar(500)
+  /// Set by the start bell (participants are told it's open).
+  startedAt       DateTime?
+  /// Set by the end bell, when the final standings are stored.
+  finalizedAt     DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  organizer Organizer         @relation(fields: [organizerId], references: [id], onDelete: Restrict)
+  entries   TournamentEntry[]
+
+  @@index([organizerId])
+  @@index([isPublic, status, endsAt])
+  @@index([status, startedAt, startsAt])
+  @@index([status, finalizedAt, endsAt])
+  @@map("tournaments")
+}
+
+/// Where a participant stands in a tournament.
+enum TournamentEntryStatus {
+  /// In the race.
+  ACTIVE
+  /// Left after the start: kept for the organizer's records, not ranked.
+  LEFT
+  /// Removed by the organizer: not ranked, can't trade.
+  REMOVED
+}
+
+/// One person in one hosted tournament, and the trading account they use
+/// for it.
+model TournamentEntry {
+  id            String                @id @default(uuid()) @db.Uuid
+  tournamentId  String                @db.Uuid
+  /// The person (their own app account).
+  userId        String
+  /// Their account for this tournament: a users row with accountOfId =
+  /// userId and a wallet holding the tournament's capital.
+  accountId     String                @unique
+  /// Their answer to the tournament's join question.
+  answer        String?               @db.VarChar(120)
+  status        TournamentEntryStatus @default(ACTIVE)
+  /// Why the organizer removed them (shown to them).
+  removedReason String?               @db.VarChar(300)
+  joinedAt      DateTime              @default(now())
+  /// Stored by the end bell: equity at the bell, own trades, and the rank
+  /// (null when not ranked: left, removed, or too few trades).
+  finalEquityP  BigInt?
+  finalTrades   Int?
+  finalRank     Int?
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User       @relation("TournamentEntrant", fields: [userId], references: [id], onDelete: Cascade)
+  account    User       @relation("TournamentAccount", fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, userId])
+  @@index([userId])
+  @@index([tournamentId, status])
+  @@map("tournament_entries")
 }

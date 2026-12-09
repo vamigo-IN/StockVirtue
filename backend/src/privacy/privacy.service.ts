@@ -164,6 +164,7 @@ export class PrivacyService {
       nominee,
       referredBy,
       referrals,
+      tournamentEntries,
     ] = await Promise.all([
       this.prisma.wallet.findUnique({ where: { userId: id } }),
       this.prisma.walletCredit.findMany({ where: { userId: id }, ...recent }),
@@ -236,6 +237,27 @@ export class PrivacyService {
           })
         : null,
       this.prisma.user.count({ where: { referredById: id } }),
+      // Hosted tournaments: each entry, and the trading account kept for it.
+      this.prisma.tournamentEntry.findMany({
+        where: { userId: id },
+        orderBy: { joinedAt: 'desc' },
+        include: {
+          tournament: {
+            select: {
+              name: true,
+              code: true,
+              organizer: { select: { orgName: true } },
+            },
+          },
+          account: {
+            select: {
+              wallet: true,
+              orders: { orderBy: { createdAt: 'desc' }, take: EXPORT_ROWS },
+              positions: true,
+            },
+          },
+        },
+      }),
     ]);
     const strip = <T extends object>(rows: T[], ...keys: string[]) =>
       rows.map((r) =>
@@ -283,6 +305,23 @@ export class PrivacyService {
         })),
         priceAlerts: strip(alerts, 'userId'),
       },
+      tournaments: tournamentEntries.map((e) => ({
+        tournament: e.tournament.name,
+        code: e.tournament.code,
+        organizer: e.tournament.organizer.orgName,
+        joinedAt: e.joinedAt,
+        status: e.status,
+        answerToJoinQuestion: e.answer,
+        removedReason: e.removedReason,
+        finalEquity: e.finalEquityP,
+        finalTrades: e.finalTrades,
+        finalRank: e.finalRank,
+        account: {
+          wallet: e.account.wallet,
+          orders: strip(e.account.orders, 'userId'),
+          positions: strip(e.account.positions, 'userId'),
+        },
+      })),
       rooms: {
         owned: strip(ownedRooms, 'ownerId'),
         memberships: memberships.map((m) => ({
