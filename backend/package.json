@@ -67,7 +67,9 @@
     },
     "@prisma/config": {
       "effect": "^3.22.6"
-    }
+    },
+    "glob@>=9.0.0 <14.0.6": "^15.0.3",
+    "minimatch@>=7.0.0 <11.0.10": "^11.0.12"
   },
   "devDependencies": {
     "@babel/plugin-transform-dynamic-import": "7.29.7",
@@ -137,5 +139,13 @@
     "transformIgnorePatterns": [
       "/node_modules/(?!(@nestjs|@otplib|@noble|@scure)/)"
     ]
+  },
+  "allowScripts": {
+    "prisma": true,
+    "@prisma/engines": true,
+    "@firebase/util": false,
+    "@parcel/watcher": false,
+    "msgpackr-extract": false,
+    "protobufjs": false
   }
 }
