@@ -12,7 +12,8 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 // Flutter's own edge-to-edge mode so the engine keeps it that way.
 //
 // enableEdgeToEdge() needs a ComponentActivity, hence FlutterFragmentActivity
-// (a FragmentActivity) rather than FlutterActivity.
+// (a FragmentActivity) rather than FlutterActivity. proguard-rules.pro keeps
+// the call from being inlined by R8: Play looks for it in the release build.
 class MainActivity : FlutterFragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

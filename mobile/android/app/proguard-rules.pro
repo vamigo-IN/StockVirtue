@@ -11,13 +11,22 @@
 # the Flutter embedding, every enum), which stopped R8 renaming three
 # quarters of the app's classes: Play Console flagged "Low obfuscation rate
 # (24%)" (Dec 2026). Add a -keep here only for a class a crash report shows
-# R8 broke, never for a whole package.
+# R8 broke, or a call Play's checks must see, never for a whole package.
 
 # Flutter deferred components / Play Core: referenced, not bundled.
 -dontwarn com.google.android.play.core.**
 
 # Flutter finds the plugin registrant by name (cheap insurance: one class).
 -keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
+
+# Play's "Edge-to-edge may not display for all users" looks for a call to
+# androidx.activity's EdgeToEdge.enable (enableEdgeToEdge() in Kotlin).
+# MainActivity makes it, but R8 inlined it into MainActivity.onCreate, so
+# 1.5.1 shipped without the method and Play kept the warning (9 Dec 2026).
+# Kept, the call stays as written; edge to edge works the same either way.
+-keep class androidx.activity.EdgeToEdge {
+    public static void enable*(...);
+}
 
 # The ads SDK (play-services-ads-api) brings WorkManager 2.7.0 and Room
 # 2.2.5, which create two kinds of class by reflection through their
