@@ -13,6 +13,7 @@ import { RedisModule } from '../redis/redis.module';
 import { SiteModule } from '../site/site.module';
 import { SmartApiModule } from '../smartapi/smartapi.module';
 import { StaffModule } from '../staff/staff.module';
+import { TournamentsModule } from '../tournaments/tournaments.module';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminAuthService } from './admin-auth.service';
 import { AdminGuard } from './admin-auth.guard';
@@ -24,6 +25,7 @@ import { AcademyAdminController } from './academy-admin.controller';
 import { AccountsAdminController } from './accounts-admin.controller';
 import { AdminController } from './admin.controller';
 import { AnnouncementsAdminController } from './announcements-admin.controller';
+import { OrganizersAdminController } from './organizers-admin.controller';
 
 @Module({
   imports: [
@@ -42,6 +44,8 @@ import { AnnouncementsAdminController } from './announcements-admin.controller';
     PnlModule,
     // Newsroom Super Admins are managed here (SuperAdminsService).
     StaffModule,
+    // The Organizers and Hosted tournaments pages.
+    TournamentsModule,
     // "Finish signing up" reminders: queued here, sent by the worker.
     QueueModule,
     BullModule.registerQueue({ name: QUEUES.signupReminders }),
@@ -54,6 +58,7 @@ import { AnnouncementsAdminController } from './announcements-admin.controller';
     AcademyAdminController,
     AccountsAdminController,
     AnnouncementsAdminController,
+    OrganizersAdminController,
   ],
   providers: [
     AdminAuditService,

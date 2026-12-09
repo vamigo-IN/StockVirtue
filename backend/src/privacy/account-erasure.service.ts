@@ -282,6 +282,9 @@ export class AccountErasureService {
     const unused: Prisma.UserWhereInput = {
       status: UserStatus.ACTIVE,
       staffProfile: { is: null },
+      // A hosted tournament's trading account never signs in: it goes with
+      // its person, never on its own.
+      accountOfId: null,
       OR: [
         { lastLoginAt: { lt: cutoff } },
         { lastLoginAt: null, createdAt: { lt: cutoff } },

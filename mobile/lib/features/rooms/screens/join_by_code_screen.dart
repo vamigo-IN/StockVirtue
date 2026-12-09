@@ -1,15 +1,23 @@
+import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/error_mapper.dart';
 import '../../../data/models/room.dart';
+import '../../tournaments/screens/tournament_detail_screen.dart';
+import '../../tournaments/tournaments_repository.dart';
 import '../rooms_repository.dart';
 
-/// 6-character invite code entry. The owner of a private room shares the
-/// code (`/rooms POST` returns it); anyone with the code can join via
-/// this screen. The input is uppercase-monospaced and rejects anything
-/// outside the 32-char unambiguous alphabet used by the backend.
+/// A room's code (6 characters from the rooms' alphabet, without I, L, O,
+/// 0 and 1).
+final _roomCode = RegExp(r'^[A-HJKMNP-Z2-9]{6}$');
+
+/// Code entry for rooms and hosted tournaments. A private room's owner
+/// shares its 6-character code (`/rooms POST` returns it); an organizer
+/// shares a tournament's code (6 to 12 letters and digits). A tournament
+/// with the code opens to look at before joining; otherwise a room with it
+/// is joined straight away.
 class JoinByCodeScreen extends ConsumerStatefulWidget {
   const JoinByCodeScreen({super.key});
 
@@ -30,14 +38,57 @@ class _JoinByCodeScreenState extends ConsumerState<JoinByCodeScreen> {
 
   Future<void> _join() async {
     final code = _codeC.text.trim().toUpperCase();
-    if (code.length != 6) {
-      setState(() => _error = 'Code must be exactly 6 characters');
+    if (code.length < 6 || code.length > 12) {
+      setState(() => _error = 'Enter the 6 to 12 characters of the code.');
       return;
     }
     setState(() {
       _joining = true;
       _error = null;
     });
+    // A hosted tournament first: its page shows the rules before joining.
+    try {
+      final preview =
+          await ref.read(tournamentsRepositoryProvider).byCode(code);
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => TournamentDetailScreen(
+            id: preview.summary.id,
+            preview: preview,
+            code: code,
+          ),
+        ),
+      );
+      return;
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) {
+        if (mounted) {
+          setState(() {
+            _error = friendlyError(e);
+            _joining = false;
+          });
+        }
+        return;
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = friendlyError(e);
+          _joining = false;
+        });
+      }
+      return;
+    }
+    if (!_roomCode.hasMatch(code)) {
+      if (mounted) {
+        setState(() {
+          _error = 'No tournament or room has that code.';
+          _joining = false;
+        });
+      }
+      return;
+    }
     try {
       final joined = await ref.read(roomsRepositoryProvider).joinByCode(code);
       if (mounted) Navigator.of(context).pop<RoomSummary>(joined);
@@ -71,14 +122,15 @@ class _JoinByCodeScreenState extends ConsumerState<JoinByCodeScreen> {
               ),
               const SizedBox(height: 12),
               const Text(
-                'Enter the 6-character invite code',
+                'Enter a room or tournament code',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
               ),
               const SizedBox(height: 6),
               Text(
-                'Ask the room owner — codes are case-insensitive but skip '
-                'lookalike characters (no zero or capital I).',
+                'A room’s 6-character code comes from its owner; a '
+                'tournament’s code from its organizer. Capitals or small '
+                'letters both work.',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 12,
@@ -92,20 +144,17 @@ class _JoinByCodeScreenState extends ConsumerState<JoinByCodeScreen> {
                 autofocus: true,
                 textAlign: TextAlign.center,
                 textCapitalization: TextCapitalization.characters,
-                maxLength: 6,
+                maxLength: 12,
                 inputFormatters: [
-                  // Server's confusables-free alphabet (ABCDEFGHJKMNPQRSTUVWXYZ
-                  // + 2-9) — excludes I, L, O and 0/1. Reject lookalikes before
-                  // the user submits so a mistyped "L" doesn't 404.
-                  FilteringTextInputFormatter.allow(
-                    RegExp(r'[A-HJKMNP-Za-hjkmnp-z2-9]'),
-                  ),
+                  // Letters and digits: room codes skip lookalikes (I, L, O,
+                  // 0, 1), but an organizer may pick any tournament code.
+                  FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')),
                   _UppercaseFormatter(),
                 ],
                 style: const TextStyle(
-                  fontSize: 28,
+                  fontSize: 26,
                   fontWeight: FontWeight.w900,
-                  letterSpacing: 12,
+                  letterSpacing: 6,
                 ),
                 decoration: const InputDecoration(
                   counterText: '',
@@ -148,7 +197,7 @@ class _JoinByCodeScreenState extends ConsumerState<JoinByCodeScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Text(
-                        'Join room',
+                        'Continue',
                         style: TextStyle(fontWeight: FontWeight.w800),
                       ),
               ),

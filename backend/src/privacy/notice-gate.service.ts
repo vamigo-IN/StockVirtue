@@ -179,6 +179,8 @@ export class NoticeGateService {
     }
     const where: Prisma.UserWhereInput = {
       status: 'ACTIVE',
+      // A hosted tournament's trading account never signs in.
+      accountOfId: null,
       OR: [
         { noticeVersion: null },
         { noticeVersion: { not: version } },

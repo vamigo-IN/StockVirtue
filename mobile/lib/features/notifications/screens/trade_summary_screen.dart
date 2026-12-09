@@ -15,11 +15,13 @@ import '../../ads/ad_places.dart';
 import '../../ads/widgets/bottom_ad_banner.dart';
 
 /// The fills of a summary's window, oldest first (from the trade export).
+/// The summary is of the person's own account, even while they trade in a
+/// tournament's.
 final tradeSummaryFillsProvider = FutureProvider.autoDispose
     .family<List<OrderRecord>, ({DateTime start, DateTime end})>(
       (ref, window) => ref
           .watch(ordersRepositoryProvider)
-          .filledBetween(window.start, window.end),
+          .filledBetween(window.start, window.end, ownAccount: true),
     );
 
 /// The daily trade summary, opened from its inbox item (or its push): the

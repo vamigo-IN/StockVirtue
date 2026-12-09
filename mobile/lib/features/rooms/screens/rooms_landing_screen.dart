@@ -13,6 +13,8 @@ import 'room_detail_screen.dart';
 import '../../../widgets/ui/skeletons.dart';
 import '../../ads/ad_places.dart';
 import '../../ads/widgets/ad_slot.dart';
+import '../../tournaments/tournaments_repository.dart';
+import '../../tournaments/widgets/hosted_tournaments_section.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -20,7 +22,8 @@ const _downColor = Color(0xFFEF4444);
 /// Three-tab landing for trading rooms:
 ///   * Mine — rooms I'm a member of, sorted by joined-recency
 ///   * Public — open public rooms anyone can join
-///   * Tournaments — time-bounded competitions, sorted by start time
+///   * Tournaments — hosted tournaments (organizers' competitions, joined
+///     with a code or open to all), then time-bounded room tournaments
 /// Bottom-right FAB cluster: create + join-by-code.
 class RoomsLandingScreen extends ConsumerStatefulWidget {
   const RoomsLandingScreen({super.key});
@@ -41,6 +44,7 @@ class _RoomsLandingScreenState extends ConsumerState<RoomsLandingScreen>
   }
 
   void _refreshAll() {
+    refreshTournaments(ref);
     ref.invalidate(myRoomsProvider);
     ref.invalidate(publicRoomsProvider(null));
     ref.invalidate(publicRoomsProvider(true));
@@ -122,10 +126,10 @@ class _RoomsLandingScreenState extends ConsumerState<RoomsLandingScreen>
             onOpen: _openDetail,
             onJoin: _joinPublic,
           ),
-          _PublicRoomsTab(
-            tournament: true,
+          _TournamentsTab(
             onOpen: _openDetail,
             onJoin: _joinPublic,
+            onJoinWithCode: _joinByCode,
           ),
         ],
       ),
@@ -319,6 +323,108 @@ class _PublicRoomsTab extends ConsumerWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Tournaments: the hosted ones first (organizers' competitions, each with
+/// its own account), then the room tournaments people make themselves.
+class _TournamentsTab extends ConsumerWidget {
+  const _TournamentsTab({
+    required this.onOpen,
+    required this.onJoin,
+    required this.onJoinWithCode,
+  });
+
+  final ValueChanged<String> onOpen;
+  final ValueChanged<String> onJoin;
+  final VoidCallback onJoinWithCode;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(publicRoomsProvider(true));
+    final muted =
+        Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55);
+    return RefreshIndicator(
+      onRefresh: () async {
+        refreshTournaments(ref);
+        ref.invalidate(publicRoomsProvider(true));
+        await ref.read(publicRoomsProvider(true).future);
+      },
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        children: [
+          HostedTournamentsSection(onJoinWithCode: onJoinWithCode),
+          const SizedBox(height: 28),
+          const Text(
+            'Room tournaments',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Made by traders like you. They rank your own portfolio by its '
+            'return since you joined.',
+            style: TextStyle(fontSize: 12.5, height: 1.4, color: muted),
+          ),
+          const SizedBox(height: 12),
+          ...async.when(
+            loading: () => const [
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: 20),
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              ),
+            ],
+            error: (e, _) => [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      friendlyError(e),
+                      style: TextStyle(fontSize: 12.5, color: muted),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        ref.invalidate(publicRoomsProvider(true)),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ],
+            data: (rooms) => rooms.isEmpty
+                ? [
+                    Text(
+                      'No live room tournaments right now. Make one with '
+                      '“Create room”.',
+                      style: TextStyle(fontSize: 12.5, color: muted),
+                    ),
+                  ]
+                : [
+                    for (final r in rooms) ...[
+                      _RoomCard(
+                        room: r,
+                        onTap: () => onOpen(r.id),
+                        publicLayout: true,
+                        onJoin: r.joined ? null : () => onJoin(r.id),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                  ],
+          ),
+          // The admin's "Below your rooms" ad, ending clear of the buttons
+          // in the corner.
+          const AdSlot(
+            place: AdPlaces.rooms,
+            padding: EdgeInsets.only(top: 4, bottom: 40),
+          ),
+        ],
       ),
     );
   }

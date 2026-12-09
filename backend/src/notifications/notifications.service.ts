@@ -82,6 +82,7 @@ export class NotificationsService {
     userId: string,
     input: CreateNotificationInput,
   ): Promise<SerializedNotification> {
+    ({ userId, input } = await this.recipient(userId, input));
     const row = await this.prisma.notification.create({
       data: this.rowData(userId, input),
     });
@@ -99,6 +100,7 @@ export class NotificationsService {
     key: string,
     input: CreateNotificationInput,
   ): Promise<SerializedNotification | null> {
+    ({ userId, input } = await this.recipient(userId, input));
     let row: Notification;
     try {
       row = await this.prisma.notification.create({
@@ -109,6 +111,42 @@ export class NotificationsService {
       throw err;
     }
     return this.deliver(userId, row, input);
+  }
+
+  /**
+   * A hosted tournament’s trading account never signs in: what happens in
+   * it (a fill, a square-off, a reminder) goes to the person it belongs to,
+   * titled with the tournament’s name and carrying its id, so the app can
+   * open that tournament’s account.
+   */
+  private async recipient(
+    userId: string,
+    input: CreateNotificationInput,
+  ): Promise<{ userId: string; input: CreateNotificationInput }> {
+    const account = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        accountOfId: true,
+        tournamentAccount: {
+          select: {
+            tournamentId: true,
+            tournament: { select: { name: true } },
+          },
+        },
+      },
+    });
+    if (!account?.accountOfId) return { userId, input };
+    const entry = account.tournamentAccount;
+    return {
+      userId: account.accountOfId,
+      input: entry
+        ? {
+            ...input,
+            title: `${entry.tournament.name} · ${input.title}`,
+            data: { ...input.data, tournamentId: entry.tournamentId },
+          }
+        : input,
+    };
   }
 
   private rowData(
@@ -186,9 +224,10 @@ export class NotificationsService {
     input: CreateNotificationInput,
   ): Promise<{ recipients: number }> {
     const kind = input.kind ?? 'admin';
-    // Accounts in use only: never deleted or blocked ones.
+    // Accounts in use only: never deleted or blocked ones, and never a
+    // hosted tournament’s trading account (its person gets the copy).
     const users = await this.prisma.user.findMany({
-      where: { status: 'ACTIVE' },
+      where: { status: 'ACTIVE', accountOfId: null },
       select: { id: true },
     });
     if (users.length > 0) {

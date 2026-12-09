@@ -112,6 +112,13 @@ export class AchievementsService {
    * badge ids. Safe to call fire-and-forget from hooks.
    */
   async evaluate(userId: string): Promise<string[]> {
+    // A hosted tournament's trading account earns nothing: badges belong to
+    // the person, for their own account.
+    const account = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { accountOfId: true },
+    });
+    if (account?.accountOfId) return [];
     const stats = await this.computeStats(userId);
     const qualified = BADGES.filter((b) => b.test(stats)).map((b) => b.id);
 

@@ -11,10 +11,15 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { Order, OrderStatus, User } from '@prisma/client';
+import { Order, OrderStatus } from '@prisma/client';
 import { Throttle } from '@nestjs/throttler';
 import { Response } from 'express';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import {
+  CurrentTradingAccount,
+  TradingAccount,
+  TradingAccountGuard,
+  assertSegmentAllowed,
+} from '../tournaments/trading-account';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Exchange, isExchange } from '../common/exchange';
 import { paiseToRupees } from '../common/money';
@@ -31,7 +36,7 @@ import { OrdersService } from './orders.service';
 const ORDER_STATUSES = Object.values(OrderStatus);
 
 @Controller('orders')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, TradingAccountGuard)
 export class OrdersController {
   private readonly logger = new Logger(OrdersController.name);
 
@@ -68,19 +73,24 @@ export class OrdersController {
   }
 
   @Post('auto-square')
-  squareIntraday(@CurrentUser() user: User) {
-    return this.autoSquare.runForUser(user.id);
+  squareIntraday(@CurrentTradingAccount() account: TradingAccount) {
+    return this.autoSquare.runForUser(account.userId);
   }
 
   // Each order does an outbound SmartAPI price fetch + a wallet-locking
   // transaction, so cap placement well above real active-trading rates.
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Post()
-  async place(@CurrentUser() user: User, @Body() dto: PlaceOrderDto) {
+  async place(
+    @CurrentTradingAccount() account: TradingAccount,
+    @Body() dto: PlaceOrderDto,
+  ) {
+    const exchange = this.parseExchange(dto.exchange ?? 'NSE');
+    assertSegmentAllowed(account, exchange);
     const order = await this.orders.place({
-      userId: user.id,
+      userId: account.userId,
       symbol: dto.symbol,
-      exchange: this.parseExchange(dto.exchange ?? 'NSE'),
+      exchange,
       side: dto.side,
       quantity: dto.quantity,
       type: dto.type,
@@ -92,7 +102,7 @@ export class OrdersController {
     if (order.status === OrderStatus.PENDING) {
       this.limitWatcher.track(order);
     }
-    const [out] = await this.serialize(user.id, [order]);
+    const [out] = await this.serialize(account.userId, [order]);
     return out;
   }
 
@@ -104,7 +114,10 @@ export class OrdersController {
   /// per-leg success / error so the UI can show what cleared and what didn't.
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('basket')
-  async placeBasket(@CurrentUser() user: User, @Body() dto: BasketOrderDto) {
+  async placeBasket(
+    @CurrentTradingAccount() account: TradingAccount,
+    @Body() dto: BasketOrderDto,
+  ) {
     const results: Array<{
       ok: boolean;
       order?: ReturnType<typeof serializeOrder>;
@@ -112,10 +125,12 @@ export class OrdersController {
     }> = [];
     for (const leg of dto.legs) {
       try {
+        const exchange = this.parseExchange(leg.exchange ?? 'NSE');
+        assertSegmentAllowed(account, exchange);
         const order = await this.orders.place({
-          userId: user.id,
+          userId: account.userId,
           symbol: leg.symbol,
-          exchange: this.parseExchange(leg.exchange ?? 'NSE'),
+          exchange,
           side: leg.side,
           quantity: leg.quantity,
           type: leg.type,
@@ -127,7 +142,7 @@ export class OrdersController {
         if (order.status === OrderStatus.PENDING) {
           this.limitWatcher.track(order);
         }
-        const [out] = await this.serialize(user.id, [order]);
+        const [out] = await this.serialize(account.userId, [order]);
         results.push({ ok: true, order: out });
       } catch (err) {
         results.push({
@@ -144,8 +159,11 @@ export class OrdersController {
   }
 
   @Post(':id/cancel')
-  async cancel(@CurrentUser() user: User, @Param('id') id: string) {
-    const order = await this.orders.cancel(user.id, id);
+  async cancel(
+    @CurrentTradingAccount() account: TradingAccount,
+    @Param('id') id: string,
+  ) {
+    const order = await this.orders.cancel(account.userId, id);
     this.limitWatcher.untrack(id);
     return serializeOrder(order);
   }
@@ -155,11 +173,11 @@ export class OrdersController {
   /// drives the next-tick decision.
   @Patch(':id')
   async modify(
-    @CurrentUser() user: User,
+    @CurrentTradingAccount() account: TradingAccount,
     @Param('id') id: string,
     @Body() body: ModifyOrderDto,
   ) {
-    const order = await this.orders.modify(user.id, id, body);
+    const order = await this.orders.modify(account.userId, id, body);
     // Pull the watcher off the old snapshot, then re-track with the
     // freshly-updated row so the new threshold takes effect.
     this.limitWatcher.untrack(id);
@@ -171,7 +189,7 @@ export class OrdersController {
 
   @Get()
   async list(
-    @CurrentUser() user: User,
+    @CurrentTradingAccount() account: TradingAccount,
     @Query('limit') limitRaw = '50',
     @Query('status') statusRaw?: string,
     // The app's "Load more": the id of the last order it has.
@@ -180,13 +198,17 @@ export class OrdersController {
     const limit = Math.min(Math.max(parseInt(limitRaw, 10) || 50, 1), 200);
     const status = this.parseStatus(statusRaw);
     const before = beforeRaw?.trim().slice(0, 64) || undefined;
-    const orders = await this.orders.list(user.id, { status, limit, before });
-    return this.serialize(user.id, orders);
+    const orders = await this.orders.list(account.userId, {
+      status,
+      limit,
+      before,
+    });
+    return this.serialize(account.userId, orders);
   }
 
   @Get('export')
   async export(
-    @CurrentUser() user: User,
+    @CurrentTradingAccount() account: TradingAccount,
     @Res({ passthrough: false }) res: Response,
     @Query('format') formatRaw = 'csv',
     @Query('from') from?: string,
@@ -195,8 +217,12 @@ export class OrdersController {
     const format = formatRaw === 'json' ? 'json' : 'csv';
     const fromDate = parseDate(from);
     const toDate = parseDate(to);
-    const orders = await this.orders.listForExport(user.id, fromDate, toDate);
-    const pnl = await this.fillPnl(user.id, orders);
+    const orders = await this.orders.listForExport(
+      account.userId,
+      fromDate,
+      toDate,
+    );
+    const pnl = await this.fillPnl(account.userId, orders);
     const today = new Date().toISOString().slice(0, 10);
     const filename = `stockvirtue-trades-${today}.${format}`;
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -216,9 +242,12 @@ export class OrdersController {
   }
 
   @Get(':id')
-  async get(@CurrentUser() user: User, @Param('id') id: string) {
-    const [out] = await this.serialize(user.id, [
-      await this.orders.get(user.id, id),
+  async get(
+    @CurrentTradingAccount() account: TradingAccount,
+    @Param('id') id: string,
+  ) {
+    const [out] = await this.serialize(account.userId, [
+      await this.orders.get(account.userId, id),
     ]);
     return out;
   }

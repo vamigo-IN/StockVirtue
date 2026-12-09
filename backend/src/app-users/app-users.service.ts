@@ -51,7 +51,8 @@ export class AppUsersService {
     cursor?: string;
     limit: number;
   }) {
-    const where: Prisma.UserWhereInput = {};
+    // People only: a hosted tournament's trading accounts aren't users.
+    const where: Prisma.UserWhereInput = { accountOfId: null };
     if (opts.status) where.status = opts.status;
     const term = opts.q?.trim();
     if (term) {

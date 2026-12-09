@@ -5,14 +5,17 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { User } from '@prisma/client';
-import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import {
+  CurrentTradingAccount,
+  TradingAccount,
+  TradingAccountGuard,
+} from '../tournaments/trading-account';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PortfolioAnalyticsService } from './portfolio-analytics.service';
 import { PortfolioService } from './portfolio.service';
 
 @Controller('portfolio')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, TradingAccountGuard)
 export class PortfolioController {
   constructor(
     private readonly portfolio: PortfolioService,
@@ -20,22 +23,22 @@ export class PortfolioController {
   ) {}
 
   @Get()
-  get(@CurrentUser() user: User) {
-    return this.portfolio.getPortfolio(user.id);
+  get(@CurrentTradingAccount() account: TradingAccount) {
+    return this.portfolio.getPortfolio(account.userId);
   }
 
   /// Trailing equity snapshots. `days` controls the window — default 90
   /// is roughly one quarter of trading data, capped at ~5 years.
   @Get('history')
   history(
-    @CurrentUser() user: User,
+    @CurrentTradingAccount() account: TradingAccount,
     @Query('days') daysRaw = '90',
   ) {
     const parsed = parseInt(daysRaw, 10);
     const days = Number.isFinite(parsed) && parsed > 0
       ? Math.min(parsed, 1800)
       : 90;
-    return this.portfolio.getHistory(user.id, days);
+    return this.portfolio.getHistory(account.userId, days);
   }
 
   /// The broker-style P&L split from the centralised calculation:
@@ -46,7 +49,7 @@ export class PortfolioController {
   /// daily trade summary's window: its numbers are this answer's).
   @Get('pnl')
   pnl(
-    @CurrentUser() user: User,
+    @CurrentTradingAccount() account: TradingAccount,
     @Query('period') period?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
@@ -60,7 +63,7 @@ export class PortfolioController {
         );
       }
       const window = parseWindow(start, end);
-      return this.portfolio.getPnl(user.id, window);
+      return this.portfolio.getPnl(account.userId, window);
     }
     if (period !== undefined && period !== 'today' && period !== 'all') {
       throw new BadRequestException('period must be "today" or "all"');
@@ -73,7 +76,7 @@ export class PortfolioController {
     if (from && to && from > to) {
       throw new BadRequestException('from must not be after to');
     }
-    return this.portfolio.getPnl(user.id, {
+    return this.portfolio.getPnl(account.userId, {
       today: period === 'today',
       from,
       to,
@@ -83,29 +86,29 @@ export class PortfolioController {
   /// Per-symbol P&L breakdown — drives the "By symbol" tab on the
   /// mobile analytics screen.
   @Get('analytics/by-symbol')
-  bySymbol(@CurrentUser() user: User) {
-    return this.analytics.perSymbolPnL(user.id);
+  bySymbol(@CurrentTradingAccount() account: TradingAccount) {
+    return this.analytics.perSymbolPnL(account.userId);
   }
 
   /// Sharpe / Sortino / Max DD / CAGR. Computed from the user's
   /// snapshot history — returns zeros + `points` < 30 when the user
   /// is too new for the math to be meaningful.
   @Get('analytics/risk')
-  risk(@CurrentUser() user: User) {
-    return this.analytics.riskMetrics(user.id);
+  risk(@CurrentTradingAccount() account: TradingAccount) {
+    return this.analytics.riskMetrics(account.userId);
   }
 
   /// Capital-gains report (FIFO, ST vs LT). Optional date window via
   /// ?from=YYYY-MM-DD&to=YYYY-MM-DD; both default to "all time".
   @Get('analytics/capital-gains')
   capitalGains(
-    @CurrentUser() user: User,
+    @CurrentTradingAccount() account: TradingAccount,
     @Query('from') fromRaw?: string,
     @Query('to') toRaw?: string,
   ) {
     const from = parseIsoDate(fromRaw);
     const to = parseIsoDate(toRaw);
-    return this.analytics.capitalGains(user.id, { from, to });
+    return this.analytics.capitalGains(account.userId, { from, to });
   }
 }
 

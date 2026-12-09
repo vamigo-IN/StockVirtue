@@ -183,6 +183,28 @@ export interface BrokerAccountStatus {
   lastError: { at: number; text: string } | null;
 }
 
+/**
+ * The broker answered, but has nothing for it now: its marketData endpoints
+ * (PCR, F&O gainers / losers, OI buildup) say "No data available" before the
+ * market opens. Not a failure: `cached` serves the last good answer if there
+ * is a recent one, otherwise `empty`, kept as briefly as any answer.
+ */
+class BrokerNoData extends Error {
+  constructor(
+    message: string,
+    readonly empty: unknown,
+  ) {
+    super(message);
+    this.name = 'BrokerNoData';
+  }
+}
+
+/** A marketData answer that only says there's no data (yet). */
+function isNoData(data: { message?: unknown; errorcode?: unknown }): boolean {
+  const message = typeof data.message === 'string' ? data.message.trim() : '';
+  return /^no data available/i.test(message) || data.errorcode === 'AB9019';
+}
+
 /** An account that can't sign in was asked for a session. */
 class CantSignIn extends Error {
   constructor(label: string) {
@@ -748,8 +770,12 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
               ? this.lastGood.get(stale.key)
               : undefined;
           if (stale && good && Date.now() - good.at <= stale.maxAgeMs) {
-            this.noteStale(err);
+            if (!(err instanceof BrokerNoData)) this.noteStale(err);
             return good.value as T;
+          }
+          if (err instanceof BrokerNoData) {
+            this.remember(key, { at: Date.now(), ttlMs, value: err.empty });
+            return err.empty as T;
           }
           throw err;
         },
@@ -1025,6 +1051,12 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
             { headers: { Authorization: `Bearer ${jwt}` } },
           );
           if (!data.status) {
+            if (isNoData(data)) {
+              throw new BrokerNoData(
+                `SmartAPI gainers-losers: ${data.message}`,
+                [],
+              );
+            }
             throw new Error(
               `SmartAPI gainers-losers error: ${data.message} (${data.errorcode})`,
             );
@@ -1052,6 +1084,12 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
             { headers: { Authorization: `Bearer ${jwt}` } },
           );
           if (!data.status) {
+            if (isNoData(data)) {
+              throw new BrokerNoData(
+                `SmartAPI OI-buildup: ${data.message}`,
+                [],
+              );
+            }
             throw new Error(
               `SmartAPI OI-buildup error: ${data.message} (${data.errorcode})`,
             );
@@ -1074,6 +1112,9 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
             { headers: { Authorization: `Bearer ${jwt}` } },
           );
           if (!data.status) {
+            if (isNoData(data)) {
+              throw new BrokerNoData(`SmartAPI PCR: ${data.message}`, []);
+            }
             throw new Error(
               `SmartAPI PCR error: ${data.message} (${data.errorcode})`,
             );

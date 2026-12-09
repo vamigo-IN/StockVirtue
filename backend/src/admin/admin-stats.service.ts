@@ -42,13 +42,18 @@ export class AdminStatsService {
       referralCount,
       lastSnapshot,
     ] = await Promise.all([
-      this.prisma.user.count(),
+      // People only: a hosted tournament's trading accounts aren't users.
+      this.prisma.user.count({ where: { accountOfId: null } }),
       this.prisma.user.count({
-        where: { createdAt: { gte: startOfTodayIst } },
+        where: { accountOfId: null, createdAt: { gte: startOfTodayIst } },
       }),
-      this.prisma.user.count({ where: { createdAt: { gte: startOfWeek } } }),
+      this.prisma.user.count({
+        where: { accountOfId: null, createdAt: { gte: startOfWeek } },
+      }),
       this.prisma.user.count({ where: { lastLoginAt: { gte: last24h } } }),
-      this.prisma.user.count({ where: { status: 'BLOCKED' } }),
+      this.prisma.user.count({
+        where: { accountOfId: null, status: 'BLOCKED' },
+      }),
       this.prisma.order.count({
         where: { createdAt: { gte: startOfTodayIst } },
       }),

@@ -130,7 +130,16 @@ const EMPTY = Prisma.sql`(${NO_CONTACT}
   AND NOT EXISTS (SELECT 1 FROM staff_profiles s WHERE s."userId" = u.id))`;
 
 /** The filter as a condition on `users u` (true for "all"). */
+/**
+ * Accounts at a stage. People only: a hosted tournament's trading accounts
+ * (users rows with "accountOfId" set) are never listed, counted, reminded or
+ * deleted from the Users page.
+ */
 export function stageSql(filter: StageFilter): Prisma.Sql {
+  return Prisma.sql`(u."accountOfId" IS NULL AND ${stageOnlySql(filter)})`;
+}
+
+function stageOnlySql(filter: StageFilter): Prisma.Sql {
   switch (filter) {
     case 'all':
       return Prisma.sql`true`;
@@ -153,6 +162,8 @@ export function stageSql(filter: StageFilter): Prisma.Sql {
  */
 export const EMPTY_ACCOUNT: Prisma.UserWhereInput = {
   status: { not: UserStatus.DELETED },
+  accountOfId: null,
+  tournamentEntries: { none: {} },
   emailAlias: null,
   phone: null,
   firebaseUid: null,

@@ -106,11 +106,17 @@ export class StaffDashboardService {
 
   private async users() {
     const [total, joinedLast7Days, blocked] = await Promise.all([
-      this.prisma.user.count(),
+      // People only: a hosted tournament's trading accounts aren't users.
+      this.prisma.user.count({ where: { accountOfId: null } }),
       this.prisma.user.count({
-        where: { createdAt: { gte: new Date(Date.now() - 7 * DAY_MS) } },
+        where: {
+          accountOfId: null,
+          createdAt: { gte: new Date(Date.now() - 7 * DAY_MS) },
+        },
       }),
-      this.prisma.user.count({ where: { status: UserStatus.BLOCKED } }),
+      this.prisma.user.count({
+        where: { accountOfId: null, status: UserStatus.BLOCKED },
+      }),
     ]);
     return { total, joinedLast7Days, blocked };
   }

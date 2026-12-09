@@ -96,6 +96,8 @@ export interface LayoutOpts {
     | 'users'
     | 'trading'
     | 'rooms'
+    | 'organizers'
+    | 'hosted-tournaments'
     | 'referrals'
     | 'learning'
     | 'academy'
@@ -120,6 +122,18 @@ const NAV_ITEMS = [
   { key: 'users', label: 'Users', href: '/admin/users', icon: '◐' },
   { key: 'trading', label: 'Trading', href: '/admin/trading', icon: '⇄' },
   { key: 'rooms', label: 'Rooms', href: '/admin/rooms', icon: '◌' },
+  {
+    key: 'organizers',
+    label: 'Organizers',
+    href: '/admin/organizers',
+    icon: '♜',
+  },
+  {
+    key: 'hosted-tournaments',
+    label: 'Hosted tournaments',
+    href: '/admin/hosted-tournaments',
+    icon: '♛',
+  },
   { key: 'referrals', label: 'Referrals', href: '/admin/referrals', icon: '↗' },
   { key: 'learning', label: 'Learning', href: '/admin/learning', icon: '◆' },
   {

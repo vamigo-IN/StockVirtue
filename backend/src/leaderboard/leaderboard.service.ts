@@ -95,13 +95,14 @@ export class LeaderboardService implements OnModuleInit, OnModuleDestroy {
     const start = Date.now();
     try {
       const [wallets, users, credits] = await Promise.all([
-        // Deleted and blocked accounts never appear on the leaderboard.
+        // Deleted and blocked accounts never appear on the leaderboard, nor
+        // a hosted tournament's trading accounts (they rank in their own).
         this.prisma.wallet.findMany({
-          where: { user: { status: 'ACTIVE' } },
+          where: { user: { status: 'ACTIVE', accountOfId: null } },
           select: { userId: true },
         }),
         this.prisma.user.findMany({
-          where: { status: 'ACTIVE' },
+          where: { status: 'ACTIVE', accountOfId: null },
           select: { id: true, displayName: true },
         }),
         this.prisma.walletCredit.groupBy({
