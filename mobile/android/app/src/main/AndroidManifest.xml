@@ -11,13 +11,18 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Android 13+ runtime permission for showing notifications (FCM + local). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- The app never reads the advertising ID, ads included: they are
-         non-personalised by default, and the ads SDK works without it.
-         Firebase Analytics and the ads SDK would add these permissions to
-         the merged manifest; strip them (DPDP Act 2023: collect only what
-         the purpose needs). Personalised ads would need AD_ID back, and the
-         Play Console's advertising ID and Data safety answers changed. -->
-    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove"/>
+    <!-- Ads read the advertising ID (owner, 9 Dec 2026: personalised ads;
+         Play Console's advertising ID declaration says "Yes", for
+         advertising). Without it Android 13+ hands the ads SDK zeros.
+         Personalised only while the admin's App ads page offers them and
+         the person hasn't turned them off (Privacy), and only as the
+         phone's own ad settings allow; Analytics never uses the ID (see
+         the meta-data below). -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>
+    <!-- These are for Android's Privacy Sandbox (AdServices: Topics,
+         Attribution Reporting), which Google retired in October 2025. The
+         ads SDK would add them to the merged manifest; the advertising ID
+         above is all ads need, so keep them out. -->
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove"/>
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove"/>
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_TOPICS" tools:node="remove"/>

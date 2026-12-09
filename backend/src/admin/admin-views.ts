@@ -2264,7 +2264,7 @@ export function adsBody(o: AdsPageOpts): string {
       <p class="text-xs text-zinc-500 mb-3">Google AdMob: banner, native advanced and rewarded ads. Switch ads on once the ad units below are filled in.</p>
       ${check('enabled', s.enabled, 'Show ads', 'Master switch. While off, no ad shows anywhere and Academy bonuses are claimed without an ad.')}
       ${check('testMode', s.testMode, 'Test ads', 'Show Google’s demo ads instead of yours (debug builds always do). Never click your own real ads: AdMob suspends accounts for it.')}
-      ${check('personalised', s.personalised, 'Personalised ads', 'Off: non-personalised ads only. Before switching on, add advertising to the privacy notice, update Play’s Data safety form, and let the app read the advertising ID (a change in the app build). People in the EEA and UK are asked by Google’s consent form either way.')}
+      ${check('personalised', s.personalised, 'Personalised ads', 'On: personalised ads for everyone who hasn’t turned them off in the app (Profile › Privacy › Personalised ads). Only app 1.6.0 and later can read the advertising ID; older versions get non-personalised ads either way. Off: non-personalised ads only. Keep the privacy notice and Play’s Data safety form (advertising ID, used for advertising) matching. People in the EEA and UK are asked by Google’s consent form either way.')}
       <div class="flex items-center gap-3 pt-3">
         <label for="maxRating" class="text-sm font-medium">Maximum ad content rating</label>
         <select id="maxRating" name="maxRating" class="${INPUT} w-56${flag('maxRating')}">${ratingOptions}</select>

@@ -10,6 +10,7 @@ import '../widgets/consent_box.dart';
 import 'delete_account_screen.dart';
 import '../../ads/ads_providers.dart';
 import '../../ads/ads_sdk.dart';
+import '../../ads/personalised_ads.dart';
 
 String _day(BuildContext context, DateTime? d) => d == null
     ? '—'
@@ -73,6 +74,7 @@ class PrivacyScreen extends ConsumerWidget {
               ),
               const _Section('Your choices'),
               _AnalyticsSwitch(allowed: s.analytics),
+              const _PersonalisedAdsSwitch(),
               const _AdChoicesTile(),
               const _Section('Your data'),
               const _DownloadTile(),
@@ -207,6 +209,33 @@ class _AnalyticsSwitchState extends ConsumerState<_AnalyticsSwitch> {
       subtitle:
           'Share which screens you use (Google Analytics for Firebase). Never your trades or identity.',
       trailing: Switch(value: _on, onChanged: _busy ? null : _set),
+    );
+  }
+}
+
+/// Personalised ads, while the app shows ads and the admin offers them:
+/// on unless the person turns them off, on this phone (personalised_ads.dart).
+class _PersonalisedAdsSwitch extends ConsumerWidget {
+  const _PersonalisedAdsSwitch();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final offered = ref.watch(
+      adsProvider.select((s) => s.ready && s.config.personalised),
+    );
+    if (!offered) return const SizedBox.shrink();
+    final allowed = ref.watch(personalisedAdsProvider).value;
+    return _Tile(
+      icon: Icons.tune_rounded,
+      title: 'Personalised ads',
+      subtitle:
+          'Ads picked for your interests, using this phone’s advertising ID (Google AdMob). Off: ads based on the screen only. You can also reset or delete the ID in your phone’s settings.',
+      trailing: Switch(
+        value: allowed ?? false,
+        onChanged: allowed == null
+            ? null
+            : (v) => ref.read(personalisedAdsProvider.notifier).set(v),
+      ),
     );
   }
 }
