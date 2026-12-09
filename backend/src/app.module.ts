@@ -37,6 +37,7 @@ import { ReferralsModule } from './referrals/referrals.module';
 import { AchievementsModule } from './achievements/achievements.module';
 import { LearnModule } from './learn/learn.module';
 import { AppAdsModule } from './app-ads/app-ads.module';
+import { AnnouncementsModule } from './announcements/announcements.module';
 import { AdminModule } from './admin/admin.module';
 import { SiteModule } from './site/site.module';
 import { MonitoringModule } from './monitoring/monitoring.module';
@@ -92,6 +93,8 @@ import { NoticeGateModule } from './privacy/notice-gate.module';
     LearnModule,
     // AdMob in the app: ad settings, rewarded-ad tickets, SSV callback.
     AppAdsModule,
+    // Public announcements in the app's Home banner.
+    AnnouncementsModule,
     AdminModule,
     SiteModule,
     MonitoringModule,

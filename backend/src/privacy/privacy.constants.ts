@@ -93,9 +93,9 @@ export const RECIPIENTS: readonly { name: string; data: string }[] = [
     data: 'The app loads company logos and charts from them; they see your IP address and the symbols shown.',
   },
   {
-    // The app's ads (8 Dec 2026). The SDK starts only once ads are switched
-    // on in the admin console: update the notice before that.
+    // The app's ads (8 Dec 2026; personalised from app 1.6.0, 9 Dec 2026).
+    // The SDK starts only once ads are switched on in the admin console.
     name: 'Google AdMob',
-    data: 'When the app shows ads: your device and app details and IP address, and your advertising ID only if you allow it, to show and measure ads. For a rewarded ad, a one-time code that confirms you watched it. Never your name, email, trades or balance.',
+    data: 'When the app shows ads: your device and app details, IP address and your phone’s advertising ID, to show, personalise and measure ads. Turn personalised ads off in the app (Profile › Privacy), or reset or delete the advertising ID in your phone’s settings. For a rewarded ad, a one-time code that confirms you watched it. Never your name, email, trades or balance.',
   },
 ];

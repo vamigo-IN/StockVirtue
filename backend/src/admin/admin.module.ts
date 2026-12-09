@@ -1,6 +1,7 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { AchievementsModule } from '../achievements/achievements.module';
+import { AnnouncementsModule } from '../announcements/announcements.module';
 import { AppAdsModule } from '../app-ads/app-ads.module';
 import { LearnModule } from '../learn/learn.module';
 import { MarketModule } from '../market/market.module';
@@ -22,6 +23,7 @@ import { AdminUsersService } from './admin-users.service';
 import { AcademyAdminController } from './academy-admin.controller';
 import { AccountsAdminController } from './accounts-admin.controller';
 import { AdminController } from './admin.controller';
+import { AnnouncementsAdminController } from './announcements-admin.controller';
 
 @Module({
   imports: [
@@ -33,6 +35,8 @@ import { AdminController } from './admin.controller';
     AchievementsModule,
     // The App ads page: AdMob settings, the rewarded-ad callback's health.
     AppAdsModule,
+    // The Announcements page: public notices in the app's Home banner.
+    AnnouncementsModule,
     SiteModule,
     NotificationsModule,
     PnlModule,
@@ -49,6 +53,7 @@ import { AdminController } from './admin.controller';
     AdminController,
     AcademyAdminController,
     AccountsAdminController,
+    AnnouncementsAdminController,
   ],
   providers: [
     AdminAuditService,
