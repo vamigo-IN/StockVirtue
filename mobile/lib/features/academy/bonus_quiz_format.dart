@@ -16,15 +16,15 @@ String quizDuration(int ms) {
   return r == 0 ? '$m min' : '$m min ${r.toString().padLeft(2, '0')} s';
 }
 
-/// Time left: 2 d 4 h · 3 h 12 min · 12:05 · 0:42
+/// Time left, to the second: 2 d 04:12:05 · 3:12:05 · 12:05 · 0:42
 String countdownText(Duration left) {
   if (left.isNegative) return '0:00';
-  if (left.inDays >= 1) return '${left.inDays} d ${left.inHours % 24} h';
-  if (left.inHours >= 1) {
-    return '${left.inHours} h ${left.inMinutes % 60} min';
-  }
-  final s = left.inSeconds % 60;
-  return '${left.inMinutes}:${s.toString().padLeft(2, '0')}';
+  String two(int n) => n.toString().padLeft(2, '0');
+  final s = two(left.inSeconds % 60);
+  if (left.inHours < 1) return '${left.inMinutes}:$s';
+  final m = two(left.inMinutes % 60);
+  if (left.inDays < 1) return '${left.inHours}:$m:$s';
+  return '${left.inDays} d ${two(left.inHours % 24)}:$m:$s';
 }
 
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
