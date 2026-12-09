@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/trading_account.dart';
 import '../../data/api_client.dart';
 import '../../data/models/analytics.dart';
 
@@ -33,7 +34,9 @@ class AnalyticsRepository {
   }
 }
 
+/// Rebuilt when the trading account changes, so the analytics reload.
 final analyticsRepositoryProvider = Provider<AnalyticsRepository>((ref) {
+  ref.watch(tradingAccountIdProvider);
   return AnalyticsRepository(ref.watch(apiClientProvider).dio);
 });
 

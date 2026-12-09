@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/trading_account.dart';
 import '../../data/api_client.dart';
 import '../../data/models/order.dart';
 
@@ -220,10 +221,18 @@ class OrdersRepository {
   /// The fills in [start, end), oldest first, from the trade export
   /// (`GET /orders/export?format=json`), which every server version has. Its
   /// `to` is inclusive, so it asks up to a millisecond before [end] (fill
-  /// times are kept to the millisecond).
-  Future<List<OrderRecord>> filledBetween(DateTime start, DateTime end) async {
+  /// times are kept to the millisecond). [ownAccount] reads the person's
+  /// own account even while they trade in a tournament's.
+  Future<List<OrderRecord>> filledBetween(
+    DateTime start,
+    DateTime end, {
+    bool ownAccount = false,
+  }) async {
     final res = await _dio.get<List<dynamic>>(
       '/orders/export',
+      options: ownAccount
+          ? Options(headers: {tradingAccountHeader: 'main'})
+          : null,
       queryParameters: {
         'format': 'json',
         'from': start.toUtc().toIso8601String(),
@@ -277,6 +286,8 @@ class OrdersRepository {
   }
 }
 
+/// Rebuilt when the trading account changes, so the orders reload.
 final ordersRepositoryProvider = Provider<OrdersRepository>((ref) {
+  ref.watch(tradingAccountIdProvider);
   return OrdersRepository(ref.watch(apiClientProvider).dio);
 });

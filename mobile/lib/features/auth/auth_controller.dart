@@ -11,6 +11,7 @@ import '../../core/firebase_init.dart';
 import '../../core/local_data.dart';
 import '../../core/notice_events.dart';
 import '../../core/secure_storage.dart';
+import '../../core/trading_account.dart';
 import '../../data/auth_storage.dart';
 import '../../data/models/user.dart';
 import '../bookmarks/bookmarks_storage.dart';
@@ -643,7 +644,9 @@ class AuthController extends AsyncNotifier<AppUser?> {
     ref
       ..invalidate(bookmarksProvider)
       ..invalidate(recentlyViewedProvider)
-      ..invalidate(tradeNotesProvider);
+      ..invalidate(tradeNotesProvider)
+      // Back to a person's own account for whoever signs in next.
+      ..invalidate(tradingAccountProvider);
     await Analytics.instance.setCollection(false);
     consentGiven = false;
     analyticsConsent = false;

@@ -9,6 +9,7 @@ import '../../../data/models/user.dart';
 import '../../orders/screens/orders_screen.dart';
 import '../../portfolio/screens/portfolio_screen.dart';
 import '../../rooms/screens/rooms_landing_screen.dart';
+import '../../tournaments/widgets/tournament_account_strip.dart';
 import 'home_tab.dart';
 
 /// 0 = Home, 1 = Portfolio, 2 = Orders, 3 = Rooms.
@@ -62,7 +63,12 @@ class ShellScreen extends ConsumerWidget {
       },
       child: Scaffold(
         body: IndexedStack(index: index, children: tabs),
-      bottomNavigationBar: NavigationBar(
+      // A strip above the navigation while trading in a tournament account.
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const TournamentAccountStrip(),
+          NavigationBar(
         selectedIndex: index,
         onDestinationSelected: (i) {
           HapticFeedback.selectionClick();
@@ -89,6 +95,8 @@ class ShellScreen extends ConsumerWidget {
             icon: Icon(Icons.emoji_events_outlined),
             selectedIcon: Icon(Icons.emoji_events_rounded),
             label: 'Rooms',
+          ),
+        ],
           ),
         ],
         ),

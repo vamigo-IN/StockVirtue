@@ -14,6 +14,7 @@ import '../../../core/market_hours.dart';
 import '../../../core/money_format.dart';
 import '../../../core/pnl.dart';
 import '../../../core/preferences.dart';
+import '../../../core/trading_account.dart';
 import '../../../data/models/order.dart';
 import '../../../data/models/tick.dart';
 import '../../../widgets/fno_badge.dart';
@@ -593,6 +594,8 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     final price = _orderPrice(livePrice);
     final maxQty = _maxQty(price);
     final accent = _isBuy ? m.up : m.down;
+    // Trading in a hosted tournament: the order goes to its account.
+    final account = ref.watch(tradingAccountProvider);
 
     final notional = price * _qty;
     final fees = _fees(notional);
@@ -648,6 +651,10 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
                 : null,
             badge: widget.contract.isFuture ? 'FUT · MARGIN' : null,
           ),
+          if (account != null) ...[
+            const SizedBox(height: 12),
+            _AccountLine(name: account.name),
+          ],
           const SizedBox(height: 18),
           _FieldLabel(_isDerivative ? 'Product' : 'Product'),
           SegmentedButton<OrderProduct>(
@@ -1239,6 +1246,47 @@ class _CostCard extends StatelessWidget {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Which account the order goes to, while trading in a hosted tournament.
+class _AccountLine extends StatelessWidget {
+  const _AccountLine({required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.emoji_events_rounded,
+            size: 16,
+            color: scheme.onPrimaryContainer,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Account: $name',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: scheme.onPrimaryContainer,
+              ),
+            ),
+          ),
         ],
       ),
     );

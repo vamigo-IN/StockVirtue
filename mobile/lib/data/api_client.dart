@@ -7,6 +7,7 @@ import 'package:pretty_dio_logger/pretty_dio_logger.dart';
 
 import '../core/config.dart';
 import '../core/notice_events.dart';
+import '../core/trading_account.dart';
 import 'auth_storage.dart';
 import 'models/tokens.dart';
 
@@ -59,6 +60,14 @@ final apiClientProvider = Provider<ApiClient>((ref) {
           }
           options.headers['Authorization'] = 'Bearer $access';
         }
+        // Orders, portfolio and wallet calls act on the tournament account
+        // the person is trading in, unless the caller picked one itself.
+        final account = ref.read(tradingAccountIdProvider);
+        if (account != null &&
+            isTradingPath(options.path) &&
+            !options.headers.containsKey(tradingAccountHeader)) {
+          options.headers[tradingAccountHeader] = account;
+        }
         handler.next(options);
       },
       onError: (error, handler) async {
@@ -100,6 +109,17 @@ final apiClientProvider = Provider<ApiClient>((ref) {
           error.response?.data,
         );
         if (notice != null) reportNoticeRequired(notice);
+        // The tournament account is gone (they left, or the organizer
+        // removed them): back to their own account. The error still reaches
+        // the caller, whose screen reloads on the switch.
+        final sentAccount =
+            error.requestOptions.headers[tradingAccountHeader] as String?;
+        if (sentAccount != null &&
+            sentAccount != 'main' &&
+            error.response?.statusCode == 403 &&
+            errorBodyCode(error.response?.data) == tournamentAccountGone) {
+          ref.read(tradingAccountProvider.notifier).leaveIf(sentAccount);
+        }
         handler.next(error);
       },
     ),

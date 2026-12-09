@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../data/models/tournament.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../../academy/bonus_quiz_models.dart';
 import '../../academy/screens/bonus_quiz_screen.dart';
+import '../../tournaments/screens/tournament_detail_screen.dart';
 import '../notifications_provider.dart';
 import '../../../widgets/ui/skeletons.dart';
 import '../trade_summary.dart';
@@ -151,6 +153,10 @@ class _NotificationTile extends StatelessWidget {
         : null;
     // A bonus quiz's prize note opens the quiz (its results).
     final quizId = summary == null ? bonusQuizIdOf(notification.data) : null;
+    // A hosted tournament's note (or a fill in its account) opens it.
+    final tournamentId = summary == null && quizId == null
+        ? tournamentIdOf(notification.data)
+        : null;
     // Ink, not Container: the tap ripple shows over the tile's background.
     final tile = Ink(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -230,7 +236,7 @@ class _NotificationTile extends StatelessWidget {
               ],
             ),
           ),
-          if (summary != null || quizId != null)
+          if (summary != null || quizId != null || tournamentId != null)
             Padding(
               padding: const EdgeInsets.only(left: 6, top: 8),
               child: Icon(
@@ -242,14 +248,18 @@ class _NotificationTile extends StatelessWidget {
         ],
       ),
     );
-    if (summary == null && quizId == null) return tile;
+    if (summary == null && quizId == null && tournamentId == null) {
+      return tile;
+    }
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => summary != null
               ? TradeSummaryScreen(note: summary)
-              : BonusQuizScreen(quizId: quizId!),
+              : quizId != null
+                  ? BonusQuizScreen(quizId: quizId)
+                  : TournamentDetailScreen(id: tournamentId!),
         ),
       ),
       child: tile,

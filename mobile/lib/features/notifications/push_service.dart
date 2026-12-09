@@ -9,11 +9,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/navigation.dart';
 import '../../core/preferences.dart';
+import '../../data/models/tournament.dart';
 import '../academy/bonus_quiz_models.dart';
 import '../academy/screens/bonus_quiz_screen.dart';
 import '../auth/auth_controller.dart';
 import '../news/screens/news_reader_screen.dart';
 import '../ticks/ticks_providers.dart';
+import '../tournaments/screens/tournament_detail_screen.dart';
 import 'notifications_provider.dart';
 import 'notifications_repository.dart';
 import 'screens/trade_summary_screen.dart';
@@ -267,6 +269,21 @@ void _openQuiz(String quizId) {
   }
 }
 
+/// Opens the tournament of a tapped tournament push, like [_openNews].
+void _openTournament(String id) {
+  void go() {
+    rootNavigatorKey.currentState?.push(
+      MaterialPageRoute(builder: (_) => TournamentDetailScreen(id: id)),
+    );
+  }
+
+  if (rootNavigatorKey.currentState == null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => go());
+  } else {
+    go();
+  }
+}
+
 /// Wires push end-to-end while a user is signed in and has accepted the
 /// current privacy notice (until then the server refuses the device token,
 /// under the app notice gate, and the app is behind the notice screen; it
@@ -324,6 +341,11 @@ final pushLifecycleProvider = Provider<void>((ref) {
         _openQuiz(quiz);
         return;
       }
+      final tournament = tournamentIdOf(initial?.data);
+      if (tournament != null) {
+        _openTournament(tournament);
+        return;
+      }
     } catch (_) {}
     final local = await push.launchedFromNews();
     if (local != null) _openNews(local);
@@ -368,6 +390,8 @@ final pushLifecycleProvider = Provider<void>((ref) {
         if (summary != null) _openSummary(summary);
         final quiz = _quizFromData(message.data);
         if (quiz != null) _openQuiz(quiz);
+        final tournament = tournamentIdOf(message.data);
+        if (tournament != null) _openTournament(tournament);
       }));
     } catch (_) {}
     // Realtime server notifications over the app's Socket.IO connection.

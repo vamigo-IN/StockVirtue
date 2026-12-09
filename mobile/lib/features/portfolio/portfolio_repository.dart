@@ -3,14 +3,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/pnl.dart';
 import '../../core/response_cache.dart';
+import '../../core/trading_account.dart';
 import '../../data/api_client.dart';
 import '../../data/models/portfolio.dart';
 import '../../data/models/portfolio_history.dart';
 
 class PortfolioRepository {
-  PortfolioRepository(this._dio, this._cache);
+  PortfolioRepository(this._dio, this._cache, {String? tournamentId})
+      : _suffix = accountCacheSuffix(tournamentId);
   final Dio _dio;
   final ResponseCache _cache;
+
+  /// Keeps a tournament account's cached copies apart from the person's own.
+  final String _suffix;
 
   /// Always returns the freshest portfolio snapshot we can produce. If the
   /// live `/portfolio` fetch fails (offline, DNS, backend down) we fall
@@ -18,7 +23,7 @@ class PortfolioRepository {
   Future<PortfolioSnapshot> get() async {
     return withCache<PortfolioSnapshot>(
       cache: _cache,
-      key: 'portfolio',
+      key: 'portfolio$_suffix',
       fetch: () async {
         final res = await _dio.get<Map<String, dynamic>>('/portfolio');
         return PortfolioSnapshot.fromJson(res.data!);
@@ -35,7 +40,7 @@ class PortfolioRepository {
   Future<PortfolioHistory> getHistory({int days = 90}) async {
     return withCache<PortfolioHistory>(
       cache: _cache,
-      key: 'portfolio.history.$days',
+      key: 'portfolio.history.$days$_suffix',
       fetch: () async {
         final res = await _dio.get<Map<String, dynamic>>(
           '/portfolio/history',
@@ -66,10 +71,12 @@ class PortfolioRepository {
   }
 }
 
+/// Rebuilt when the trading account changes, so the portfolio reloads.
 final portfolioRepositoryProvider = Provider<PortfolioRepository>((ref) {
   return PortfolioRepository(
     ref.watch(apiClientProvider).dio,
     ref.watch(responseCacheProvider),
+    tournamentId: ref.watch(tradingAccountIdProvider),
   );
 });
 
