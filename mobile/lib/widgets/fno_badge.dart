@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/company_names.dart';
+
 const _callColor = Color(0xFF22C55E);
 const _putColor = Color(0xFFEF4444);
 const _futColor = Color(0xFF8B5CF6);
@@ -76,20 +78,61 @@ final _bseMonthlyFuture = RegExp('^$_name(\\d{2})${_month}FUT\$');
 /// reading whose year can't be a live contract's is passed over. Anything it
 /// can't read (cash scrips) comes back unchanged.
 String prettyContract(String tradingsymbol, {String? exchange}) {
+  final parts = splitContract(tradingsymbol, exchange: exchange);
+  return parts == null
+      ? tradingsymbol
+      : '${parts.underlying} ${parts.contract}';
+}
+
+/// A contract's tradingsymbol read into what it's on and the contract itself,
+/// by the rules of [prettyContract]: "FORCEMOT29DEC26FUT" → (underlying:
+/// "FORCEMOT", contract: "29 Dec FUT"). Null for anything it can't read.
+({String underlying, String contract})? splitContract(
+  String tradingsymbol, {
+  String? exchange,
+}) {
   final s = tradingsymbol.toUpperCase();
   final ex = exchange?.toUpperCase();
   if (ex != 'BFO') {
-    final named = _dayFirst(s, checkYear: ex == null);
-    if (named != null) return named;
+    final parts = _dayFirst(s, checkYear: ex == null);
+    if (parts != null) return parts;
   }
   if (ex == null || ex == 'BFO') {
-    final named = _bse(s);
-    if (named != null) return named;
+    final parts = _bse(s);
+    if (parts != null) return parts;
   }
-  return tradingsymbol;
+  return null;
 }
 
-String? _dayFirst(String s, {required bool checkYear}) {
+/// A contract by the name people know it by: its company, index or
+/// commodity, and the contract. "FORCEMOT29DEC26FUT" → (name: "Force
+/// Motors", contract: "29 Dec FUT"); "NIFTY30DEC2526000CE" → (name: "Nifty
+/// 50", contract: "30 Dec 26000 CE"); "GOLDM04DEC26FUT" on MCX → (name:
+/// "Gold Mini", contract: "04 Dec FUT"). An underlying with no known name
+/// keeps its ticker; on a commodity exchange, company names aren't looked
+/// up, so a commodity code can't take a listed company's name. Null when
+/// [tradingsymbol] isn't a contract.
+({String name, String contract})? contractName(
+  String tradingsymbol, {
+  String? exchange,
+}) {
+  final parts = splitContract(tradingsymbol, exchange: exchange);
+  if (parts == null) return null;
+  final ex = exchange?.toUpperCase();
+  final onCommodity = ex != null && isCommodityExchange(ex);
+  final commodity = ex == null || onCommodity
+      ? commodityLabelFor(parts.underlying)
+      : null;
+  return (
+    name: commodity ??
+        (onCommodity ? parts.underlying : companyNameFor(parts.underlying)),
+    contract: parts.contract,
+  );
+}
+
+typedef _Parts = ({String underlying, String contract});
+
+_Parts? _dayFirst(String s, {required bool checkYear}) {
   // Guessing the exchange: a live contract expires within a few years.
   bool plausible(String yy) {
     if (!checkYear) return true;
@@ -100,31 +143,45 @@ String? _dayFirst(String s, {required bool checkYear}) {
 
   final opt = _dayFirstOption.firstMatch(s);
   if (opt != null && plausible(opt.group(4)!)) {
-    return '${opt.group(1)} ${opt.group(2)} ${_monthNames[opt.group(3)]} '
-        '${opt.group(5)} ${opt.group(6)}';
+    return (
+      underlying: opt.group(1)!,
+      contract: '${opt.group(2)} ${_monthNames[opt.group(3)]} '
+          '${opt.group(5)} ${opt.group(6)}',
+    );
   }
   final fut = _dayFirstFuture.firstMatch(s);
   if (fut != null && plausible(fut.group(4)!)) {
-    return '${fut.group(1)} ${fut.group(2)} ${_monthNames[fut.group(3)]} FUT';
+    return (
+      underlying: fut.group(1)!,
+      contract: '${fut.group(2)} ${_monthNames[fut.group(3)]} FUT',
+    );
   }
   return null;
 }
 
-String? _bse(String s) {
+_Parts? _bse(String s) {
   final weekly = _bseWeekly.firstMatch(s);
   if (weekly != null) {
-    return '${weekly.group(1)} ${weekly.group(4)} '
-        '${_bseMonthCodes[weekly.group(3)]} ${weekly.group(5)} '
-        '${weekly.group(6)}';
+    return (
+      underlying: weekly.group(1)!,
+      contract: '${weekly.group(4)} ${_bseMonthCodes[weekly.group(3)]} '
+          '${weekly.group(5)} ${weekly.group(6)}',
+    );
   }
   final monthly = _bseMonthlyOption.firstMatch(s);
   if (monthly != null) {
-    return '${monthly.group(1)} ${_monthNames[monthly.group(3)]} '
-        '${monthly.group(4)} ${monthly.group(5)}';
+    return (
+      underlying: monthly.group(1)!,
+      contract: '${_monthNames[monthly.group(3)]} '
+          '${monthly.group(4)} ${monthly.group(5)}',
+    );
   }
   final fut = _bseMonthlyFuture.firstMatch(s);
   if (fut != null) {
-    return '${fut.group(1)} ${_monthNames[fut.group(3)]} FUT';
+    return (
+      underlying: fut.group(1)!,
+      contract: '${_monthNames[fut.group(3)]} FUT',
+    );
   }
   return null;
 }

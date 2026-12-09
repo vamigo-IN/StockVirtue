@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/company_names.dart';
 import '../../../data/models/tick.dart';
+import '../../../widgets/fno_badge.dart';
 import '../../../widgets/price_flash.dart';
 import '../../../widgets/ui/market_widgets.dart';
 import '../../../widgets/ui/stock_logo.dart';
@@ -61,7 +62,18 @@ class _BookmarkCard extends ConsumerWidget {
       latestTicksProvider.select<Tick?>((m) => m[entry.key]),
     );
     final scheme = Theme.of(context).colorScheme;
-    final name = companyNameFor(entry.symbol);
+    // A contract by its readable name ("FORCEMOT 29 Dec FUT"), with its
+    // underlying's logo: one saved from the option chain or the F&O lists
+    // has the contract's own code as its symbol.
+    final contract = isFnoExchange(entry.exchange);
+    final name = contract
+        ? prettyContract(entry.tradingsymbol, exchange: entry.exchange)
+        : companyNameFor(entry.symbol);
+    final ticker = contract
+        ? splitContract(entry.tradingsymbol, exchange: entry.exchange)
+                ?.underlying ??
+            entry.symbol
+        : entry.symbol;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () => Navigator.of(context).push(
@@ -91,7 +103,7 @@ class _BookmarkCard extends ConsumerWidget {
             Row(
               children: [
                 StockLogo(
-                  symbol: entry.symbol,
+                  symbol: ticker,
                   exchange: entry.exchange,
                   size: 28,
                 ),
@@ -128,7 +140,7 @@ class _BookmarkCard extends ConsumerWidget {
               child: Text(
                 tick?.ltp != null
                     ? '₹${tick!.ltp.toStringAsFixed(2)}'
-                    : entry.symbol,
+                    : ticker,
                 style: TextStyle(
                   fontSize: tick?.ltp != null ? 14 : 11,
                   fontWeight: FontWeight.w700,
