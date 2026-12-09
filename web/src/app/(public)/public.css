@@ -23,6 +23,9 @@
 @source not "../../components/ui";
 @source not "../../components/newswire";
 @source not "../../portal";
+@source not "../organizer";
+@source not "../../components/organizer";
+@source not "../../organizer";
 
 /* No reader dark mode in v1: an OS dark setting never fires dark: utilities. */
 @custom-variant dark (&:where(.dark, .dark *));

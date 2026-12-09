@@ -1,0 +1,111 @@
+/* The organizer pages (/organizer, /organizer/apply): the steps and the
+   cards on the site's mint ground, and the apply form's paired fields. */
+
+.ctaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.block + .block {
+  margin-top: 48px;
+}
+
+/* Cards in a wrapping grid: one column on phones, up to four wide. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+  gap: 12px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  min-width: 0;
+  padding: 16px 18px 20px;
+  border: 1px solid var(--sv-rule);
+  border-radius: var(--sv-r-md);
+  background: var(--sv-surface);
+}
+
+.card > p {
+  margin: 6px 0 0;
+}
+
+.num {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--sv-green-700);
+}
+
+/* Two short fields side by side from 640 px. */
+.pair {
+  display: grid;
+  gap: 16px;
+}
+
+@media (min-width: 640px) {
+  .pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.code {
+  font-family: var(--font-mono);
+  letter-spacing: 0.3em;
+}
+
+/* The apply page's "What happens next" list. */
+.next {
+  display: grid;
+  gap: 14px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: next;
+}
+
+.next > li {
+  position: relative;
+  padding-left: 34px;
+  counter-increment: next;
+}
+
+.next > li::before {
+  content: counter(next);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--sv-green-050);
+  color: var(--sv-green-900);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.textButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.textButton:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

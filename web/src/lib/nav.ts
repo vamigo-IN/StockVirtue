@@ -232,6 +232,7 @@ export const FOOTER_LINKS: readonly { key: FooterColumnKey; title: string; links
     links: [
       { href: '/about', label: 'About us' },
       { href: '/contact', label: 'Contact' },
+      { href: '/organizer', label: 'Host a competition' },
     ],
   },
   {
