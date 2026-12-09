@@ -118,6 +118,13 @@ class _RecentCard extends ConsumerWidget {
         ? prettyContract(entry.tradingsymbol, exchange: entry.exchange)
         : companyNameFor(entry.symbol);
     final kind = contract ? fnoKind(entry.tradingsymbol) : null;
+    // A contract shows its underlying's logo; one opened from the option
+    // chain or the F&O lists has the contract's own code as its symbol.
+    final logoTicker = contract
+        ? splitContract(entry.tradingsymbol, exchange: entry.exchange)
+                ?.underlying ??
+            entry.symbol
+        : entry.symbol;
     // The live tick when one is flowing, else the quote.
     final ltp = tick?.ltp ?? quote?.ltp;
     final close = (tick?.close ?? 0) > 0 ? tick!.close : quote?.close;
@@ -161,7 +168,7 @@ class _RecentCard extends ConsumerWidget {
               Row(
                 children: [
                   StockLogo(
-                    symbol: entry.symbol,
+                    symbol: logoTicker,
                     exchange: entry.exchange,
                     size: 28,
                   ),

@@ -97,13 +97,33 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
       _quoteRaw?['hasFutures'] == true ||
       _snapshot?['hasFutures'] == true;
 
-  /// Header / app-bar name: company name for cash equity, a readable contract
-  /// ("Gold Mini · 04 Dec FUT") for derivatives and commodities.
+  /// Header / app-bar name: company name for cash equity; for derivatives and
+  /// commodities, what the contract is on and the contract ("Force Motors ·
+  /// 29 Dec FUT", "Nifty 50 · 30 Dec 26000 CE", "Gold Mini · 04 Dec FUT").
   String get _displayName {
+    if (_isEquityExchange) return companyNameFor(widget.symbol);
+    final named = contractName(_tradingsymbol, exchange: _exchange);
+    if (named != null) return '${named.name} · ${named.contract}';
+    return _ticketName;
+  }
+
+  /// The trade ticket's name, on one line: shorter for a contract
+  /// ("FORCEMOT 29 Dec FUT"), so a long company name can't push the expiry
+  /// and strike out of sight.
+  String get _ticketName {
     if (_isEquityExchange) return companyNameFor(widget.symbol);
     final label = commodityLabelFor(widget.symbol);
     final contract = prettyContract(_tradingsymbol, exchange: _exchange);
     return label != null ? '$label · ${contract.replaceFirst(widget.symbol.toUpperCase(), '').trim()}' : contract;
+  }
+
+  /// The ticker behind the logo and the code under the name: for a contract
+  /// its underlying ("FORCEMOT"), as the option chain and the F&O lists open
+  /// a contract by its own symbol ("FORCEMOT29DEC26FUT").
+  String get _ticker {
+    if (_isEquityExchange) return widget.symbol;
+    return splitContract(_tradingsymbol, exchange: _exchange)?.underlying ??
+        widget.symbol;
   }
 
   // Mutable so the NSE ↔ BSE toggle in the header can swap us to the
@@ -344,7 +364,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
               ?.toInt() ??
           1,
       contract: contract,
-      displayName: _displayName,
+      displayName: _ticketName,
       product: exitProduct,
       lockProduct: exitProduct != null,
       initialType: type,
@@ -497,7 +517,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
                 _PriceHeader(
                   name: _displayName,
                   inFno: _isEquityExchange && _inFno,
-                  ticker: widget.symbol,
+                  ticker: _ticker,
                   tradingsymbol: _tradingsymbol,
                   exchange: _exchange,
                   livePrice: livePrice,
@@ -670,9 +690,11 @@ class _PriceHeader extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     final m = context.market;
-    // Show the ticker stem only when it differs from the friendly name so we
-    // don't print "RELIANCE  •  RELIANCE  •  RELIANCE-EQ".
-    final showTickerStem = ticker.toUpperCase() != name.toUpperCase();
+    // Show the ticker stem only when it differs from the friendly name and
+    // from the tradingsymbol, so we don't print "RELIANCE  •  RELIANCE  •
+    // RELIANCE-EQ" or the same code twice (BSE scrips).
+    final showTickerStem = ticker.toUpperCase() != name.toUpperCase() &&
+        ticker.toUpperCase() != tradingsymbol.toUpperCase();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -686,7 +708,9 @@ class _PriceHeader extends StatelessWidget {
                 children: [
                   Text(
                     name,
-                    maxLines: 2,
+                    // A contract's name ends with its expiry and strike:
+                    // room for a long company name ahead of them.
+                    maxLines: isFnoExchange(exchange) ? 3 : 2,
                     overflow: TextOverflow.ellipsis,
                     style: t.headlineSmall?.copyWith(height: 1.15),
                   ),

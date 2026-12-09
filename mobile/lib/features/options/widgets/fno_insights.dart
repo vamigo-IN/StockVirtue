@@ -1,11 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../widgets/fno_badge.dart';
 import '../../market/market_repository.dart';
 import '../../symbol/screens/symbol_detail_screen.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
+
+/// Movers and OI buildup are all NSE F&O contracts.
+const _exchange = 'NFO';
+
+/// A row's name and the line under it: the company or index the contract is
+/// on ("Force Motors"), then the contract ("29 Dec FUT") ahead of [facts].
+/// A symbol that doesn't read as a contract is shown as it came.
+(String, String) _rowText(String tradingsymbol, List<String> facts) {
+  final named = contractName(tradingsymbol, exchange: _exchange);
+  return (
+    named?.name ?? tradingsymbol,
+    [if (named != null) named.contract, ...facts].join(' · '),
+  );
+}
 
 class _MoverArgs {
   final String type;
@@ -401,6 +416,9 @@ class _MoverRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isUp = percentChange >= 0;
     final color = isUp ? _upColor : _downColor;
+    final (name, detail) = _rowText(tradingsymbol, [
+      if (isOI && opnInterest != 0) 'OI ${_compactNum(opnInterest)}',
+    ]);
     return _TappableContract(
       tradingsymbol: tradingsymbol,
       symboltoken: symboltoken,
@@ -421,7 +439,7 @@ class _MoverRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  tradingsymbol,
+                  name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -429,11 +447,11 @@ class _MoverRow extends StatelessWidget {
                     fontSize: 13,
                   ),
                 ),
-                if (isOI && opnInterest != 0)
+                if (detail.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
-                      'OI ${_compactNum(opnInterest)}',
+                      detail,
                       style: TextStyle(
                         fontSize: 10.5,
                         color: scheme.onSurface.withValues(alpha: 0.55),
@@ -443,6 +461,7 @@ class _MoverRow extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
@@ -487,7 +506,7 @@ class _TappableContract extends StatelessWidget {
             symbol: tradingsymbol,
             tradingsymbol: tradingsymbol,
             symboltoken: symboltoken,
-            exchange: 'NFO',
+            exchange: _exchange,
           ),
         ),
       ),
@@ -535,77 +554,82 @@ class _OIList extends ConsumerWidget {
         return Column(
           children: [
             for (final r in top)
-              _TappableContract(
-                tradingsymbol: r.tradingsymbol,
-                symboltoken: r.symboltoken,
-                child: Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                decoration: BoxDecoration(
-                  color:
-                      scheme.surfaceContainerHighest.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.25),
+              _oiRow(r, scheme),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _oiRow(OIBuildupRow r, ColorScheme scheme) {
+    final (name, detail) = _rowText(r.tradingsymbol, [
+      'LTP ₹${r.ltp.toStringAsFixed(2)}',
+      'OI ${_compactNum(r.opnInterest)}',
+    ]);
+    return _TappableContract(
+      tradingsymbol: r.tradingsymbol,
+      symboltoken: r.symboltoken,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
                   ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            r.tradingsymbol,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              'LTP ₹${r.ltp.toStringAsFixed(2)} · '
-                              'OI ${_compactNum(r.opnInterest)}',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                color:
-                                    scheme.onSurface.withValues(alpha: 0.55),
-                              ),
-                            ),
-                          ),
-                        ],
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      detail,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: scheme.onSurface.withValues(alpha: 0.55),
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: (r.percentChange >= 0 ? _upColor : _downColor)
-                            .withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        '${r.percentChange >= 0 ? '+' : ''}${r.percentChange.toStringAsFixed(2)}%',
-                        style: TextStyle(
-                          color:
-                              r.percentChange >= 0 ? _upColor : _downColor,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 4,
+              ),
+              decoration: BoxDecoration(
+                color: (r.percentChange >= 0 ? _upColor : _downColor)
+                    .withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                '${r.percentChange >= 0 ? '+' : ''}${r.percentChange.toStringAsFixed(2)}%',
+                style: TextStyle(
+                  color: r.percentChange >= 0 ? _upColor : _downColor,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 12,
                 ),
               ),
             ),
           ],
-        );
-      },
+        ),
+      ),
     );
   }
 }
