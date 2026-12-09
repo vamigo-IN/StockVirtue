@@ -78,7 +78,7 @@ class BonusQuizCard extends StatelessWidget {
       'ended' => ('RESULTS SOON', market.warning),
       _ => ('ENDED', muted),
     };
-    final chips = _chips(context);
+    final chips = bonusQuizChips(context, quiz);
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () => Navigator.of(context).push(
@@ -165,98 +165,100 @@ class BonusQuizCard extends StatelessWidget {
       ),
     );
   }
+}
 
-  List<Widget> _chips(BuildContext context) {
-    final market = context.market;
-    final reward = quiz.reward;
-    final me = quiz.me;
-    final out = <Widget>[];
-    if (reward.claimable) {
-      out.add(
-        QuizChip(
-          label: 'Claim ${quizRupees(reward.amount)}',
-          color: market.gold,
-          icon: Icons.redeem_rounded,
-          filled: true,
-        ),
-      );
-    } else if (reward.claimed) {
-      out.add(
-        QuizChip(
-          label: '${quizRupees(reward.amount)} claimed',
-          color: market.up,
-          icon: Icons.check_circle_rounded,
-        ),
-      );
-    } else if (reward.onOffer && !quiz.isOver) {
-      out.add(
-        QuizChip(
-          label: 'Pass: ${quizRupees(reward.amount)}',
-          color: market.gold,
-          icon: Icons.workspace_premium_rounded,
-        ),
-      );
-    }
-    if (quiz.hasPrizes && !quiz.isOver) {
-      final top = quiz.prizes.reduce((a, b) => a > b ? a : b);
-      out.add(
-        QuizChip(
-          label: 'Top 3: up to ${quizRupees(top)}',
-          color: market.violet,
-          icon: Icons.emoji_events_outlined,
-        ),
-      );
-    }
-    final mine = me == null ? null : _standing(context, me);
-    if (mine != null) out.add(mine);
-    return out;
-  }
-
-  Widget? _standing(BuildContext context, MyStanding me) {
-    final market = context.market;
-    final neutral = Theme.of(
-      context,
-    ).colorScheme.onSurface.withValues(alpha: 0.65);
-    final prize = me.prize;
-    final rank = me.rank;
-    if (prize != null && prize > 0 && rank != null) {
-      return QuizChip(
-        label: 'Won ${quizRupees(prize)} · ${ordinal(rank)}',
+/// What [quiz] pays and where this person stands, as chips (the Academy's
+/// quiz cards and the Home banner).
+List<Widget> bonusQuizChips(BuildContext context, BonusQuiz quiz) {
+  final market = context.market;
+  final reward = quiz.reward;
+  final me = quiz.me;
+  final out = <Widget>[];
+  if (reward.claimable) {
+    out.add(
+      QuizChip(
+        label: 'Claim ${quizRupees(reward.amount)}',
         color: market.gold,
-        icon: Icons.emoji_events_rounded,
+        icon: Icons.redeem_rounded,
         filled: true,
-      );
-    }
-    if (me.passed) {
-      return QuizChip(
-        label: rank == null
-            ? 'Passed'
-            : quiz.isLive
-            ? 'Passed · ${ordinal(rank)} now'
-            : 'Passed · ${ordinal(rank)}',
+      ),
+    );
+  } else if (reward.claimed) {
+    out.add(
+      QuizChip(
+        label: '${quizRupees(reward.amount)} claimed',
         color: market.up,
-        icon: Icons.verified_rounded,
-      );
-    }
-    if (!quiz.isLive) return null;
-    if (quiz.openTry != null) {
-      return QuizChip(
-        label: 'Try under way',
-        color: market.warning,
-        icon: Icons.timer_outlined,
-      );
-    }
-    if (me.attempts == 0) return null;
-    return QuizChip(
-      label: me.attemptsLeft == 0
-          ? 'No tries left'
-          : me.attemptsLeft == 1
-          ? '1 try left'
-          : '${me.attemptsLeft} tries left',
-      color: neutral,
-      icon: Icons.replay_rounded,
+        icon: Icons.check_circle_rounded,
+      ),
+    );
+  } else if (reward.onOffer && !quiz.isOver) {
+    out.add(
+      QuizChip(
+        label: 'Pass: ${quizRupees(reward.amount)}',
+        color: market.gold,
+        icon: Icons.workspace_premium_rounded,
+      ),
     );
   }
+  if (quiz.hasPrizes && !quiz.isOver) {
+    final top = quiz.prizes.reduce((a, b) => a > b ? a : b);
+    out.add(
+      QuizChip(
+        label: 'Top 3: up to ${quizRupees(top)}',
+        color: market.violet,
+        icon: Icons.emoji_events_outlined,
+      ),
+    );
+  }
+  final mine = me == null ? null : _standing(context, quiz, me);
+  if (mine != null) out.add(mine);
+  return out;
+}
+
+Widget? _standing(BuildContext context, BonusQuiz quiz, MyStanding me) {
+  final market = context.market;
+  final neutral = Theme.of(
+    context,
+  ).colorScheme.onSurface.withValues(alpha: 0.65);
+  final prize = me.prize;
+  final rank = me.rank;
+  if (prize != null && prize > 0 && rank != null) {
+    return QuizChip(
+      label: 'Won ${quizRupees(prize)} · ${ordinal(rank)}',
+      color: market.gold,
+      icon: Icons.emoji_events_rounded,
+      filled: true,
+    );
+  }
+  if (me.passed) {
+    return QuizChip(
+      label: rank == null
+          ? 'Passed'
+          : quiz.isLive
+          ? 'Passed · ${ordinal(rank)} now'
+          : 'Passed · ${ordinal(rank)}',
+      color: market.up,
+      icon: Icons.verified_rounded,
+    );
+  }
+  if (!quiz.isLive) return null;
+  if (quiz.openTry != null) {
+    return QuizChip(
+      label: 'Try under way',
+      color: market.warning,
+      icon: Icons.timer_outlined,
+    );
+  }
+  if (me.attempts == 0) return null;
+  return QuizChip(
+    label: me.attemptsLeft == 0
+        ? 'No tries left'
+        : me.attemptsLeft == 1
+        ? '1 try left'
+        : '${me.attemptsLeft} tries left',
+    color: neutral,
+    icon: Icons.replay_rounded,
+  );
 }
 
 /// When [quiz] opens or closes, counting down by the server's clock when

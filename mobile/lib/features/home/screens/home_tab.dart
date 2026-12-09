@@ -5,7 +5,10 @@ import '../../../data/models/portfolio.dart';
 import '../../../data/models/user.dart';
 import '../../../core/design/tokens.dart';
 import '../../../widgets/ui/market_widgets.dart';
+import '../../academy/learn_repository.dart';
 import '../../academy/screens/academy_screen.dart';
+import '../../announcements/announcements_repository.dart';
+import '../../announcements/widgets/home_banners.dart';
 import '../../bookmarks/bookmarks_storage.dart';
 import '../../bookmarks/widgets/bookmarks_rail.dart';
 import '../../ipo/ipo_repository.dart';
@@ -112,6 +115,8 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     ref.invalidate(moversProvider);
     ref.invalidate(marketsNewsProvider);
     ref.invalidate(recentQuotesProvider);
+    ref.invalidate(homeAnnouncementsProvider);
+    ref.invalidate(bonusQuizzesProvider);
     await Future.wait([
       ref.read(homeIndicesProvider.future),
       ref.read(homeTrendingProvider.future),
@@ -142,6 +147,9 @@ class _HomeTabState extends ConsumerState<HomeTab> {
           children: [
             // Markets at a glance, right under the search bar.
             HomeAppBar(user: widget.user, bottom: const IndicesStrip()),
+            // Public announcements and the current bonus quiz, under the
+            // indices (nothing when there are none).
+            const HomeBanners(),
             const SizedBox(height: AppSpace.md),
             const PortfolioHeroCard(),
             const SizedBox(height: AppSpace.xs),

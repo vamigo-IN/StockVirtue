@@ -102,6 +102,7 @@ export interface LayoutOpts {
     | 'quizzes'
     | 'messages'
     | 'notifications'
+    | 'announcements'
     | 'ads'
     | 'newsroom'
     | 'monitoring'
@@ -134,6 +135,12 @@ const NAV_ITEMS = [
     label: 'Notifications',
     href: '/admin/notifications',
     icon: '✷',
+  },
+  {
+    key: 'announcements',
+    label: 'Announcements',
+    href: '/admin/announcements',
+    icon: '⚑',
   },
   { key: 'ads', label: 'App ads', href: '/admin/ads', icon: '▣' },
   { key: 'newsroom', label: 'Newsroom', href: '/admin/newsroom', icon: '✎' },
