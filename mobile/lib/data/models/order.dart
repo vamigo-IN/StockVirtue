@@ -75,6 +75,11 @@ class OrderRecord {
   final DateTime createdAt;
   final DateTime? filledAt;
 
+  /// A market sell's answer only: the pending sell orders it cancelled to
+  /// free the shares it sold (a stop-loss, a target). Empty otherwise, and
+  /// from an older server.
+  final List<OrderRecord> cancelledOrders;
+
   const OrderRecord({
     required this.id,
     required this.symbol,
@@ -97,6 +102,7 @@ class OrderRecord {
     required this.rejectReason,
     required this.createdAt,
     required this.filledAt,
+    this.cancelledOrders = const [],
   });
 
   bool get isPending => status == OrderStatus.pending;
@@ -133,5 +139,9 @@ class OrderRecord {
         createdAt:
             DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now(),
         filledAt: DateTime.tryParse(json['filledAt'] as String? ?? ''),
+        cancelledOrders: [
+          for (final o in json['cancelledOrders'] as List? ?? const [])
+            if (o is Map<String, dynamic>) OrderRecord.fromJson(o),
+        ],
       );
 }

@@ -31,6 +31,7 @@ import {
 } from '../common/margin';
 import { paiseToRupees, rupeesToPaise } from '../common/money';
 import { ScripMasterService } from '../market/scrip-master.service';
+import type { Instrument as Listing } from '../market/scrip-master.types';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AchievementsService } from '../achievements/achievements.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -66,7 +67,15 @@ interface PlaceOrderInput {
    *  last price even when the market is closed, instead of queueing it as a
    *  pending after-market order. */
   forceFill?: boolean;
+  /** The system square-off of a position (AutoSquareService): the
+   *  position's token and name. The order books against that position even
+   *  when its symbol no longer names that listing (closeListing). */
+  closing?: { token: string; name: string };
 }
+
+/** A placed order. A MARKET sell also carries the pending sell orders it
+ *  cancelled to free the shares it sold (releaseHeld). */
+export type PlacedOrder = Order & { cancelledOrders?: Order[] };
 
 /** "₹1,234.50" for a log line. */
 const rupeesOf = (paise: bigint) =>
@@ -408,7 +417,7 @@ export class OrdersService {
     });
   }
 
-  async place(input: PlaceOrderInput): Promise<Order> {
+  async place(input: PlaceOrderInput): Promise<PlacedOrder> {
     // Admin kill-switch — halt all new order placement during an incident.
     if (this.featureFlags.tradingHalted()) {
       throw new ServiceUnavailableException(
@@ -418,7 +427,12 @@ export class OrdersService {
     if (input.quantity <= 0) {
       throw new BadRequestException('quantity must be a positive integer');
     }
-    const inst = this.scripMaster.getInstrument(input.symbol, input.exchange);
+    const closing = input.closing
+      ? this.closeListing(input, input.closing)
+      : null;
+    const inst = input.closing
+      ? closing?.inst
+      : this.scripMaster.getInstrument(input.symbol, input.exchange);
     if (!inst) {
       throw new NotFoundException(
         `Symbol "${input.symbol}" not found on ${input.exchange}`,
@@ -508,10 +522,174 @@ export class OrdersService {
     // forceFill bypasses the AMO queue for system square-off / expiry
     // settlement: those must settle instantly at the last (close) price, never
     // sit PENDING (a settlement you could cancel isn't a settlement).
+    //
+    // A user's MARKET sell takes the shares their pending sell orders on the
+    // holding hold (a stop-loss, a target), cancelling those orders, rather
+    // than being refused until they are cancelled by hand (releaseHeld).
+    const takesHeld =
+      input.side === OrderSide.SELL &&
+      !input.forceFill &&
+      (input.origin ?? OrderOrigin.USER) === OrderOrigin.USER;
     if (!input.forceFill && !this.isTradingOpen(inst.exchange)) {
-      return this.placePendingMarket({ ...input, type, inst });
+      return this.placePendingMarket({ ...input, type, inst, takesHeld });
     }
-    return this.placeMarket({ ...input, type, inst });
+    return this.placeMarket({
+      ...input,
+      type,
+      inst,
+      sameShares: closing?.sameShares,
+      takesHeld,
+    });
+  }
+
+  /// The pending sell orders holding shares of a long that a MARKET sell may
+  /// take (releaseHeld), locked and newest first. They're locked before the
+  /// wallet, in id order, so two sells of one holding queue rather than
+  /// deadlock (lockOrder).
+  private async lockHeldSells(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    inst: Instrument,
+    product: OrderProduct,
+  ): Promise<Order[]> {
+    const pending = await tx.order.findMany({
+      where: {
+        userId,
+        symboltoken: inst.token,
+        exchange: inst.exchange,
+        product,
+        status: OrderStatus.PENDING,
+        side: OrderSide.SELL,
+        shortIntent: false,
+        origin: OrderOrigin.USER,
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    const held: Order[] = [];
+    for (const { id } of pending) {
+      const order = await this.lockOrder(tx, id);
+      if (order?.status === OrderStatus.PENDING) held.push(order);
+    }
+    return held.sort(
+      (a, b) =>
+        b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1),
+    );
+  }
+
+  /// Frees `qty` of a long for a MARKET sell: cancels the pending sell
+  /// orders on it (`held`, from lockHeldSells, newest first) until that many
+  /// are free, releasing each as cancel() does. Whole orders: a stop-loss
+  /// on more than is sold goes too. Runs with the wallet locked. Returns the
+  /// position after and the orders cancelled.
+  private async releaseHeld(
+    tx: Prisma.TransactionClient,
+    position: Position,
+    qty: number,
+    held: Order[],
+  ): Promise<{ position: Position; cancelled: Order[] }> {
+    const cancelled: Order[] = [];
+    for (const order of held) {
+      if (position.quantity - position.reservedQty >= qty) break;
+      const covered = await this.coverHeldQty(tx, position, order.quantity);
+      position = await tx.position.update({
+        where: { id: position.id },
+        data: { reservedQty: covered.reservedQty - order.quantity },
+      });
+      cancelled.push(
+        await tx.order.update({
+          where: { id: order.id },
+          data: { status: OrderStatus.CANCELLED },
+        }),
+      );
+      this.logger.log(
+        `Cancelled order ${order.id}: a market sell of ${position.tradingsymbol} took its ${order.quantity}`,
+      );
+    }
+    return { position, cancelled };
+  }
+
+  /// The listing a system square-off books against: the position's own,
+  /// found by its token (the position's key), never another listing its
+  /// symbol may name now. A listing that has left the scrip master is stood
+  /// in for when the position is in NSE or BSE shares, so the sale still
+  /// books against the position's row, priced from where the same shares
+  /// trade today (unlistedPriceRupees). NSE moves stocks between series (EQ
+  /// to BE), which renames the listing and can renumber its token, and
+  /// suspends some: on 10 Dec 2026 OLIL-EQ and NECCLTD-EQ, both moved to BE,
+  /// stayed open after the 15:20 square-off. Null when neither applies.
+  private closeListing(
+    input: PlaceOrderInput,
+    own: { token: string; name: string },
+  ): { inst: Listing; sameShares?: Listing[] } | null {
+    const listed = this.scripMaster.getByToken(input.exchange, own.token);
+    // A token since given to another security isn't the position's listing.
+    if (
+      listed &&
+      (listed.symbol.toUpperCase() === input.symbol.toUpperCase() ||
+        (listed.isEquity &&
+          listed.name.toUpperCase() === own.name.toUpperCase()))
+    ) {
+      return { inst: listed };
+    }
+    if (
+      !input.forceFill ||
+      (input.exchange !== 'NSE' && input.exchange !== 'BSE')
+    ) {
+      return null;
+    }
+    return {
+      inst: {
+        token: own.token,
+        symbol: input.symbol,
+        name: own.name,
+        exchange: input.exchange,
+        instrumentType: '',
+        lotSize: 1,
+        rawLotSize: 1,
+        tickSize: 0.05,
+        expiry: null,
+        strike: null,
+        isEquity: true,
+      },
+      sameShares: this.scripMaster.sharesOf(input.exchange, own.name),
+    };
+  }
+
+  /// Today's price of shares whose listing has left the scrip master
+  /// (closeListing): the listing's own live price if it traded today, else
+  /// the price where the same shares trade now, else the broker's last price
+  /// for the listing's own token (a suspended stock's last trade). Null when
+  /// none answers.
+  private async unlistedPriceRupees(
+    own: Instrument,
+    sameShares: Instrument[],
+  ): Promise<number | null> {
+    const closingAt = (from: string, ltp: number) => {
+      this.logger.warn(
+        `${own.symbol} (${own.exchange} ${own.token}) is no longer in the scrip master; closing at ${from}, ₹${ltp}`,
+      );
+      return ltp;
+    };
+    const live = this.live?.price(own.exchange, own.token);
+    if (live) return closingAt('its own live price', live.ltp);
+    for (const listing of [...sameShares, own]) {
+      let ltp: number | null;
+      try {
+        ltp = await this.fetchLtpRupees(listing);
+      } catch (err) {
+        this.logger.warn(
+          `No price for ${listing.symbol} (${listing.exchange} ${listing.token}): ${(err as Error).message}`,
+        );
+        continue;
+      }
+      if (ltp === null) continue;
+      return closingAt(
+        listing === own ? 'its own last price' : `${listing.symbol}'s price`,
+        ltp,
+      );
+    }
+    return null;
   }
 
   /// True when this order closes exactly the unreserved remainder of a long
@@ -600,7 +778,7 @@ export class OrdersService {
   /// next opens. Reuses the LIMIT reservation path; the watcher fires a
   /// pending MARKET unconditionally (vs. on a price threshold).
   private async placePendingMarket(
-    input: PlaceOrderInput & { inst: Instrument },
+    input: PlaceOrderInput & { inst: Instrument; takesHeld?: boolean },
   ) {
     const ltp = await this.fetchLtpRupees(input.inst);
     if (ltp === null) {
@@ -647,14 +825,25 @@ export class OrdersService {
     return quote.ltp && quote.ltp > 0 ? quote.ltp : null;
   }
 
-  private async placeMarket(input: PlaceOrderInput & { inst: Instrument }) {
+  /// `sameShares`: set when `inst` stands in for a listing that has left the
+  /// scrip master (closeListing); the price comes from unlistedPriceRupees.
+  /// `takesHeld`: a sell may cancel pending sells to free shares (releaseHeld).
+  private async placeMarket(
+    input: PlaceOrderInput & {
+      inst: Instrument;
+      sameShares?: Instrument[];
+      takesHeld?: boolean;
+    },
+  ): Promise<PlacedOrder> {
     const { inst } = input;
     // Paper-trading simulator: a MARKET order fills at the latest available
     // price for ANY instrument (cash or F&O). When the market is shut the feed
     // returns the prior close, which is a perfectly acceptable fill here — no
     // real capital is at risk, and hard-blocking off-hours just confuses
     // learners. (The admin trading-halt kill-switch still gates `place()`.)
-    const ltp = await this.fetchLtpRupees(inst);
+    const ltp = input.sameShares
+      ? await this.unlistedPriceRupees(inst, input.sameShares)
+      : await this.fetchLtpRupees(inst);
     if (ltp === null) {
       throw new BadRequestException(
         'Live price is unavailable for this symbol right now. Try a LIMIT order to queue at your target price.',
@@ -673,6 +862,10 @@ export class OrdersService {
 
     return this.prisma
       .$transaction(async (tx) => {
+        const held = input.takesHeld
+          ? await this.lockHeldSells(tx, input.userId, inst, product)
+          : [];
+        let cancelled: Order[] = [];
         const locked = await this.wallet.getForUpdate(input.userId, tx);
         const positionKey = {
           userId_symboltoken_exchange_product: {
@@ -682,7 +875,7 @@ export class OrdersService {
             product,
           },
         };
-        const position = await tx.position.findUnique({ where: positionKey });
+        let position = await tx.position.findUnique({ where: positionKey });
         // A cover releases (part of) the short's blocked margin.
         const wallet = await this.coverHolds(tx, locked, {
           marginP:
@@ -788,6 +981,14 @@ export class OrdersService {
         } else {
           // SELL
           if (currentQty > 0) {
+            if (held.length > 0) {
+              ({ position, cancelled } = await this.releaseHeld(
+                tx,
+                position!,
+                qty,
+                held,
+              ));
+            }
             const availableQty = currentQty - position!.reservedQty;
             if (availableQty < qty) {
               throw new BadRequestException('INSUFFICIENT_QUANTITY');
@@ -860,7 +1061,9 @@ export class OrdersService {
         this.logger.log(
           `[${input.userId}] MARKET ${product} ${input.side} ${input.quantity} ${inst.name} @ ₹${ltp}`,
         );
-        return order;
+        return cancelled.length > 0
+          ? { ...order, cancelledOrders: cancelled }
+          : order;
       })
       .then((order) => {
         this.fireOrderFilled(order);
@@ -869,16 +1072,21 @@ export class OrdersService {
   }
 
   /// `orderType` is LIMIT for a real limit order; placePendingMarket passes
-  /// MARKET to queue an after-market order through the same reservation path.
+  /// MARKET to queue an after-market order through the same reservation path
+  /// (with `takesHeld` for a user's sell, as placeMarket).
   private async placeLimit(
-    input: PlaceOrderInput & { inst: Instrument },
+    input: PlaceOrderInput & { inst: Instrument; takesHeld?: boolean },
     orderType: OrderType = OrderType.LIMIT,
-  ) {
+  ): Promise<PlacedOrder> {
     const { inst } = input;
     const product = input.product ?? OrderProduct.DELIVERY;
     const limitPriceP = rupeesToPaise(input.limitPrice!);
 
     return this.prisma.$transaction(async (tx) => {
+      const held = input.takesHeld
+        ? await this.lockHeldSells(tx, input.userId, inst, product)
+        : [];
+      let cancelled: Order[] = [];
       const wallet = await this.wallet.getForUpdate(input.userId, tx);
       const positionKey = {
         userId_symboltoken_exchange_product: {
@@ -913,7 +1121,15 @@ export class OrdersService {
           data: { reservedP: wallet.reservedP + cashReservedP },
         });
       } else {
-        const position = await tx.position.findUnique({ where: positionKey });
+        let position = await tx.position.findUnique({ where: positionKey });
+        if (position && position.quantity > 0 && held.length > 0) {
+          ({ position, cancelled } = await this.releaseHeld(
+            tx,
+            position,
+            input.quantity,
+            held,
+          ));
+        }
         const availableQty = position
           ? position.quantity - position.reservedQty
           : 0;
@@ -954,7 +1170,9 @@ export class OrdersService {
       this.logger.log(
         `[${input.userId}] ${orderType} ${product} ${input.side} ${input.quantity} ${inst.name} @ ₹${input.limitPrice} (pending)`,
       );
-      return order;
+      return cancelled.length > 0
+        ? { ...order, cancelledOrders: cancelled }
+        : order;
     });
   }
 
