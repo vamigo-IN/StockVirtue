@@ -102,8 +102,13 @@ export class OrdersController {
     if (order.status === OrderStatus.PENDING) {
       this.limitWatcher.track(order);
     }
+    // A market sell cancelled the pending sells that held its shares.
+    const cancelled = order.cancelledOrders ?? [];
+    for (const c of cancelled) this.limitWatcher.untrack(c.id);
     const [out] = await this.serialize(account.userId, [order]);
-    return out;
+    return cancelled.length > 0
+      ? { ...out, cancelledOrders: cancelled.map((c) => serializeOrder(c)) }
+      : out;
   }
 
   /// Places every leg sequentially. We deliberately don't wrap the whole
@@ -141,6 +146,9 @@ export class OrdersController {
         });
         if (order.status === OrderStatus.PENDING) {
           this.limitWatcher.track(order);
+        }
+        for (const c of order.cancelledOrders ?? []) {
+          this.limitWatcher.untrack(c.id);
         }
         const [out] = await this.serialize(account.userId, [order]);
         results.push({ ok: true, order: out });
