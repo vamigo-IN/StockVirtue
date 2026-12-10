@@ -801,14 +801,16 @@ class _PositionTile extends ConsumerWidget {
       symboltoken: position.symboltoken,
       referencePrice: position.ltp,
       ownedQuantity: position.quantity,
-      // Units reserved by resting orders can't be sold again — the sheet caps
-      // the sell at (owned − reserved) and shows the reserved amount so an
-      // otherwise-confusing "insufficient quantity" rejection is pre-empted.
+      // Units reserved by resting orders can't be sold again by a limit or
+      // stop: the sheet caps those at (owned − reserved) and shows the
+      // reserved amount. A market sell may take them (the server cancels
+      // the orders holding them).
       reservedQuantity: position.reservedQty,
       walletBalance: wallet,
       lotSize: position.lotSize,
-      // Default to closing the whole *available* (unreserved) position.
-      initialQuantity: position.availableQty.abs(),
+      // Default to closing the whole position; the sheet trims it to the
+      // unreserved part for anything but a market sell.
+      initialQuantity: position.quantity.abs(),
       contract: TradeContract(
         tradingsymbol: position.tradingsymbol,
         isFuture: position.leveraged,

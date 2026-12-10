@@ -170,8 +170,10 @@ class _TradeSheet extends ConsumerStatefulWidget {
   final double? referencePrice;
   final int ownedQuantity;
 
-  /// Units of [ownedQuantity] already locked by resting SELL orders. The sheet
-  /// caps a sell at (owned − reserved) since reserved units can't be sold twice.
+  /// Units of [ownedQuantity] already locked by resting SELL orders. A limit
+  /// or stop sell is capped at (owned − reserved), as reserved units can't be
+  /// sold twice; a market sell may take them: the server cancels those
+  /// orders, newest first, as many as the sale needs.
   final int reservedQuantity;
 
   /// Cash free to commit (wallet balance − holds − blocked margin).
@@ -249,6 +251,11 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     _type = widget.initialType ?? prefs.defaultOrderType;
     _product = widget.product ?? prefs.defaultProduct;
     _qty = widget.initialQuantity ?? (widget.lotSize > 1 ? widget.lotSize : 1);
+    // An exit opens on the whole holding; a sell that can't take the units
+    // pending orders hold (anything but market) opens on the free ones.
+    if (!_isBuy && widget.initialQuantity != null && _qty > _sellable) {
+      _qty = _sellable;
+    }
     final ref0 = widget.referencePrice;
     final defaultStr = ref0 != null ? ref0.toStringAsFixed(2) : '';
     // A stop starts a few percent away, on the side it must sit (the
@@ -284,6 +291,11 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     HapticFeedback.selectionClick();
     setState(() {
       _type = type;
+      // Off market, a sell can only use the free units.
+      if (!_isBuy && _qty > _sellable && _sellable >= _step) {
+        _qty = _sellable;
+        _qtyController.text = '$_qty';
+      }
       if (live <= 0) return;
       if (_needsTrigger && !_triggerEdited) {
         _triggerController.text = _stopDefault(live).toStringAsFixed(2);
@@ -480,6 +492,23 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
           ),
         );
       }
+      // A market sell that needed units pending sell orders held cancelled
+      // those orders (server side): say which.
+      final cancelled = order.cancelledOrders;
+      if (cancelled.isNotEmpty) {
+        final which = cancelled
+            .map((o) => '${_typeLabelFor(o.type)} ${o.quantity}')
+            .join(', ');
+        unawaited(
+          notifications.push(
+            kind: AppNotificationKind.orderCancelled,
+            title: cancelled.length == 1
+                ? 'Cancelled your pending order on $name'
+                : 'Cancelled ${cancelled.length} pending orders on $name',
+            body: 'Your market sell used the units they held ($which).',
+          ),
+        );
+      }
       if (!mounted) return;
       HapticFeedback.heavyImpact();
       Navigator.of(context).pop(order);
@@ -540,12 +569,22 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     return avail < 0 ? 0 : avail;
   }
 
+  /// A market sell takes units resting sell orders hold: the server cancels
+  /// those orders, newest first, as many as it needs.
+  bool get _takesHeld => !_isBuy && _type == OrderType.market;
+
+  /// What this sell can be for: the whole holding at market, else the units
+  /// resting orders don't hold.
+  int get _sellable =>
+      _takesHeld ? widget.ownedQuantity.abs() : _availableToSell;
+
   int _maxQty(double price) {
     if (!_isBuy) {
-      // Short-selling is disabled — you can only sell what you hold, minus any
-      // units reserved by resting orders. A whole-position exit may be an odd
-      // lot (legacy MCX positions), so it isn't rounded down.
-      return _availableToSell;
+      // Short-selling is disabled — you can only sell what you hold (minus
+      // units reserved by resting orders, unless at market). A whole-position
+      // exit may be an odd lot (legacy MCX positions), so it isn't rounded
+      // down.
+      return _sellable;
     }
     final perUnit = _cashPerUnit(price);
     if (perUnit <= 0) return 0;
@@ -558,7 +597,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     if (_qty <= 0 || _qty > maxQty) return false;
     if (!_isLotted) return true;
     // Whole lots — or exactly the whole remaining position on an exit.
-    return _qty % _step == 0 || (!_isBuy && _qty == _availableToSell);
+    return _qty % _step == 0 || (!_isBuy && _qty == _sellable);
   }
 
   void _setQty(int q) {
@@ -612,9 +651,15 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
             (_trailController.text.trim().isNotEmpty && _trailAmount > 0));
 
     String? hint;
-    if (!_isBuy && widget.reservedQuantity > 0 && _availableToSell == 0) {
-      hint = 'All ${widget.ownedQuantity.abs()} units are reserved by open '
-          'orders. Cancel them from the Orders tab to sell.';
+    if (!_isBuy && widget.reservedQuantity > 0) {
+      if (_takesHeld && _qty > _availableToSell) {
+        hint = 'Selling at market cancels the pending sell orders holding '
+            'these units: newest first, only as many as this sale needs.';
+      } else if (!_takesHeld && _availableToSell == 0) {
+        hint = 'All ${widget.ownedQuantity.abs()} units are held by pending '
+            'sell orders. A market sell cancels them; or cancel them from '
+            'the Orders tab.';
+      }
     }
     if (_isBuy && price > 0 && maxQty < _step) {
       hint = _onMargin

@@ -103,8 +103,8 @@ const Map<String, String> _codeMessages = {
       'Not enough margin for this trade. Futures block a share of the '
       'contract value per lot — try fewer lots or a mini contract.',
   'INSUFFICIENT_QUANTITY':
-      'You don’t hold enough free quantity to sell. Units locked by open '
-      'orders can’t be sold twice.',
+      'You don’t hold enough free quantity to sell. Units held by pending '
+      'sell orders can only be sold at market, which cancels those orders.',
 };
 
 /// Guards against leaking codes / raw exception text to users. Treats
