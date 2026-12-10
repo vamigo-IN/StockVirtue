@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { AppConfig } from '../config/configuration';
+import { reportRedisErrors } from '../redis/redis-errors';
 
 const USER_PREFIX = 'rt:user:';
 const BROADCAST_CHANNEL = 'rt:broadcast';
@@ -45,6 +46,8 @@ export class RealtimeBusService implements OnModuleInit, OnModuleDestroy {
     };
     this.publisher = new Redis(opts);
     this.subscriber = new Redis(opts);
+    reportRedisErrors(this.publisher, this.logger, 'publisher');
+    reportRedisErrors(this.subscriber, this.logger, 'subscriber');
     this.subscriber.on('pmessage', (_pattern, channel, message) => {
       try {
         const parsed = JSON.parse(message) as {
