@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { AppConfig } from '../config/configuration';
+import { reportRedisErrors } from '../redis/redis-errors';
 import { PublishedTick } from './tick.types';
 
 const CHANNEL_PREFIX = 'tick';
@@ -34,6 +35,8 @@ export class TickBusService implements OnModuleInit, OnModuleDestroy {
     };
     this.publisher = new Redis(opts);
     this.subscriber = new Redis(opts);
+    reportRedisErrors(this.publisher, this.logger, 'publisher');
+    reportRedisErrors(this.subscriber, this.logger, 'subscriber');
     this.subscriber.on('pmessage', (_pattern, _channel, message) => {
       let tick: PublishedTick;
       try {
