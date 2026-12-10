@@ -77,6 +77,19 @@ interface PlaceOrderInput {
  *  cancelled to free the shares it sold (releaseHeld). */
 export type PlacedOrder = Order & { cancelledOrders?: Order[] };
 
+/** What moveToListing did with one user's book in one product. */
+export interface ListingMove {
+  /**
+   * `moved`: the open position and its orders are under the new listing;
+   * `orders`: no open position, only pending orders moved; `kept`: nothing
+   * moved, as the user has a row under the new listing too; `none`: nothing
+   * left to move.
+   */
+  outcome: 'moved' | 'orders' | 'kept' | 'none';
+  /** The pending orders moved, as they are now (for the limit watcher). */
+  pending: Order[];
+}
+
 /** "₹1,234.50" for a log line. */
 const rupeesOf = (paise: bigint) =>
   `₹${paiseToRupees(paise).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
@@ -690,6 +703,76 @@ export class OrdersService {
       );
     }
     return null;
+  }
+
+  /// Moves a user's book in one product from a listing that has left the
+  /// scrip master to the listing its shares trade under now
+  /// (ScripMasterService.movedTo; ListingMovesService runs this after each
+  /// load). An open position moves with all its orders, so its fills still
+  /// replay as one history (P&L keys them by token), and it is priced, sold
+  /// and watched on the new listing; past orders keep the trading symbol
+  /// they traded under. With no open position only pending orders move.
+  /// Nothing moves when the user also has a row under the new listing:
+  /// joining two histories would rewrite the realised P&L of both. Locks
+  /// the pending orders, then the wallet, as a fill does (lockOrder).
+  async moveToListing(
+    userId: string,
+    product: OrderProduct,
+    from: { exchange: string; token: string },
+    to: Instrument,
+  ): Promise<ListingMove> {
+    return this.prisma.$transaction(async (tx): Promise<ListingMove> => {
+      const onOld = {
+        userId,
+        exchange: from.exchange,
+        symboltoken: from.token,
+        product,
+      };
+      const ids = (
+        await tx.order.findMany({
+          where: { ...onOld, status: OrderStatus.PENDING },
+          select: { id: true },
+          orderBy: { id: 'asc' },
+        })
+      ).map((o) => o.id);
+      for (const id of ids) await this.lockOrder(tx, id);
+      await this.wallet.getForUpdate(userId, tx);
+      const keyOf = (symboltoken: string) => ({
+        userId_symboltoken_exchange_product: {
+          userId,
+          symboltoken,
+          exchange: from.exchange,
+          product,
+        },
+      });
+      const held = await tx.position.findUnique({ where: keyOf(from.token) });
+      const open = held !== null && held.quantity !== 0 ? held : null;
+      if (open && (await tx.position.findUnique({ where: keyOf(to.token) }))) {
+        return { outcome: 'kept', pending: [] };
+      }
+      const listing = {
+        symbol: to.name,
+        tradingsymbol: to.symbol,
+        symboltoken: to.token,
+      };
+      if (open) {
+        await tx.position.update({ where: { id: open.id }, data: listing });
+        await tx.order.updateMany({
+          where: { ...onOld, status: { not: OrderStatus.PENDING } },
+          data: { symboltoken: to.token },
+        });
+      }
+      let pending: Order[] = [];
+      if (ids.length > 0) {
+        const stillPending = { id: { in: ids }, status: OrderStatus.PENDING };
+        await tx.order.updateMany({ where: stillPending, data: listing });
+        pending = await tx.order.findMany({ where: stillPending });
+      }
+      return {
+        outcome: open ? 'moved' : pending.length > 0 ? 'orders' : 'none',
+        pending,
+      };
+    });
   }
 
   /// True when this order closes exactly the unreserved remainder of a long

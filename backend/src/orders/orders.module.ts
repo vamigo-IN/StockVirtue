@@ -13,6 +13,7 @@ import { CloseReminderService } from './close-reminder.service';
 import { ExpirySettlementService } from './expiry-settlement.service';
 import { FillsProcessor, FillsScheduler } from './fills.processor';
 import { LimitWatcherService } from './limit-watcher.service';
+import { ListingMovesService } from './listing-moves.service';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 
@@ -39,6 +40,7 @@ import { OrdersService } from './orders.service';
     CloseReminderService,
     FillsProcessor,
     FillsScheduler,
+    ListingMovesService,
   ],
   exports: [
     OrdersService,

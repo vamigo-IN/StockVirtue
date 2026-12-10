@@ -48,6 +48,7 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
   // index row, carrying the app's name.
   private indexAliases = new Map<string, Instrument>();
   private loadedAt: Date | null = null;
+  private readonly loadListeners = new Set<() => void>();
 
   async onModuleInit() {
     try {
@@ -108,7 +109,7 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
       this.bySymbolExchange.get(`${exchange}:${upper}`) ??
       this.equityBySymbol.get(`${exchange}:${upper}`) ??
       this.equityBySymbol.get(`${exchange}:${upper}-EQ`) ??
-      this.equityByName.get(`${exchange}:${upper}`)?.[0] ??
+      this.byName(exchange, upper) ??
       null;
     // The app's own index names ("NIFTYIT" for Angel's "NIFTY IT"): the
     // index row, under the name the app asked for (index-aliases.ts). Never
@@ -136,6 +137,51 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
     return exchange === 'NSE'
       ? rows.filter((i) => NSE_SHARE_SERIES.test(i.symbol.toUpperCase()))
       : rows;
+  }
+
+  /**
+   * The listing a holding's shares moved to, once the holding's own listing
+   * (its token) no longer lists them: the one share-series row under its
+   * name (sharesOf) with another token. NSE moves stocks between series (EQ
+   * to BE for trade-for-trade, an SME board to EQ), which renames the
+   * listing and can renumber its token: NECCLTD-EQ 13522 became NECCLTD-BE
+   * 13533 in Dec 2026. Null while the own token still lists those shares,
+   * when they trade nowhere (suspended, delisted), when they trade under
+   * more than one listing (ambiguous), or before the master has loaded.
+   */
+  movedTo(exchange: string, token: string, name: string): Instrument | null {
+    if ((exchange !== 'NSE' && exchange !== 'BSE') || !this.isReady()) {
+      return null;
+    }
+    const own = this.getByToken(exchange, token);
+    if (own?.isEquity && own.name.toUpperCase() === name.toUpperCase()) {
+      return null;
+    }
+    const shares = this.sharesOf(exchange, name).filter(
+      (i) => i.token !== token,
+    );
+    return shares.length === 1 ? shares[0] : null;
+  }
+
+  /**
+   * Calls [listener] after every load of the scrip master: at start-up and
+   * after each refresh. Returns a function that removes it.
+   */
+  onLoaded(listener: () => void): () => void {
+    this.loadListeners.add(listener);
+    return () => this.loadListeners.delete(listener);
+  }
+
+  /**
+   * A company's listing by its name: a share series first, so a stock NSE
+   * has moved out of EQ resolves to its shares (NECCLTD-BE), not to its
+   * warrants or bonds listed under the same name.
+   */
+  private byName(exchange: Exchange, name: string): Instrument | undefined {
+    return (
+      this.sharesOf(exchange, name)[0] ??
+      this.equityByName.get(`${exchange}:${name.toUpperCase()}`)?.[0]
+    );
   }
 
   /**
@@ -255,7 +301,7 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
     return (
       this.equityBySymbol.get(`${exchange}:${upper}`) ??
       this.equityBySymbol.get(`${exchange}:${upper}-EQ`) ??
-      this.equityByName.get(`${exchange}:${upper}`)?.[0] ??
+      this.byName(exchange, upper) ??
       null
     );
   }
@@ -337,6 +383,15 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
         `${this.indexTwins.size} index code rows, ` +
         `${this.indexAliases.size} of ${INDEX_ALIASES.length} app index aliases)`,
     );
+    for (const listener of this.loadListeners) {
+      try {
+        listener();
+      } catch (err) {
+        this.logger.warn(
+          `Scrip master load listener failed: ${(err as Error).message}`,
+        );
+      }
+    }
   }
 
   private async loadRaw(): Promise<RawScripMasterEntry[]> {
