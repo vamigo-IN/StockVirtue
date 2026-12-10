@@ -22,6 +22,10 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // MCX contracts become tradeable without a restart.
 const DAILY_REFRESH_UTC = { hour: 3, minute: 10 };
 const REFRESH_RETRY_MS = 20 * 60 * 1000;
+// NSE's share series: the regular market (EQ), trade-for-trade (BE, BZ) and
+// the SME boards (SM, ST). A company's warrants (W1), partly paid shares (D1)
+// and bonds (N1…) can sit under its name too, at other prices.
+const NSE_SHARE_SERIES = /-(EQ|BE|BZ|SM|ST)$/;
 
 @Injectable()
 export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
@@ -116,6 +120,22 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
 
   getByToken(exchange: Exchange, token: string): Instrument | null {
     return this.byToken.get(`${exchange}:${token}`) ?? null;
+  }
+
+  /**
+   * Where a company's shares trade on an exchange today: the rows under its
+   * name (an NSE symbol such as "NECCLTD") in a share series; BSE lists one
+   * row a scrip. NSE moves stocks between series (EQ to BE for
+   * trade-for-trade, and back), which renames the listing and can renumber
+   * its token, so this finds the shares once the listing a position was
+   * opened under is gone.
+   */
+  sharesOf(exchange: Exchange, name: string): Instrument[] {
+    const rows =
+      this.equityByName.get(`${exchange}:${name.toUpperCase()}`) ?? [];
+    return exchange === 'NSE'
+      ? rows.filter((i) => NSE_SHARE_SERIES.test(i.symbol.toUpperCase()))
+      : rows;
   }
 
   /**

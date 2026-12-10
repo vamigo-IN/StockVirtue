@@ -31,6 +31,7 @@ import {
 } from '../common/margin';
 import { paiseToRupees, rupeesToPaise } from '../common/money';
 import { ScripMasterService } from '../market/scrip-master.service';
+import type { Instrument as Listing } from '../market/scrip-master.types';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AchievementsService } from '../achievements/achievements.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -66,6 +67,10 @@ interface PlaceOrderInput {
    *  last price even when the market is closed, instead of queueing it as a
    *  pending after-market order. */
   forceFill?: boolean;
+  /** The system square-off of a position (AutoSquareService): the
+   *  position's token and name. The order books against that position even
+   *  when its symbol no longer names that listing (closeListing). */
+  closing?: { token: string; name: string };
 }
 
 /** "₹1,234.50" for a log line. */
@@ -418,7 +423,12 @@ export class OrdersService {
     if (input.quantity <= 0) {
       throw new BadRequestException('quantity must be a positive integer');
     }
-    const inst = this.scripMaster.getInstrument(input.symbol, input.exchange);
+    const closing = input.closing
+      ? this.closeListing(input, input.closing)
+      : null;
+    const inst = input.closing
+      ? closing?.inst
+      : this.scripMaster.getInstrument(input.symbol, input.exchange);
     if (!inst) {
       throw new NotFoundException(
         `Symbol "${input.symbol}" not found on ${input.exchange}`,
@@ -511,7 +521,95 @@ export class OrdersService {
     if (!input.forceFill && !this.isTradingOpen(inst.exchange)) {
       return this.placePendingMarket({ ...input, type, inst });
     }
-    return this.placeMarket({ ...input, type, inst });
+    return this.placeMarket({
+      ...input,
+      type,
+      inst,
+      sameShares: closing?.sameShares,
+    });
+  }
+
+  /// The listing a system square-off books against: the position's own,
+  /// found by its token (the position's key), never another listing its
+  /// symbol may name now. A listing that has left the scrip master is stood
+  /// in for when the position is in NSE or BSE shares, so the sale still
+  /// books against the position's row, priced from where the same shares
+  /// trade today (unlistedPriceRupees). NSE moves stocks between series (EQ
+  /// to BE), which renames the listing and can renumber its token, and
+  /// suspends some: on 10 Dec 2026 OLIL-EQ and NECCLTD-EQ, both moved to BE,
+  /// stayed open after the 15:20 square-off. Null when neither applies.
+  private closeListing(
+    input: PlaceOrderInput,
+    own: { token: string; name: string },
+  ): { inst: Listing; sameShares?: Listing[] } | null {
+    const listed = this.scripMaster.getByToken(input.exchange, own.token);
+    // A token since given to another security isn't the position's listing.
+    if (
+      listed &&
+      (listed.symbol.toUpperCase() === input.symbol.toUpperCase() ||
+        (listed.isEquity &&
+          listed.name.toUpperCase() === own.name.toUpperCase()))
+    ) {
+      return { inst: listed };
+    }
+    if (
+      !input.forceFill ||
+      (input.exchange !== 'NSE' && input.exchange !== 'BSE')
+    ) {
+      return null;
+    }
+    return {
+      inst: {
+        token: own.token,
+        symbol: input.symbol,
+        name: own.name,
+        exchange: input.exchange,
+        instrumentType: '',
+        lotSize: 1,
+        rawLotSize: 1,
+        tickSize: 0.05,
+        expiry: null,
+        strike: null,
+        isEquity: true,
+      },
+      sameShares: this.scripMaster.sharesOf(input.exchange, own.name),
+    };
+  }
+
+  /// Today's price of shares whose listing has left the scrip master
+  /// (closeListing): the listing's own live price if it traded today, else
+  /// the price where the same shares trade now, else the broker's last price
+  /// for the listing's own token (a suspended stock's last trade). Null when
+  /// none answers.
+  private async unlistedPriceRupees(
+    own: Instrument,
+    sameShares: Instrument[],
+  ): Promise<number | null> {
+    const closingAt = (from: string, ltp: number) => {
+      this.logger.warn(
+        `${own.symbol} (${own.exchange} ${own.token}) is no longer in the scrip master; closing at ${from}, ₹${ltp}`,
+      );
+      return ltp;
+    };
+    const live = this.live?.price(own.exchange, own.token);
+    if (live) return closingAt('its own live price', live.ltp);
+    for (const listing of [...sameShares, own]) {
+      let ltp: number | null;
+      try {
+        ltp = await this.fetchLtpRupees(listing);
+      } catch (err) {
+        this.logger.warn(
+          `No price for ${listing.symbol} (${listing.exchange} ${listing.token}): ${(err as Error).message}`,
+        );
+        continue;
+      }
+      if (ltp === null) continue;
+      return closingAt(
+        listing === own ? 'its own last price' : `${listing.symbol}'s price`,
+        ltp,
+      );
+    }
+    return null;
   }
 
   /// True when this order closes exactly the unreserved remainder of a long
@@ -647,14 +745,20 @@ export class OrdersService {
     return quote.ltp && quote.ltp > 0 ? quote.ltp : null;
   }
 
-  private async placeMarket(input: PlaceOrderInput & { inst: Instrument }) {
+  /// `sameShares`: set when `inst` stands in for a listing that has left the
+  /// scrip master (closeListing); the price comes from unlistedPriceRupees.
+  private async placeMarket(
+    input: PlaceOrderInput & { inst: Instrument; sameShares?: Instrument[] },
+  ) {
     const { inst } = input;
     // Paper-trading simulator: a MARKET order fills at the latest available
     // price for ANY instrument (cash or F&O). When the market is shut the feed
     // returns the prior close, which is a perfectly acceptable fill here — no
     // real capital is at risk, and hard-blocking off-hours just confuses
     // learners. (The admin trading-halt kill-switch still gates `place()`.)
-    const ltp = await this.fetchLtpRupees(inst);
+    const ltp = input.sameShares
+      ? await this.unlistedPriceRupees(inst, input.sameShares)
+      : await this.fetchLtpRupees(inst);
     if (ltp === null) {
       throw new BadRequestException(
         'Live price is unavailable for this symbol right now. Try a LIMIT order to queue at your target price.',

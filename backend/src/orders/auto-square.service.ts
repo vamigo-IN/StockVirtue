@@ -214,12 +214,17 @@ export class AutoSquareService {
   /// contract's TRADINGSYMBOL — for F&O / MCX the stored `symbol` is only the
   /// underlying ("NIFTY", "GOLD"), which doesn't identify a contract.
   /// `system` runs settle instantly at the last price (a square-off you could
-  /// cancel isn't one); user-triggered runs place an ordinary MARKET order.
+  /// cancel isn't one) and book against the position's own listing, by its
+  /// token, even when that listing has left the scrip master (a stock NSE
+  /// moved from EQ to BE: OrdersService.closeListing); user-triggered runs
+  /// place an ordinary MARKET order.
   private async squarePosition(
     p: {
       id: string;
       userId: string;
+      symbol: string;
       tradingsymbol: string;
+      symboltoken: string;
       exchange: string;
       quantity: number;
       reservedQty: number;
@@ -245,6 +250,7 @@ export class AutoSquareService {
         product: OrderProduct.INTRADAY,
         origin: system ? OrderOrigin.AUTO_SQUARE : OrderOrigin.USER,
         forceFill: system,
+        ...(system && { closing: { token: p.symboltoken, name: p.symbol } }),
       });
       // A user-triggered square-off off-hours queues as an after-market
       // order — hand it to the watcher so it fills at the next open.
