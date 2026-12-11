@@ -33,6 +33,7 @@ import {
 import type { ArticleDetail, Category, StockRef, Tag } from '@/portal/types';
 import type { Draft, DraftKey } from './draft';
 import { NotifyControl } from './NotifyControl';
+import { SocialCard } from './SocialCard';
 
 const SECTORS = [
   'Banking',
@@ -772,6 +773,8 @@ export function DetailsPanel({
           </CardContent>
         </Card>
       )}
+
+      {article.can.share && <SocialCard article={article} />}
 
       <MediaPicker
         open={pickImage}

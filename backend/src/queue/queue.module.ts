@@ -15,6 +15,11 @@ export const QUEUES = {
   /** Breaking-news and followed-stock pushes (a 30-second sweep). */
   push: 'newsroom-push',
   /**
+   * Stories posted to the newsroom's social media accounts (a 30-second
+   * sweep) and their sign-ins kept fresh. Worker only; see social/.
+   */
+  social: 'newsroom-social',
+  /**
    * Emails with a one-time code (sign-up, sign-in, password reset, staff and
    * admin codes, privacy request codes). Worked by the API and the worker, so
    * codes still go out while the worker is down. See mail/mail-queue.ts.

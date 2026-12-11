@@ -54,6 +54,11 @@ import type {
   SiteRevisionDetail,
   SiteRevisionList,
   SiteSettingsView,
+  SocialAccountsView,
+  SocialPostPage,
+  SocialPostStatus,
+  SocialNetwork,
+  SocialSetupView,
   SourceItemDetail,
   SourceItemPage,
   StaffMe,
@@ -61,6 +66,7 @@ import type {
   StaffSessionRow,
   StockAlias,
   StockRef,
+  StorySocialView,
   Tag,
   VersionDetail,
   VersionInfo,
@@ -127,7 +133,18 @@ export const qk = {
     ['site-content', 'revision', key, id] as const,
   privacyNotice: ['site-content', 'privacy-notice'] as const,
   noticeGate: ['site-content', 'notice-gate'] as const,
+  // Social media
+  socialAccounts: ['social', 'accounts'] as const,
+  socialSetup: ['social', 'setup'] as const,
+  socialPosts: (f: SocialPostFilters) => ['social', 'posts', f] as const,
+  storySocial: (id: string) => ['article', id, 'social'] as const,
 };
+
+/** Filters of the Social media post log. */
+export interface SocialPostFilters {
+  status?: SocialPostStatus;
+  network?: SocialNetwork;
+}
 
 /** Filters of the Email delivery page (status, kind, lane, IST days, address). */
 export interface EmailLogFilters {
@@ -694,5 +711,60 @@ export const useNoticeGate = (enabled = true) =>
 export function invalidateSiteContent(qc: QueryClient, key?: string) {
   void qc.invalidateQueries({ queryKey: qk.siteContent });
   if (key) void qc.invalidateQueries({ queryKey: qk.siteRevisions(key) });
+  void qc.invalidateQueries({ queryKey: ['audit'] });
+}
+
+// ── Social media ─────────────────────────────────────────────────────────
+
+/** The connected accounts and which networks can be connected now. */
+export const useSocialAccounts = () =>
+  useQuery({
+    queryKey: qk.socialAccounts,
+    queryFn: () => api<SocialAccountsView>('staff/social/accounts'),
+  });
+
+/** The developer apps (Super Admins: social.manage). */
+export const useSocialSetup = (enabled: boolean) =>
+  useQuery({
+    queryKey: qk.socialSetup,
+    queryFn: () => api<SocialSetupView>('staff/social/setup'),
+    enabled,
+  });
+
+/** The post log, newest first; looks again while posts are waiting. */
+export const useSocialPosts = (f: SocialPostFilters) =>
+  useInfiniteQuery({
+    queryKey: qk.socialPosts(f),
+    queryFn: ({ pageParam }) =>
+      api<SocialPostPage>('staff/social/posts', {
+        query: { ...f, before: pageParam, limit: 30 },
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next ?? undefined,
+    // The worker sends every 30 seconds.
+    refetchInterval: (q) =>
+      q.state.data?.pages[0]?.counts.queued ? 15_000 : false,
+  });
+
+/**
+ * A story's Social media card in the editor. `poll`: while it says posts
+ * are on their way, look again every 10 seconds (for 15 minutes at most).
+ */
+export const useStorySocial = (
+  id: string,
+  poll?: (v: StorySocialView) => boolean,
+) =>
+  useQuery({
+    queryKey: qk.storySocial(id),
+    queryFn: () => api<StorySocialView>(`staff/articles/${id}/social`),
+    refetchInterval: (q) =>
+      poll && q.state.data && poll(q.state.data) && q.state.dataUpdateCount < 90
+        ? 10_000
+        : false,
+  });
+
+/** After connecting, changing or disconnecting accounts, or a post was asked for. */
+export function invalidateSocial(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ['social'] });
   void qc.invalidateQueries({ queryKey: ['audit'] });
 }

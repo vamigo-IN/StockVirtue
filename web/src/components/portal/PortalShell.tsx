@@ -26,6 +26,7 @@ import {
   PanelsTopLeft,
   Rss,
   ScrollText,
+  Share2,
   ShieldCheck,
   UserRound,
   Users,
@@ -208,6 +209,12 @@ const NAV: { title?: string; items: NavItem[] }[] = [
         label: 'Ads',
         icon: Megaphone,
         permission: 'ads.manage',
+      },
+      {
+        href: '/admin/social',
+        label: 'Social media',
+        icon: Share2,
+        permission: ['social.share', 'social.manage'],
       },
       {
         href: '/admin/market',

@@ -96,6 +96,18 @@ export const PERMISSIONS = [
   { key: 'seo.update', description: 'Edit SEO settings and redirects' },
   { key: 'notifications.send', description: 'Send push notifications' },
 
+  // Social media (the newsroom's own accounts)
+  {
+    key: 'social.share',
+    description:
+      'Share stories on the social media accounts, retry failed posts, and turn automatic posting off for a story',
+  },
+  {
+    key: 'social.manage',
+    description:
+      'Connect social media accounts and their developer apps, and choose what each account posts automatically',
+  },
+
   // Legal pages (W7: the admin-managed public site)
   {
     key: 'legal.manage',
@@ -170,12 +182,15 @@ const EDITING: PermissionKey[] = [
   'ai.use',
   'analytics.read',
   'seo.read',
+  'social.share',
 ];
 
 /** Permissions only a Super Admin holds by default. */
 const SUPER_ADMIN_ONLY: PermissionKey[] = [
   'settings.code_injection',
   'media.storage',
+  // Signs the newsroom in to its social accounts and holds their apps' keys.
+  'social.manage',
   'security.manage',
   'roles.manage',
   // Re-prompts every app user, or decides that a bigger change is "minor".

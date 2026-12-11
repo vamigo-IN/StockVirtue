@@ -53,6 +53,11 @@ import { PnlModule } from '../pnl/pnl.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { QueueModule, QUEUES } from '../queue/queue.module';
 import { RedisModule } from '../redis/redis.module';
+import { SocialClients } from '../social/networks/clients';
+import { SocialAccountsService } from '../social/social-accounts.service';
+import { SocialPostsService } from '../social/social-posts.service';
+import { SocialProcessor, SocialScheduler } from '../social/social.processor';
+import { SocialSetupService } from '../social/social-setup.service';
 import { StorageService } from '../storage/storage.service';
 import { RealtimeBusService } from '../ticks/realtime-bus.service';
 import {
@@ -108,6 +113,7 @@ import {
     BullModule.registerQueue({ name: QUEUES.ingest }),
     BullModule.registerQueue({ name: QUEUES.ai }),
     BullModule.registerQueue({ name: QUEUES.push }),
+    BullModule.registerQueue({ name: QUEUES.social }),
     BullModule.registerQueue({ name: QUEUES.tradeSummary }),
     BullModule.registerQueue({ name: QUEUES.signupReminders }),
   ],
@@ -152,6 +158,15 @@ import {
     NewsPushService,
     NewsPushProcessor,
     NewsPushScheduler,
+    // Stories to the newsroom's social media accounts (a 30-second sweep)
+    // and their sign-ins kept fresh: the database, Redis and the networks'
+    // APIs only.
+    SocialClients,
+    SocialSetupService,
+    SocialAccountsService,
+    SocialPostsService,
+    SocialProcessor,
+    SocialScheduler,
     // W7: the current privacy notice version (consent, data exports,
     // erasure) and the app notice gate's switch (news-push audiences),
     // reloaded on the API's Redis message.

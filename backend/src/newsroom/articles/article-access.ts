@@ -123,6 +123,9 @@ export function capabilities(a: ArticleAccessView, actor: StaffPrincipal) {
     // same people whose Breaking switch already notifies readers).
     notify:
       has(actor, 'news.publish') && has(actor, 'news.feature') && read,
+    // Social media: "Share on social media" for the story, and "Share now"
+    // once it is live (social/social-posts.service.ts).
+    share: has(actor, 'social.share') && read,
     assign: has(actor, 'news.assign') && read,
     comment: has(actor, 'news.comment') && read,
   };
