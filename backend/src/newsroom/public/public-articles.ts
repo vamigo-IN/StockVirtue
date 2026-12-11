@@ -62,6 +62,7 @@ export const CARD_SELECT = {
     select: { slug: true, name: true, avatarUrl: true, isActive: true },
   },
   featuredImage: true,
+  featuredImageAlt: true,
 } satisfies Prisma.NewsArticleSelect;
 export type CardRow = Prisma.NewsArticleGetPayload<{
   select: typeof CARD_SELECT;
@@ -125,6 +126,16 @@ export interface PublicImage {
 }
 
 export type ImageOf = (asset: MediaAsset | null) => PublicImage | null;
+
+/** The story's own alt text for its featured image, else the picture's. */
+export function storyImage(
+  imageOf: ImageOf,
+  row: { featuredImage: MediaAsset | null; featuredImageAlt: string | null },
+): PublicImage | null {
+  const image = imageOf(row.featuredImage);
+  const alt = row.featuredImageAlt?.trim();
+  return image && alt ? { ...image, alt } : image;
+}
 
 export interface PublicCard {
   id: string;
@@ -207,7 +218,7 @@ export function toCard(
             avatarUrl: row.author.avatarUrl,
           }
         : null,
-    image: imageOf(row.featuredImage),
+    image: storyImage(imageOf, row),
   };
 }
 

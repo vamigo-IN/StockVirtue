@@ -73,7 +73,7 @@ export function PreviewDialog({
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={article.featuredImage.url}
-                  alt={article.featuredImage.alt}
+                  alt={article.featuredImageAlt || article.featuredImage.alt}
                   className="w-full rounded-xl"
                 />
                 {article.featuredImageCaption && (

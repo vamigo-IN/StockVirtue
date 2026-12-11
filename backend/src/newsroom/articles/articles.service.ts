@@ -523,6 +523,7 @@ export class ArticlesService {
       'authorId',
       'featuredImageId',
       'featuredImageCaption',
+      'featuredImageAlt',
       'sectors',
       'relatedIds',
       'stocks',
@@ -573,6 +574,9 @@ export class ArticlesService {
     }
     if (dto.featuredImageCaption !== undefined) {
       data.featuredImageCaption = dto.featuredImageCaption.trim() || null;
+    }
+    if (dto.featuredImageAlt !== undefined) {
+      data.featuredImageAlt = dto.featuredImageAlt.trim() || null;
     }
     if (dto.sectors !== undefined) {
       data.sectors = [
@@ -833,6 +837,7 @@ export class ArticlesService {
           authorId: author?.id ?? null,
           featuredImageId: featured?.id ?? null,
           featuredImageCaption: snap.featuredImageCaption,
+          featuredImageAlt: snap.featuredImageAlt || null,
           sectors: snap.sectors ?? [],
           seo: snap.seo ?? {},
           sourceAttribution: snap.sourceAttribution ?? [],
@@ -1166,6 +1171,7 @@ export class ArticlesService {
       tags: a.tags.map((t) => t.tag),
       featuredImage: featured,
       featuredImageCaption: a.featuredImageCaption,
+      featuredImageAlt: a.featuredImageAlt,
       sectors: a.sectors,
       isFeatured: a.isFeatured,
       isBreaking: a.isBreaking,

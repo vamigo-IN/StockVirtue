@@ -467,6 +467,8 @@ export interface ArticleDetail {
   tags: { id: string; name: string; slug: string }[];
   featuredImage: MediaAsset | null;
   featuredImageCaption: string | null;
+  /** This story's alt text for the picture; empty: the library's. */
+  featuredImageAlt?: string | null;
   sectors: string[];
   isFeatured: boolean;
   isBreaking: boolean;

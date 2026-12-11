@@ -17,6 +17,7 @@ export interface Draft {
   authorId: string | null;
   featuredImage: MediaAsset | null;
   featuredImageCaption: string;
+  featuredImageAlt: string;
   sectors: string[];
   related: { id: string; title: string; slug: string }[];
   stocks: StockRef[];
@@ -43,6 +44,8 @@ export function toDraft(a: ArticleDetail): Draft {
     authorId: a.author?.id ?? null,
     featuredImage: a.featuredImage,
     featuredImageCaption: a.featuredImageCaption ?? '',
+    // Stories saved before they had their own: the picture's library text.
+    featuredImageAlt: a.featuredImageAlt || a.featuredImage?.alt || '',
     sectors: a.sectors,
     related: a.related.map((r) => ({ id: r.id, title: r.title, slug: r.slug })),
     stocks: a.stocks ?? [],

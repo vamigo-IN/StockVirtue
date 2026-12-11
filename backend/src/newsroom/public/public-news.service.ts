@@ -31,6 +31,7 @@ import {
   MIN_INDEXABLE_WORDS,
   publicSocials,
   publicWhere,
+  storyImage,
   toCard,
 } from './public-articles';
 
@@ -533,6 +534,7 @@ export class PublicNewsService {
               updatedAt: true,
               seo: true,
               featuredImage: true,
+              featuredImageAlt: true,
             },
           }),
           this.prisma.newsCategory.findMany({
@@ -581,7 +583,7 @@ export class PublicNewsService {
             );
           })
           .map((a) => {
-            const img = this.image(a.featuredImage);
+            const img = storyImage(this.image, a);
             return {
               slug: a.slug,
               title: a.title,

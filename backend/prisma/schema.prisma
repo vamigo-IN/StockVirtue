@@ -1535,6 +1535,9 @@ model NewsArticle {
   createdById          String?    @db.Uuid
   featuredImageId      String?    @db.Uuid
   featuredImageCaption String?
+  /// The featured image's alt text on this story. Empty: the picture's own
+  /// alt text from the media library.
+  featuredImageAlt     String?
   /// Sector names the story is about ("Banking", "IT").
   sectors              String[]   @default([])
   isFeatured           Boolean    @default(false)

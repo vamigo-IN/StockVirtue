@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
 import { api, errorMessage } from '@/portal/api';
 import { formatDateTime } from '@/portal/format';
 import {
@@ -545,7 +546,7 @@ export function DetailsPanel({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={draft.featuredImage.thumbUrl}
-                alt={draft.featuredImage.alt}
+                alt={draft.featuredImageAlt || draft.featuredImage.alt}
                 className="aspect-video w-full bg-muted object-cover"
               />
             </div>
@@ -567,7 +568,10 @@ export function DetailsPanel({
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => change('featuredImage', null)}
+                  onClick={() => {
+                    change('featuredImage', null);
+                    change('featuredImageAlt', '');
+                  }}
                 >
                   Remove
                 </Button>
@@ -575,14 +579,53 @@ export function DetailsPanel({
             </div>
           )}
           {draft.featuredImage && (
-            <Input
-              value={draft.featuredImageCaption}
-              onChange={(e) => change('featuredImageCaption', e.target.value)}
-              placeholder="Caption"
-              aria-label="Featured image caption"
-              disabled={!editable}
-              maxLength={500}
-            />
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="featured-caption">Caption</Label>
+                <Input
+                  id="featured-caption"
+                  value={draft.featuredImageCaption}
+                  onChange={(e) =>
+                    change('featuredImageCaption', e.target.value)
+                  }
+                  placeholder="Shown under the picture"
+                  aria-label="Featured image caption"
+                  disabled={!editable}
+                  maxLength={500}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="featured-alt">Alt text</Label>
+                <Input
+                  id="featured-alt"
+                  value={draft.featuredImageAlt}
+                  onChange={(e) => change('featuredImageAlt', e.target.value)}
+                  placeholder="What the picture shows, for screen readers"
+                  aria-label="Featured image alt text"
+                  aria-describedby="featured-alt-help"
+                  disabled={!editable}
+                  maxLength={300}
+                  className={cn(
+                    editable &&
+                      !draft.featuredImageAlt.trim() &&
+                      'border-warning/60',
+                  )}
+                />
+                <p
+                  id="featured-alt-help"
+                  className={cn(
+                    'text-xs',
+                    editable && !draft.featuredImageAlt.trim()
+                      ? 'text-warning'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  {editable && !draft.featuredImageAlt.trim()
+                    ? 'Add alt text: screen readers read it out and search engines use it.'
+                    : 'Read out by screen readers and used by search engines.'}
+                </p>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -781,10 +824,13 @@ export function DetailsPanel({
         onOpenChange={setPickImage}
         title="Featured image"
         onPick={(asset) => {
+          const samePicture = asset.id === draft.featuredImage?.id;
           change('featuredImage', asset);
           if (!draft.featuredImageCaption && asset.caption) {
             change('featuredImageCaption', asset.caption);
           }
+          // Alt text describes the picture, so a new one brings its own.
+          if (!samePicture) change('featuredImageAlt', asset.alt ?? '');
         }}
       />
       <RelatedDialog
