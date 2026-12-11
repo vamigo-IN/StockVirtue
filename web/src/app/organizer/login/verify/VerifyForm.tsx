@@ -1,20 +1,19 @@
 'use client';
 
-import { AlertCircle, Loader2, MailCheck } from 'lucide-react';
+import { AlertCircle, ArrowRight, Clock, Loader2, MailCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import {
+  AuthPanel,
+  CodeInput,
+  authAlert,
+  authButton,
+} from '@/components/organizer/auth-ui';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils';
 import { ApiError, errorMessage, orgApi } from '@/organizer/api';
 import {
   clearChallenge,
@@ -126,102 +125,114 @@ export function VerifyForm() {
   const expired = left === 0;
 
   return (
-    <Card>
-      <CardHeader>
-        <span className="mb-1 grid size-10 place-items-center rounded-full bg-primary/10">
-          <MailCheck className="size-5 text-primary" aria-hidden />
-        </span>
-        <CardTitle className="text-xl">Check your email</CardTitle>
-        <CardDescription>
-          We sent a 6-digit code to{' '}
-          <span className="font-medium text-foreground">
-            {challenge.sentTo}
-          </span>
-          . {expired ? 'It has expired.' : `It expires in ${mmss(left)}.`}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            submitted.current = '';
-            void verify(code);
-          }}
-          className="space-y-4"
-          noValidate
-        >
-          {error && (
-            <Alert variant="destructive" role="alert">
-              <AlertCircle />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          {notice && !error && (
-            <Alert>
-              <MailCheck />
-              <AlertDescription>{notice}</AlertDescription>
-            </Alert>
-          )}
-          {dead ? (
-            <Button asChild className="w-full">
-              <Link href="/organizer/login" onClick={clearChallenge}>
-                Sign in again
-              </Link>
+    <AuthPanel
+      step={2}
+      icon={MailCheck}
+      title="Check your email"
+      description={
+        <>
+          <p>
+            We sent a 6-digit code to{' '}
+            <span className="font-medium break-all text-foreground">
+              {challenge.sentTo}
+            </span>
+            .
+          </p>
+          <p
+            className={cn(
+              'mt-3 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium tabular-nums',
+              expired
+                ? 'border-destructive/30 bg-destructive/5 text-destructive'
+                : 'bg-card text-foreground',
+            )}
+          >
+            <Clock className="size-3.5" aria-hidden />
+            {expired ? 'The code has expired' : `Expires in ${mmss(left)}`}
+          </p>
+        </>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submitted.current = '';
+          void verify(code);
+        }}
+        className="space-y-5"
+        noValidate
+      >
+        {error && (
+          <Alert variant="destructive" role="alert" className={authAlert}>
+            <AlertCircle />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        {notice && !error && (
+          <Alert className={authAlert}>
+            <MailCheck />
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
+        )}
+        {dead ? (
+          <Button asChild className={authButton}>
+            <Link href="/organizer/login" onClick={clearChallenge}>
+              Sign in again <ArrowRight />
+            </Link>
+          </Button>
+        ) : (
+          <>
+            <div className="space-y-2.5">
+              <Label htmlFor="code">Sign-in code</Label>
+              <CodeInput
+                id="code"
+                value={code}
+                onChange={onChange}
+                autoFocus
+                disabled={busy || expired}
+                describedBy="code-help"
+              />
+              <p id="code-help" className="text-xs text-muted-foreground">
+                Can&apos;t find it? Check spam, or send a new code.
+              </p>
+            </div>
+            <Button
+              type="submit"
+              className={authButton}
+              disabled={busy || code.length !== 6 || expired}
+            >
+              {busy ? (
+                <>
+                  <Loader2 className="animate-spin" /> Signing in…
+                </>
+              ) : (
+                <>
+                  Sign in <ArrowRight />
+                </>
+              )}
             </Button>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="code">Sign-in code</Label>
-                <Input
-                  id="code"
-                  value={code}
-                  onChange={(e) => onChange(e.target.value)}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  placeholder="000000"
-                  autoFocus
-                  disabled={busy || expired}
-                  className="h-12 text-center font-mono text-2xl tracking-[0.5em] placeholder:tracking-[0.5em]"
-                  aria-describedby="code-help"
-                />
-                <p id="code-help" className="text-xs text-muted-foreground">
-                  Can&apos;t find it? Check spam, or send a new code.
-                </p>
-              </div>
+            <div className="flex items-center justify-between gap-3 text-sm">
               <Button
-                type="submit"
-                className="w-full"
-                disabled={busy || code.length !== 6 || expired}
+                type="button"
+                variant="link"
+                className="h-auto px-0 font-medium text-foreground"
+                onClick={() => void resend()}
+                disabled={cooldown > 0}
               >
-                {busy && <Loader2 className="animate-spin" />}
-                {busy ? 'Signing in…' : 'Sign in'}
+                {cooldown > 0
+                  ? `Send a new code (${cooldown}s)`
+                  : 'Send a new code'}
               </Button>
-              <div className="flex items-center justify-between text-sm">
-                <Button
-                  type="button"
-                  variant="link"
-                  className="h-auto px-0"
-                  onClick={() => void resend()}
-                  disabled={cooldown > 0}
-                >
-                  {cooldown > 0
-                    ? `Send a new code (${cooldown}s)`
-                    : 'Send a new code'}
-                </Button>
-                <Link
-                  href="/organizer/login"
-                  onClick={clearChallenge}
-                  className="text-muted-foreground underline-offset-4 hover:underline"
-                >
-                  Use another account
-                </Link>
-              </div>
-            </>
-          )}
-        </form>
-      </CardContent>
-    </Card>
+              <Link
+                href="/organizer/login"
+                onClick={clearChallenge}
+                className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Use another account
+              </Link>
+            </div>
+          </>
+        )}
+      </form>
+    </AuthPanel>
   );
 }

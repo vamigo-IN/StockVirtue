@@ -14,6 +14,7 @@ export const SNAPSHOT_SELECT = {
   authorId: true,
   featuredImageId: true,
   featuredImageCaption: true,
+  featuredImageAlt: true,
   sectors: true,
   seo: true,
   sourceAttribution: true,
@@ -42,6 +43,8 @@ export interface ArticleSnapshot {
   authorId: string | null;
   featuredImageId: string | null;
   featuredImageCaption: string | null;
+  /** Only when the story has its own alt text (older versions never do). */
+  featuredImageAlt?: string;
   sectors: string[];
   seo: Prisma.JsonValue;
   sourceAttribution: Prisma.JsonValue;
@@ -67,6 +70,9 @@ export function snapshotOf(a: SnapshotSource): ArticleSnapshot {
     authorId: a.authorId,
     featuredImageId: a.featuredImageId,
     featuredImageCaption: a.featuredImageCaption,
+    // Left out when empty, so stories without one keep their fingerprint
+    // and the first save after this field arrived records no new version.
+    ...(a.featuredImageAlt ? { featuredImageAlt: a.featuredImageAlt } : {}),
     sectors: a.sectors,
     seo: a.seo,
     sourceAttribution: a.sourceAttribution,

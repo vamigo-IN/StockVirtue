@@ -152,6 +152,15 @@ const AUDIT_LABELS: Record<string, string> = {
   'news.article.breaking_expired': 'Breaking label came off after 24 hours',
   'news.article.notify_on_publish': 'Changed the notification on publish',
   'news.article.notify': 'Sent a notification for an article',
+  'news.article.share_on_publish':
+    'Changed social media sharing for an article',
+  'news.article.social_share': 'Shared an article on social media',
+  'social.setup.update': 'Changed the social media developer apps',
+  'social.account.connect': 'Connected a social media account',
+  'social.account.reconnect': 'Reconnected a social media account',
+  'social.account.update': 'Changed a social media account',
+  'social.account.disconnect': 'Disconnected a social media account',
+  'social.post.retry': 'Retried a social media post',
   'news.comment.create': 'Commented on an article',
   'news.comment.resolve': 'Resolved a comment',
   'news.comment.reopen': 'Reopened a comment',
@@ -207,7 +216,7 @@ export function auditLabel(action: string): string {
 export function auditTone(action: string): 'danger' | 'warning' | 'default' {
   if (action.includes('failed')) return 'danger';
   if (
-    /\.(block|suspend|code_injection|revoke_admin|sign_out_all|reject|unpublish|retract|delete)$/.test(
+    /\.(block|suspend|code_injection|revoke_admin|sign_out_all|reject|unpublish|retract|delete|disconnect)$/.test(
       action,
     )
   ) {

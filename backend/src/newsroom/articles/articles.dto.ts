@@ -142,6 +142,12 @@ export class UpdateArticleDto {
   @MaxLength(500)
   featuredImageCaption?: string;
 
+  /** Same limit as the media library's alt text. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  featuredImageAlt?: string;
+
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(10)

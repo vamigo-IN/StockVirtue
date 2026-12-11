@@ -274,6 +274,8 @@ export interface ArticleCapabilities {
   notify: boolean;
   assign: boolean;
   comment: boolean;
+  /** Share on social media (social.share). Missing from an older API. */
+  share?: boolean;
 }
 
 export interface ArticleListItem {
@@ -465,6 +467,8 @@ export interface ArticleDetail {
   tags: { id: string; name: string; slug: string }[];
   featuredImage: MediaAsset | null;
   featuredImageCaption: string | null;
+  /** This story's alt text for the picture; empty: the library's. */
+  featuredImageAlt?: string | null;
   sectors: string[];
   isFeatured: boolean;
   isBreaking: boolean;
@@ -1650,4 +1654,160 @@ export interface EmailSummary {
   last24h: EmailCounts;
   last7d: EmailCounts;
   kinds: { key: string; label: string }[];
+}
+
+// ── Social media (backend/src/social) ────────────────────────────────────
+
+export type SocialNetwork =
+  | 'FACEBOOK'
+  | 'INSTAGRAM'
+  | 'X'
+  | 'LINKEDIN'
+  | 'THREADS'
+  | 'TELEGRAM';
+export type SocialAccountStatus = 'ACTIVE' | 'NEEDS_RECONNECT' | 'DISCONNECTED';
+export type SocialPostStatus =
+  | 'QUEUED'
+  | 'POSTING'
+  | 'POSTED'
+  | 'SKIPPED'
+  | 'FAILED';
+/** ALL: every story. NEWSROOM: not the News Desk's automatic stories. */
+export type SocialStoryChoice = 'ALL' | 'NEWSROOM';
+/** The networks connected through a sign-in (Telegram takes a bot token). */
+export type SocialConnectSlug = 'x' | 'facebook' | 'linkedin' | 'threads';
+
+export interface SocialAccountSettings {
+  stories: SocialStoryChoice;
+  hashtags: number;
+  /** Automatic posts a day (India time); "Share now" doesn't count. */
+  dailyLimit: number;
+}
+
+export interface SocialAccount {
+  id: string;
+  network: SocialNetwork;
+  networkLabel: string;
+  externalId: string;
+  name: string;
+  username: string | null;
+  pictureUrl: string | null;
+  profileUrl: string | null;
+  status: SocialAccountStatus;
+  problem: string | null;
+  autoPost: boolean;
+  autoPostSince: string;
+  settings: SocialAccountSettings;
+  limits: { maxHashtags: number; maxDailyLimit: number; needsPicture: boolean };
+  tokenExpiresAt: string | null;
+  /** The sign-in renews itself; otherwise it must be connected again before tokenExpiresAt. */
+  renews: boolean;
+  connectedAt: string;
+  connectedBy: string | null;
+  lastPostedAt: string | null;
+  postedToday: number;
+}
+
+export interface SocialAccountsView {
+  accounts: SocialAccount[];
+  /** Which networks can be connected now (their developer app is set up). */
+  ready: Record<SocialConnectSlug | 'instagram' | 'telegram', boolean>;
+}
+
+export interface SocialAppView {
+  ready: boolean;
+  id: string;
+  hasSecret: boolean;
+  /** The saved secret can't be read any more: enter it again. */
+  secretProblem: string | null;
+  /** Register exactly these with the app. */
+  redirectUris: string[];
+}
+
+export interface SocialSetupView {
+  version: number;
+  updatedAt: string | null;
+  utm: boolean;
+  siteUrl: string;
+  apps: {
+    x: SocialAppView;
+    meta: SocialAppView & { configId: string; instagram: boolean };
+    threads: SocialAppView;
+    linkedin: SocialAppView & { organizations: boolean };
+  };
+}
+
+export interface SocialConnectChoice {
+  key: string;
+  network: SocialNetwork;
+  networkLabel: string;
+  name: string;
+  username: string | null;
+  pictureUrl: string | null;
+  /** Why it can't be picked, if so. */
+  blocked: string | null;
+  /** Already connected: picking it renews its sign-in. */
+  connected: boolean;
+}
+
+export type SocialConnectResult =
+  | { kind: 'connected'; accounts: SocialAccount[] }
+  | { kind: 'choose'; grant: string; choices: SocialConnectChoice[] };
+
+export interface SocialPostView {
+  id: string;
+  status: SocialPostStatus;
+  /** Asked for by a person ("Share now" or "Retry"), not automatic. */
+  manual: boolean;
+  url: string | null;
+  note: string | null;
+  text: string | null;
+  attempts: number;
+  dueAt: string;
+  postedAt: string | null;
+  createdAt: string;
+}
+
+export interface SocialLogItem extends SocialPostView {
+  article: { id: string; title: string; slug: string };
+  account: {
+    id: string;
+    network: SocialNetwork;
+    networkLabel: string;
+    name: string;
+    username: string | null;
+    status: SocialAccountStatus;
+  };
+}
+
+export interface SocialPostPage {
+  items: SocialLogItem[];
+  /** The `before` for the next page, or null at the end. */
+  next: string | null;
+  counts: { queued: number; failedThisWeek: number };
+}
+
+/** The editor's Social media card for one story. */
+export interface StorySocialView {
+  shareOnPublish: boolean;
+  live: boolean;
+  firstPublishedAt: string | null;
+  can: { share: boolean };
+  accounts: {
+    account: {
+      id: string;
+      network: SocialNetwork;
+      networkLabel: string;
+      name: string;
+      username: string | null;
+      pictureUrl: string | null;
+      status: SocialAccountStatus;
+      autoPost: boolean;
+      stories: SocialStoryChoice;
+    };
+    /** This story's posts to the account, newest first. */
+    posts: (SocialPostView & { accountId: string })[];
+    /** Posts the story by itself when it goes live. */
+    autoPosts: boolean;
+  }[];
 }

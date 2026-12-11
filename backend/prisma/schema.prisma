@@ -1535,6 +1535,9 @@ model NewsArticle {
   createdById          String?    @db.Uuid
   featuredImageId      String?    @db.Uuid
   featuredImageCaption String?
+  /// The featured image's alt text on this story. Empty: the picture's own
+  /// alt text from the media library.
+  featuredImageAlt     String?
   /// Sector names the story is about ("Banking", "IT").
   sectors              String[]   @default([])
   isFeatured           Boolean    @default(false)
@@ -1570,6 +1573,11 @@ model NewsArticle {
   /// on a live story queues the push directly and leaves this alone.) One
   /// every-reader push per story, ever (news-push.service.ts).
   notifyOnPublish      Boolean    @default(false)
+  /// "Share on social media": when the story first goes live, the worker
+  /// posts it to every connected social account with automatic posting on
+  /// (social/social-posts.service.ts). On unless an editor switches it off;
+  /// once per story and account, ever. "Share now" posts it again by hand.
+  shareOnPublish       Boolean    @default(true)
   createdAt            DateTime   @default(now())
   updatedAt            DateTime   @updatedAt
 
@@ -1592,6 +1600,7 @@ model NewsArticle {
   aiJobs        AiJob[]
   bookmarks     NewsBookmark[]
   pushCampaigns NotificationCampaign[]
+  socialPosts   SocialPost[]
 
   /// Full-text search document. A STORED generated column (headline weight A,
   /// standfirst + summary B, body text C) that Postgres keeps up to date; the
@@ -1860,6 +1869,114 @@ model NotificationCampaign {
   @@index([articleId])
   @@index([createdAt(sort: Desc)])
   @@map("notification_campaigns")
+}
+
+// ─── Social media (the newsroom's own accounts) ────────────────────────────
+
+enum SocialNetwork {
+  FACEBOOK
+  INSTAGRAM
+  X
+  LINKEDIN
+  THREADS
+  TELEGRAM
+}
+
+enum SocialAccountStatus {
+  ACTIVE
+  /// The network no longer accepts its sign-in (expired or revoked): connect
+  /// it again from the portal.
+  NEEDS_RECONNECT
+  /// Disconnected in the portal: its credentials are deleted, the row stays
+  /// for the post history (connecting the same account again revives it).
+  DISCONNECTED
+}
+
+/// A newsroom account on a social network that stories are posted to
+/// (portal: Website › Social media). One row per account on the network.
+model SocialAccount {
+  id             String              @id @default(uuid()) @db.Uuid
+  network        SocialNetwork
+  /// The network's own id: Page id, Instagram user id, X user id, LinkedIn
+  /// person or organization URN, Threads user id, Telegram chat id.
+  externalId     String
+  name           String
+  username       String?
+  pictureUrl     String?
+  profileUrl     String?
+  /// Sealed JSON (SecretBox purpose social-account) with the tokens; never
+  /// sent to the portal. Empty once disconnected.
+  credentials    String              @default("") @db.Text
+  /// When the access token stops working unless it is refreshed (null: it
+  /// doesn't expire, or a refresh token renews it).
+  tokenExpiresAt DateTime?
+  status         SocialAccountStatus @default(ACTIVE)
+  /// What needs attention, in words for the portal.
+  problem        String?
+  /// Post new stories automatically.
+  autoPost       Boolean             @default(true)
+  /// Automatic posts cover stories first published from here on: set when
+  /// the account is connected and whenever automatic posting is switched
+  /// back on, so no backlog goes out at once.
+  autoPostSince  DateTime            @default(now())
+  /// { stories: "ALL" | "NEWSROOM", hashtags, dailyLimit } (social-config.ts)
+  settings       Json                @default("{}")
+  connectedById  String?             @db.Uuid
+  connectedAt    DateTime            @default(now())
+  lastPostedAt   DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  posts SocialPost[]
+
+  @@unique([network, externalId])
+  @@map("social_accounts")
+}
+
+enum SocialPostStatus {
+  QUEUED
+  POSTING
+  POSTED
+  /// Not posted on purpose: the story came down, the daily limit was
+  /// reached, Instagram needs a picture the story hasn't got…
+  SKIPPED
+  FAILED
+}
+
+/// One story on one social account. The automatic post's dedupeKey is
+/// auto:<article>:<account>, so a story goes out automatically once per
+/// account, ever; "Share now" adds manual ones (manual:<uuid>).
+model SocialPost {
+  id            String           @id @default(uuid()) @db.Uuid
+  articleId     String           @db.Uuid
+  accountId     String           @db.Uuid
+  dedupeKey     String           @unique
+  manual        Boolean          @default(false)
+  status        SocialPostStatus @default(QUEUED)
+  /// When it may go out: later after a failed try.
+  dueAt         DateTime         @default(now())
+  attempts      Int              @default(0)
+  /// What was posted: the caption or message.
+  text          String?          @db.Text
+  /// The post on the network, and its address.
+  externalId    String?
+  url           String?
+  /// Why it was skipped, or what went wrong.
+  note          String?
+  requestedById String?          @db.Uuid
+  startedAt     DateTime?
+  postedAt      DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  article NewsArticle   @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  account SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([status, dueAt])
+  @@index([articleId])
+  @@index([accountId, postedAt])
+  @@index([createdAt(sort: Desc)])
+  @@map("social_posts")
 }
 
 // ─── Website configuration ──────────────────────────────────────────────────

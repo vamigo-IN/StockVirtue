@@ -94,6 +94,24 @@ export function checkContentHref(raw: unknown): ContentHref | null {
   return { kind: 'external', href: url.href };
 }
 
+/**
+ * A full address on this site as the path a link must use
+ * ("https://www.stockvirtue.com/organizer/" → "/organizer"), keeping any
+ * ?query and #fragment; null for anything else.
+ */
+export function ownSitePath(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (!isOwnHost(url.hostname)) return null;
+  const path = url.pathname.replace(/(.)\/+$/, '$1');
+  return `${path}${url.search}${url.hash}`;
+}
+
 /** The href to render, or null (render the text without a link). */
 export function contentHref(raw: unknown): string | null {
   return checkContentHref(raw)?.href ?? null;
@@ -111,6 +129,8 @@ export function isStockPath(path: string): boolean {
 
 /* ── Menus (§6.2): a `path` target must also be a known route ────────────── */
 
+// Kept in step with the API's MENU_FIXED_PATHS
+// (backend/src/site-content/schemas/chrome.ts), which decides on save.
 const FIXED_ROUTES = new Set([
   '/',
   '/features',
@@ -125,6 +145,7 @@ const FIXED_ROUTES = new Set([
   '/disclaimer',
   '/organizer',
   '/organizer/apply',
+  '/organizer/login',
   '/organizer/terms',
   '/news',
   '/news/markets',

@@ -28,6 +28,7 @@ export const PERMISSION_GROUPS: Record<string, string> = {
   site: 'Website',
   legal: 'Legal pages',
   ads: 'Ads',
+  social: 'Social media',
   settings: 'Website settings',
   seo: 'SEO',
   notifications: 'Notifications',

@@ -1,19 +1,25 @@
 'use client';
 
-import { AlertCircle, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Info,
+  Loader2,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
+import {
+  AuthPanel,
+  PasswordInput,
+  authAlert,
+  authButton,
+  authField,
+} from '@/components/organizer/auth-ui';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { errorMessage, orgApi } from '@/organizer/api';
@@ -104,76 +110,91 @@ export function LoginForm({
           }
         : null;
 
+  const forgotHref = `/organizer/forgot${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ''}`;
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-xl">Sign in</CardTitle>
-        <CardDescription>
-          Use the email you applied with and your password. We&apos;ll then
-          email you a one-time code.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={submit} className="space-y-4" noValidate>
-          {notice && !error && (
-            <Alert
-              variant={notice.tone === 'error' ? 'destructive' : 'default'}
-            >
-              {notice.tone === 'ok' ? (
-                <CheckCircle2 />
-              ) : notice.tone === 'info' ? (
-                <Info />
-              ) : (
-                <AlertCircle />
-              )}
-              <AlertDescription>{notice.text}</AlertDescription>
-            </Alert>
-          )}
-          {error && (
-            <Alert variant="destructive" role="alert">
+    <AuthPanel
+      step={1}
+      title="Welcome back"
+      description="Sign in with the email you applied with and your password. Then we email you a one-time code."
+    >
+      <form onSubmit={submit} className="space-y-5" noValidate>
+        {notice && !error && (
+          <Alert
+            variant={notice.tone === 'error' ? 'destructive' : 'default'}
+            className={authAlert}
+          >
+            {notice.tone === 'ok' ? (
+              <CheckCircle2 />
+            ) : notice.tone === 'info' ? (
+              <Info />
+            ) : (
               <AlertCircle />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              autoComplete="username"
-              inputMode="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              autoFocus={!presetEmail}
-              required
-            />
-          </div>
-          <div className="space-y-2">
+            )}
+            <AlertDescription>{notice.text}</AlertDescription>
+          </Alert>
+        )}
+        {error && (
+          <Alert variant="destructive" role="alert" className={authAlert}>
+            <AlertCircle />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        <div className="space-y-2">
+          <Label htmlFor="email">Email</Label>
+          <Input
+            id="email"
+            type="email"
+            autoComplete="username"
+            inputMode="email"
+            placeholder="The email you applied with"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoFocus={!presetEmail}
+            required
+            className={authField}
+          />
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-baseline justify-between gap-3">
             <Label htmlFor="password">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoFocus={!!presetEmail}
-              required
-            />
-          </div>
-          <Button type="submit" className="w-full" disabled={busy}>
-            {busy && <Loader2 className="animate-spin" />}
-            {busy ? 'Checking…' : 'Continue'}
-          </Button>
-          <p className="text-center text-sm">
             <Link
-              href={`/organizer/forgot${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ''}`}
-              className="text-muted-foreground underline-offset-4 hover:underline"
+              href={forgotHref}
+              className="text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             >
-              Forgot your password, or never chose one?
+              Forgot password?
             </Link>
-          </p>
-        </form>
-      </CardContent>
-    </Card>
+          </div>
+          <PasswordInput
+            id="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoFocus={!!presetEmail}
+            required
+          />
+        </div>
+        <Button type="submit" className={authButton} disabled={busy}>
+          {busy ? (
+            <>
+              <Loader2 className="animate-spin" /> Checking…
+            </>
+          ) : (
+            <>
+              Continue <ArrowRight />
+            </>
+          )}
+        </Button>
+        <p className="text-center text-sm text-muted-foreground">
+          Approved, but never chose a password?{' '}
+          <Link
+            href={forgotHref}
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+          >
+            Get a link
+          </Link>
+        </p>
+      </form>
+    </AuthPanel>
   );
 }

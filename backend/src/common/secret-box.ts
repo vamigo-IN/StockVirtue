@@ -15,7 +15,11 @@ export type SecretPurpose =
   | 'ai-provider'
   | 'media-storage'
   | 'mail-account'
-  | 'broker-account';
+  | 'broker-account'
+  /** The social networks' developer app secrets (social/social-setup.service.ts). */
+  | 'social-app'
+  /** A connected social account's tokens, and a sign-in waiting for its pick. */
+  | 'social-account';
 
 const VERSION = 'sb1';
 
@@ -33,7 +37,8 @@ export class SecretUnreadableError extends Error {
 /**
  * AES-256-GCM sealing for credentials kept in the database (news-source API
  * keys, AI provider keys, the R2 secret key, the passwords of email accounts
- * and the SmartAPI accounts added in the admin console). Sealed values read
+ * and the SmartAPI accounts added in the admin console, and the social
+ * networks' app secrets and account tokens). Sealed values read
  * "sb1:<key id>:<iv>:<tag>:<ciphertext>": the key id tells a key change
  * (NEWSROOM_SECRETS_KEY or JWT_ACCESS_SECRET rotated) apart from corruption,
  * so the portal can ask for the secret again instead of failing.
