@@ -38,6 +38,12 @@ export const MENU_FIXED_PATHS = [
   '/privacy/requests',
   '/terms',
   '/disclaimer',
+  // hosted tournaments: the organizers' pages (web: FIXED_ROUTES in
+  // web/src/lib/site-content/href.ts, kept in step)
+  '/organizer',
+  '/organizer/apply',
+  '/organizer/login',
+  '/organizer/terms',
   '/news',
   '/news/latest',
   '/news/search',

@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { MenuTarget } from '@/content/site/types';
-import { isKnownSitePath } from '@/lib/site-content/href';
+import { isKnownSitePath, ownSitePath } from '@/lib/site-content/href';
 import { cn } from '@/lib/utils';
 import { useReturnFocus } from './return-focus';
 
@@ -48,6 +48,10 @@ export const SITE_PAGES: { path: string; label: string }[] = [
   { path: '/faq', label: 'FAQ' },
   { path: '/about', label: 'About' },
   { path: '/contact', label: 'Contact' },
+  { path: '/organizer', label: 'Host a trading competition (organizers)' },
+  { path: '/organizer/apply', label: 'Apply to host tournaments' },
+  { path: '/organizer/login', label: 'Organizer sign-in' },
+  { path: '/organizer/terms', label: 'Organizer terms' },
   { path: '/privacy', label: 'Privacy notice' },
   { path: '/privacy/hi', label: 'Privacy notice in Hindi' },
   { path: '/privacy/requests', label: 'Privacy requests and grievances' },
@@ -186,10 +190,25 @@ export function LinkPicker({
     );
   }, [open, value]);
 
-  const pathErr = tab === 'path' ? pathProblem(path, liveSlugs) : null;
-  const urlErr = tab === 'url' ? urlProblem(url) : null;
+  // A full address of this site (https://stockvirtue.com/organizer) is taken
+  // as its path: links to the site itself always use the path.
+  const pathFromUrl = ownSitePath(path);
+  const pathValue = pathFromUrl ?? path.trim();
+  const urlAsPath = tab === 'url' ? ownSitePath(url) : null;
+  const pathErr = tab === 'path' ? pathProblem(pathValue, liveSlugs) : null;
+  const urlErr = tab === 'url' ? (urlAsPath !== null ? pathProblem(urlAsPath, liveSlugs) : urlProblem(url)) : null;
   const picked: MenuTarget | null =
-    tab === 'path' ? (pathErr ? null : { type: 'path', path: path.trim() }) : tab === 'url' ? (urlErr ? null : { type: 'url', url: url.trim() }) : choice;
+    tab === 'path'
+      ? pathErr
+        ? null
+        : { type: 'path', path: pathValue }
+      : tab === 'url'
+        ? urlErr
+          ? null
+          : urlAsPath !== null
+            ? { type: 'path', path: urlAsPath }
+            : { type: 'url', url: url.trim() }
+        : choice;
   const pickedInTab =
     picked &&
     (tab === 'page'
@@ -287,7 +306,11 @@ export function LinkPicker({
               autoComplete="off"
             />
             <p id="pick-path-help" className={pathErr && path ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
-              {pathErr && path ? pathErr : 'A site route, optionally with #section. Files such as /news/feed.xml open as plain links.'}
+              {pathErr && path
+                ? pathErr
+                : pathFromUrl !== null
+                  ? `That is this site’s address, so the link uses its path: ${pathFromUrl}`
+                  : 'A site route, optionally with #section. Files such as /news/feed.xml open as plain links.'}
             </p>
           </TabsContent>
           {allowUrl && (
@@ -305,7 +328,11 @@ export function LinkPicker({
                 autoComplete="off"
               />
               <p id="pick-url-help" className={urlErr && url !== 'https://' ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
-                {urlErr && url !== 'https://' ? urlErr : 'Another site, https only. It opens in a new tab.'}
+                {urlErr && url !== 'https://'
+                  ? urlErr
+                  : urlAsPath !== null
+                    ? `That is a page of this site, so the link uses its path: ${urlAsPath}`
+                    : 'Another site, https only. It opens in a new tab.'}
               </p>
             </TabsContent>
           )}
