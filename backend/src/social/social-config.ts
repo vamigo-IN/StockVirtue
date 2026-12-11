@@ -270,11 +270,14 @@ export function trackedStoryUrl(
   return `${url}?${q.toString()}`;
 }
 
-/** A crop of the story's picture made by the website (news/[slug]/image/[size]). */
+/**
+ * The story's picture as the website makes it (news/[slug]/image/[size]):
+ * og.jpg is the link-card crop, instagram.jpg the whole picture, uncropped.
+ */
 export function storyImageUrl(
   siteUrl: string,
   slug: string,
-  size: 'og.jpg' | '1x1.jpg',
+  size: 'og.jpg' | 'instagram.jpg',
 ): string {
   return `${storyUrl(siteUrl, slug)}/image/${size}`;
 }

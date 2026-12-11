@@ -518,7 +518,8 @@ export class SocialPostsService {
         });
       case SocialNetwork.INSTAGRAM:
         return this.clients.meta.postToInstagram(token, account.externalId, {
-          imageUrl: storyImageUrl(site, story.slug, '1x1.jpg'),
+          // The whole picture: a crop can cut off what it shows.
+          imageUrl: storyImageUrl(site, story.slug, 'instagram.jpg'),
           caption: content.text,
         });
       case SocialNetwork.LINKEDIN: {
