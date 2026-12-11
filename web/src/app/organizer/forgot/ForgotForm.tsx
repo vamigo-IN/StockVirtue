@@ -1,18 +1,17 @@
 'use client';
 
-import { AlertCircle, Loader2, MailCheck } from 'lucide-react';
+import { AlertCircle, ArrowLeft, KeyRound, Loader2, MailCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { z } from 'zod';
+import {
+  AuthPanel,
+  authAlert,
+  authButton,
+  authField,
+} from '@/components/organizer/auth-ui';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { errorMessage, orgApi } from '@/organizer/api';
@@ -53,29 +52,37 @@ export function ForgotForm({ email: presetEmail }: { email?: string }) {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-xl">Choose a password</CardTitle>
-        <CardDescription>
-          Forgot your password, or the link in your approval email expired?
-          We&apos;ll email you a new link.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {sent ? (
-          <div className="space-y-4">
-            <Alert>
-              <MailCheck />
-              <AlertDescription>{sent}</AlertDescription>
-            </Alert>
-            <Button asChild variant="outline" className="w-full">
-              <Link href="/organizer/login">Back to sign in</Link>
+    <div>
+      <Link
+        href="/organizer/login"
+        className="mb-8 inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ArrowLeft className="size-4" aria-hidden /> Back to sign in
+      </Link>
+      {sent ? (
+        <AuthPanel icon={MailCheck} title="Check your inbox" description={sent}>
+          <p className="text-sm text-muted-foreground">
+            Nothing yet? Look in spam, or{' '}
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto p-0 font-medium text-foreground"
+              onClick={() => setSent(null)}
+            >
+              send it again
             </Button>
-          </div>
-        ) : (
-          <form onSubmit={submit} className="space-y-4" noValidate>
+            .
+          </p>
+        </AuthPanel>
+      ) : (
+        <AuthPanel
+          icon={KeyRound}
+          title="Choose a password"
+          description="Forgot your password, or the link in your approval email expired? We'll email you a new link."
+        >
+          <form onSubmit={submit} className="space-y-5" noValidate>
             {error && (
-              <Alert variant="destructive" role="alert">
+              <Alert variant="destructive" role="alert" className={authAlert}>
                 <AlertCircle />
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
@@ -87,27 +94,21 @@ export function ForgotForm({ email: presetEmail }: { email?: string }) {
                 type="email"
                 autoComplete="username"
                 inputMode="email"
+                placeholder="The email you applied with"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoFocus
                 required
+                className={authField}
               />
             </div>
-            <Button type="submit" className="w-full" disabled={busy}>
+            <Button type="submit" className={authButton} disabled={busy}>
               {busy && <Loader2 className="animate-spin" />}
               {busy ? 'Sending…' : 'Email me a link'}
             </Button>
-            <p className="text-center text-sm">
-              <Link
-                href="/organizer/login"
-                className="text-muted-foreground underline-offset-4 hover:underline"
-              >
-                Back to sign in
-              </Link>
-            </p>
           </form>
-        )}
-      </CardContent>
-    </Card>
+        </AuthPanel>
+      )}
+    </div>
   );
 }
