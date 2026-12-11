@@ -12,6 +12,7 @@ import { RedisService } from '../redis/redis.service';
 import { ClientInfo, StaffPrincipal } from '../staff/staff-request';
 import { SocialClients } from './networks/clients';
 import { SocialApiError } from './networks/http';
+import { INSTAGRAM_POST_SCOPES, PAGE_POST_SCOPES } from './networks/meta';
 import { BOT_TOKEN, channelRef } from './networks/telegram';
 import { pkcePair } from './networks/x';
 import {
@@ -65,6 +66,20 @@ interface StoredGrant {
 
 const choiceKey = (a: { network: SocialNetwork; externalId: string }) =>
   `${a.network}:${a.externalId}`;
+
+/**
+ * Why a Meta sign-in can't post, when it lacks a permission posting needs
+ * (null when it has them all, or Facebook wouldn't say).
+ */
+function notGranted(granted: Set<string> | null, need: string[]) {
+  const missing = granted ? need.filter((s) => !granted.has(s)) : [];
+  if (missing.length === 0) return null;
+  const names =
+    missing.length > 1
+      ? `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}`
+      : missing[0];
+  return `The sign-in didn’t include ${names}, which posting needs. Add ${missing.length > 1 ? 'them' : 'it'} to the Meta app’s Facebook Login configuration, then connect again and leave every permission on.`;
+}
 
 /** A found account as connect() takes it (without its pick note). */
 function asAccount(c: ConnectedAccount): ConnectedAccount {
@@ -348,9 +363,16 @@ export class SocialConnectService {
           redirectUri,
         });
         const pages = await this.clients.meta.pages(user.accessToken);
+        // Posting fails later without these: say so now, while connecting.
+        const granted = await this.clients.meta.grantedScopes(
+          app,
+          user.accessToken,
+        );
+        const pageLacks = notGranted(granted, PAGE_POST_SCOPES);
+        const instagramLacks = notGranted(granted, INSTAGRAM_POST_SCOPES);
         const out: (ConnectedAccount & { blocked: string | null })[] = [];
         for (const pg of pages) {
-          const blocked = pg.canPost
+          const role = pg.canPost
             ? null
             : 'Your role on this Page doesn’t include creating posts.';
           out.push({
@@ -362,7 +384,7 @@ export class SocialConnectService {
             profileUrl: pg.link ?? `https://www.facebook.com/${pg.id}`,
             credentials: { accessToken: pg.accessToken },
             tokenExpiresAt: null,
-            blocked,
+            blocked: pageLacks ?? role,
           });
           if (pg.instagram && app.instagram) {
             out.push({
@@ -377,7 +399,7 @@ export class SocialConnectService {
               // Instagram posts go through the linked Page's token.
               credentials: { accessToken: pg.accessToken },
               tokenExpiresAt: null,
-              blocked,
+              blocked: instagramLacks ?? role,
             });
           }
         }

@@ -32,6 +32,12 @@ export const INSTAGRAM_SCOPES = [
   'instagram_basic',
   'instagram_content_publish',
 ];
+/// What posting needs from a sign-in: a Page post, an Instagram post.
+export const PAGE_POST_SCOPES = ['pages_manage_posts', 'pages_read_engagement'];
+export const INSTAGRAM_POST_SCOPES = [
+  'instagram_basic',
+  'instagram_content_publish',
+];
 
 /// An Instagram picture is fetched and checked by Meta before it can be
 /// published: look this many times, this far apart.
@@ -115,6 +121,30 @@ export class MetaClient {
       accessToken: text(field(long, 'access_token')) || shortToken,
       expiresAt: expiresIn(field(long, 'expires_in')),
     };
+  }
+
+  /**
+   * The permissions a sign-in granted, or null when Facebook won't say
+   * (posting tells then). Login for Business grants what the app's
+   * configuration lists, less any the person switched off.
+   */
+  async grantedScopes(
+    app: MetaApp,
+    userToken: string,
+  ): Promise<Set<string> | null> {
+    try {
+      const token = await this.get('debug_token', {
+        input_token: userToken,
+        access_token: `${app.appId}|${app.appSecret}`,
+      });
+      const scopes = field(field(token, 'data'), 'scopes');
+      return Array.isArray(scopes)
+        ? new Set(scopes.map((s) => text(s)).filter(Boolean))
+        : null;
+    } catch (err) {
+      if (err instanceof SocialApiError) return null;
+      throw err;
+    }
   }
 
   /** The Pages the person manages, with Page tokens and linked Instagram accounts. */
@@ -292,20 +322,24 @@ const TEMPORARY_CODES = new Set([1, 2]);
 /// The token is no good (190), or the account or app lacks a permission:
 /// connect again (accepting every permission) or fix the app.
 const AUTH_CODES = new Set([102, 190, 10, 200, 210, 230]);
+/// Meta's refusal of a Page post without the permissions: long, about
+/// groups first, and broken up by stray backslashes.
+const PAGE_POST_REFUSAL = /if posting to a page/i;
+/// A permission named in Meta's text ("Requires instagram_content_publish …").
+const PERMISSION_NAME = /\b(?:pages|instagram|business|publish)_[a-z_]+/;
 
 /** Meta's { error: { message, code, error_subcode, is_transient } }. */
 export function metaError(res: HttpAnswer, what: string): SocialApiError {
   const e = field(res.json, 'error');
   const code = Number(field(e, 'code'));
   const sub = Number(field(e, 'error_subcode'));
-  const message =
+  const said =
     text(field(e, 'error_user_msg')) ||
     text(field(e, 'message')) ||
     `HTTP ${res.status}`;
-  // A setting in the Meta app, not a passing fault: say which one.
-  const hint = /configured as a desktop app/i.test(message)
-    ? ' In Meta for Developers, open App settings › Advanced and set "Native or desktop app?" to No, then connect again.'
-    : '';
+  const message = PAGE_POST_REFUSAL.test(said)
+    ? `${Number.isFinite(code) ? `(#${code}) ` : ''}Posting to a Page needs the pages_manage_posts and pages_read_engagement permissions, from someone whose Page role can create posts`
+    : said.replace(/\s\\(?=\s)/g, '');
   let kind: SocialErrorKind = 'rejected';
   if (AUTH_CODES.has(code) || (code >= 200 && code <= 299)) kind = 'auth';
   else if (
@@ -325,9 +359,15 @@ export function metaError(res: HttpAnswer, what: string): SocialApiError {
   ) {
     kind = 'temporary';
   } else if (res.status === 429) kind = 'rate';
-  const said = clip(message);
+  // A setting in the Meta app, not a passing fault: say which one.
+  const hint = /configured as a desktop app/i.test(message)
+    ? ' In Meta for Developers, open App settings › Advanced and set "Native or desktop app?" to No, then connect again.'
+    : kind === 'auth' && code !== 190 && PERMISSION_NAME.test(message)
+      ? ' Add any permission named here to the Meta app’s Facebook Login configuration if it’s missing.'
+      : '';
+  const shown = clip(message);
   return new SocialApiError(
-    `${what}: ${said}${hint && !/[.!?…]$/.test(said) ? '.' : ''}${hint}`,
+    `${what}: ${shown}${hint && !/[.!?…]$/.test(shown) ? '.' : ''}${hint}`,
     kind,
     res.status,
     retryAfterMs(res.headers),
