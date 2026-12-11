@@ -33,6 +33,29 @@ const CANCELLED = new Set([
   'user_cancelled_authorize',
 ]);
 const GRANT_KEY = (grant: string) => `social:grant:${grant}`;
+const SIGN_IN_LABEL: Record<ConnectSlug, string> = {
+  x: 'X',
+  facebook: 'Facebook',
+  linkedin: 'LinkedIn',
+  threads: 'Threads',
+};
+const HTML_ENTITIES: Record<string, string> = {
+  quot: '"',
+  '#34': '"',
+  apos: "'",
+  '#39': "'",
+  lt: '<',
+  gt: '>',
+  amp: '&',
+};
+
+/** Networks HTML-escape their error text (Scope &quot;…&quot;): plain text. */
+function unescapeHtml(s: string): string {
+  return s.replace(
+    /&(quot|#34|apos|#39|lt|gt|amp);/g,
+    (_, e: string) => HTML_ENTITIES[e],
+  );
+}
 
 interface PendingSignIn {
   slug: ConnectSlug;
@@ -197,7 +220,7 @@ export class SocialConnectService {
       throw new BadRequestException(
         p.error && CANCELLED.has(p.error)
           ? 'The sign-in was cancelled, so nothing was connected.'
-          : `The network didn’t sign you in${p.errorDescription ? `: ${p.errorDescription.slice(0, 300)}` : '.'}`,
+          : await this.refusal(slug, p.error, p.errorDescription),
       );
     }
     const redirectUri = this.setup.redirectUri(slug);
@@ -301,6 +324,31 @@ export class SocialConnectService {
       },
       client,
     );
+  }
+
+  /** Why the network wouldn't sign the person in, and what to do about it. */
+  private async refusal(
+    slug: ConnectSlug,
+    error?: string,
+    description?: string,
+  ): Promise<string> {
+    const said = description
+      ? unescapeHtml(description).replace(/\s+/g, ' ').trim().slice(0, 300)
+      : '';
+    const what = `${SIGN_IN_LABEL[slug]} didn’t sign you in${said ? `: ${said}` : ''}`;
+    let advice = '';
+    // LinkedIn refuses the whole sign-in when the app lacks one permission.
+    if (
+      slug === 'linkedin' &&
+      (error === 'unauthorized_scope_error' ||
+        /not authorized for your application/i.test(said))
+    ) {
+      const app = await this.setup.app('linkedin');
+      advice = app.organizations
+        ? ' Company pages need an app that LinkedIn has approved for its Community Management API. Until then, switch off Company pages under Developer apps › LinkedIn to post as your own profile.'
+        : ' In the LinkedIn Developer Portal, add the products Sign In with LinkedIn using OpenID Connect and Share on LinkedIn to the app.';
+    }
+    return `${what}${/[.!?…]$/.test(what) ? '' : '.'}${advice}`;
   }
 
   /** Network errors as answers the portal can show. */

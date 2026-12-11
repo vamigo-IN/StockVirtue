@@ -238,9 +238,13 @@ export function DeveloperApps() {
               In the LinkedIn Developer Portal, create an app linked to your
               company page, add the products Sign In with LinkedIn using
               OpenID Connect and Share on LinkedIn, and add the callback
-              address under Authorized redirect URLs. LinkedIn sign-ins last
-              60 days unless LinkedIn gives the app refresh tokens; the
-              account then shows when to connect it again.
+              address under Authorized redirect URLs. That posts as your own
+              profile. Company pages need a second app with only the
+              Community Management API, which LinkedIn reviews; once it’s
+              approved, enter that app here instead and switch Company pages
+              on. LinkedIn sign-ins last 60 days unless LinkedIn gives the app
+              refresh tokens; the account then shows when to connect it
+              again.
             </>
           }
         >
@@ -251,7 +255,7 @@ export function DeveloperApps() {
               set({ linkedin: { ...form.linkedin, organizations: v } })
             }
             label="Company pages"
-            hint="Needs LinkedIn’s Community Management API product on the app (LinkedIn reviews the request). Off: only the signed-in member’s own profile."
+            hint="On: the app above must be one LinkedIn approved for its Community Management API (an app with no other products); it posts to your company pages and your own profile. Off: your own profile only."
           />
         </AppSection>
 

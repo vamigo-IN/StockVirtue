@@ -26,8 +26,15 @@ const API = 'https://api.linkedin.com';
 /// LinkedIn's versioned API (YYYYMM); each version works for at least a year.
 export const LINKEDIN_VERSION = '202609';
 
+/// An app with Sign In with LinkedIn using OpenID Connect and Share on
+/// LinkedIn: the member's own profile.
 export const MEMBER_SCOPES = ['openid', 'profile', 'w_member_social'];
+/// An app with the Community Management API, which LinkedIn gives only to
+/// an app with no other product (so no OpenID Connect): company pages and
+/// the member's own profile, the member read with r_basicprofile.
 export const ORGANIZATION_SCOPES = [
+  'r_basicprofile',
+  'w_member_social',
   'w_organization_social',
   'rw_organization_admin',
 ];
@@ -71,10 +78,9 @@ export class LinkedInClient {
       client_id: p.app.clientId,
       redirect_uri: p.redirectUri,
       state: p.state,
-      scope: [
-        ...MEMBER_SCOPES,
-        ...(p.app.organizations ? ORGANIZATION_SCOPES : []),
-      ].join(' '),
+      scope: (p.app.organizations ? ORGANIZATION_SCOPES : MEMBER_SCOPES).join(
+        ' ',
+      ),
     });
     return `${AUTHORIZE}?${q.toString()}`;
   }
@@ -117,11 +123,16 @@ export class LinkedInClient {
     };
   }
 
-  /** The signed-in member (OpenID Connect userinfo). */
+  /**
+   * The signed-in member: OpenID Connect's userinfo, or for a company pages
+   * app (no OpenID Connect, so LinkedIn refuses userinfo with a 403) the
+   * basic profile.
+   */
   async me(token: string): Promise<LinkedInAuthor> {
     const res = await this.http.request(`${API}/v2/userinfo`, {
       headers: { authorization: `Bearer ${token}` },
     });
+    if (res.status === 403) return this.basicProfile(token);
     if (!res.ok) throw linkedInError(res, 'LinkedIn');
     const sub = text(field(res.json, 'sub'));
     if (!sub)
@@ -132,6 +143,36 @@ export class LinkedInClient {
       username: null,
       pictureUrl: text(field(res.json, 'picture')) || null,
       profileUrl: null,
+    };
+  }
+
+  /** The signed-in member from the basic profile (r_basicprofile). */
+  private async basicProfile(token: string): Promise<LinkedInAuthor> {
+    const res = await this.http.request(`${API}/v2/me`, {
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-restli-protocol-version': '2.0.0',
+      },
+    });
+    if (!res.ok) throw linkedInError(res, 'LinkedIn');
+    const id = text(field(res.json, 'id'));
+    if (!id)
+      throw new SocialApiError('LinkedIn sent no member id.', 'temporary');
+    const vanity = text(field(res.json, 'vanityName'));
+    const name = [
+      text(field(res.json, 'localizedFirstName')),
+      text(field(res.json, 'localizedLastName')),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return {
+      urn: `urn:li:person:${id}`,
+      name: name || 'LinkedIn member',
+      username: vanity || null,
+      pictureUrl: null,
+      profileUrl: vanity
+        ? `https://www.linkedin.com/in/${encodeURIComponent(vanity)}/`
+        : null,
     };
   }
 
