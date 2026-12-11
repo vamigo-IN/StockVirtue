@@ -302,6 +302,10 @@ export function metaError(res: HttpAnswer, what: string): SocialApiError {
     text(field(e, 'error_user_msg')) ||
     text(field(e, 'message')) ||
     `HTTP ${res.status}`;
+  // A setting in the Meta app, not a passing fault: say which one.
+  const hint = /configured as a desktop app/i.test(message)
+    ? ' In Meta for Developers, open App settings › Advanced and set "Native or desktop app?" to No, then connect again.'
+    : '';
   let kind: SocialErrorKind = 'rejected';
   if (AUTH_CODES.has(code) || (code >= 200 && code <= 299)) kind = 'auth';
   else if (
@@ -312,14 +316,18 @@ export function metaError(res: HttpAnswer, what: string): SocialApiError {
   ) {
     kind = 'rate';
   } else if (
-    TEMPORARY_CODES.has(code) ||
+    // Codes 1 and 2 also come with a plain 400 for a bad request or app
+    // setting (the "desktop app" one): only a server-side fault is worth
+    // waiting out.
+    (TEMPORARY_CODES.has(code) && res.status !== 400) ||
     field(e, 'is_transient') === true ||
     res.status >= 500
   ) {
     kind = 'temporary';
   } else if (res.status === 429) kind = 'rate';
+  const said = clip(message);
   return new SocialApiError(
-    `${what}: ${clip(message)}`,
+    `${what}: ${said}${hint && !/[.!?…]$/.test(said) ? '.' : ''}${hint}`,
     kind,
     res.status,
     retryAfterMs(res.headers),

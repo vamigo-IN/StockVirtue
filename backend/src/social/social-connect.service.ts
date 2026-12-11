@@ -295,8 +295,9 @@ export class SocialConnectService {
     } catch (err) {
       if (!(err instanceof SocialApiError)) throw err;
       if (err.kind === 'temporary' || err.kind === 'rate') {
+        const m = err.message.trim();
         throw new ServiceUnavailableException(
-          `${err.message} Try again in a moment.`,
+          `${/[.!?…]$/.test(m) ? m : `${m}.`} Try again in a moment.`,
         );
       }
       throw new BadRequestException(err.message);
