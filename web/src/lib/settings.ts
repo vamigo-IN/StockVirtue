@@ -77,6 +77,22 @@ export interface SiteConfig {
     /** Days within which requests and grievances are answered (at most 90). */
     responseDays: number;
   };
+  /**
+   * The newsroom in structured data (Publisher tab): its policy pages, each
+   * a path on this site or an https:// address (blank = not listed), when it
+   * started, and other official profiles (one https:// address per line).
+   */
+  publisher: {
+    editorialPolicy: string;
+    correctionsPolicy: string;
+    ethicsPolicy: string;
+    factCheckingPolicy: string;
+    ownershipPage: string;
+    teamPage: string;
+    feedbackPage: string;
+    foundingDate: string;
+    otherProfiles: string;
+  };
 }
 
 export const DEFAULT_CONFIG: SiteConfig = {
@@ -117,6 +133,17 @@ export const DEFAULT_CONFIG: SiteConfig = {
     officerEmail: '',
     officerPhone: '',
     responseDays: 30,
+  },
+  publisher: {
+    editorialPolicy: '',
+    correctionsPolicy: '',
+    ethicsPolicy: '',
+    factCheckingPolicy: '',
+    ownershipPage: '',
+    teamPage: '',
+    feedbackPage: '',
+    foundingDate: '',
+    otherProfiles: '',
   },
 };
 
@@ -179,6 +206,7 @@ function mergeConfig(c: Partial<SiteConfig> | undefined): SiteConfig {
     analytics: { ...DEFAULT_CONFIG.analytics, ...(c?.analytics ?? {}) },
     ads: { ...DEFAULT_CONFIG.ads, ...(c?.ads ?? {}) },
     privacy: { ...DEFAULT_CONFIG.privacy, ...(c?.privacy ?? {}) },
+    publisher: { ...DEFAULT_CONFIG.publisher, ...(c?.publisher ?? {}) },
   };
 }
 

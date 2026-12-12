@@ -34,6 +34,7 @@ import {
 import type { ArticleDetail, Category, StockRef, Tag } from '@/portal/types';
 import type { Draft, DraftKey } from './draft';
 import { NotifyControl } from './NotifyControl';
+import { GoogleCard } from './GoogleCard';
 import { SocialCard } from './SocialCard';
 
 const SECTORS = [
@@ -818,6 +819,8 @@ export function DetailsPanel({
       )}
 
       {article.can.share && <SocialCard article={article} />}
+
+      <GoogleCard article={article} />
 
       <MediaPicker
         open={pickImage}

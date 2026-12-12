@@ -45,6 +45,7 @@ import { ArticleCapabilities, capabilities, has } from './article-access';
 import { MADE_AUTOMATICALLY, SELECT_ALL_MAX } from './article-bulk';
 import { recordVersion, storedSnapshot } from './article-versions';
 import { UpdateArticleDto } from './articles.dto';
+import { UNCHECKED_WHERE } from '../../search-console/search-console-config';
 
 export const STALE_VERSION =
   'Someone else saved this article after you opened it. Reload to get their changes, then make yours again.';
@@ -131,6 +132,16 @@ const LIST_SELECT = {
   featuredImage: true,
   wordCount: true,
   _count: { select: { comments: true, sourceItems: true } },
+  // What Google said (Search Console), for the list's "Google" badge.
+  indexStatus: {
+    select: {
+      indexed: true,
+      verdict: true,
+      coverageState: true,
+      checkedAt: true,
+      error: true,
+    },
+  },
 } satisfies Prisma.NewsArticleSelect;
 
 type Scope = 'all' | 'mine' | 'assigned';
@@ -145,6 +156,11 @@ export interface ArticleQuery {
   origin?: 'automatic' | 'newsroom';
   /** short: under MIN_INDEXABLE_WORDS words (kept out of search engines and ads). */
   length?: 'short';
+  /**
+   * What Google said about a published story (Search Console): indexed,
+   * not_indexed, or unchecked (no answer yet).
+   */
+  google?: 'indexed' | 'not_indexed' | 'unchecked';
 }
 
 /** Articles: reading, saving, versions. Workflow moves live in ArticleWorkflowService. */
@@ -202,6 +218,19 @@ export class ArticlesService {
     if (q.length === 'short') {
       and.push({ wordCount: { lt: MIN_INDEXABLE_WORDS } });
     }
+    if (q.google === 'indexed') {
+      and.push({ indexStatus: { is: { indexed: true } } });
+    } else if (q.google === 'not_indexed') {
+      and.push({ indexStatus: { is: { indexed: false } } });
+    } else if (q.google === 'unchecked') {
+      // As the sweep: published, not retracted, long enough to offer
+      // search engines.
+      and.push(
+        { status: NewsStatus.PUBLISHED, retractedAt: null },
+        { wordCount: { gte: MIN_INDEXABLE_WORDS } },
+        UNCHECKED_WHERE,
+      );
+    }
     const term = q.q?.trim();
     if (term) {
       and.push({
@@ -227,7 +256,7 @@ export class ArticlesService {
     });
     const more = rows.length > q.limit;
     const items = (more ? rows.slice(0, q.limit) : rows).map(
-      ({ featuredImage, _count, ...r }) => ({
+      ({ featuredImage, _count, indexStatus, ...r }) => ({
         ...r,
         thumbUrl: featuredImage
           ? this.media.view(featuredImage).thumbUrl
@@ -235,6 +264,7 @@ export class ArticlesService {
         comments: _count.comments,
         // As MADE_AUTOMATICALLY: from a news source, created by no one.
         automatic: !r.createdBy && _count.sourceItems > 0,
+        google: indexStatus,
       }),
     );
     return { items, nextCursor: more ? items[items.length - 1].id : null };

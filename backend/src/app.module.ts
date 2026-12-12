@@ -22,6 +22,7 @@ import { IngestionModule } from './ingestion/ingestion.module';
 import { MarketDisplayModule } from './market-display/market-display.module';
 import { NewsroomModule } from './newsroom/newsroom.module';
 import { SocialModule } from './social/social.module';
+import { SearchConsoleModule } from './search-console/search-console.module';
 import { SmartApiModule } from './smartapi/smartapi.module';
 import { MarketModule } from './market/market.module';
 import { WatchlistsModule } from './watchlists/watchlists.module';
@@ -114,6 +115,8 @@ import { TournamentsModule } from './tournaments/tournaments.module';
     // Social media accounts the newsroom posts stories to (posting itself
     // runs in the worker).
     SocialModule,
+    // Whether Google has indexed each story (the checks run in the worker).
+    SearchConsoleModule,
     MarketDisplayModule,
     IngestionModule,
     AiModule,

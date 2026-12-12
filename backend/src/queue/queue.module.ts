@@ -20,6 +20,11 @@ export const QUEUES = {
    */
   social: 'newsroom-social',
   /**
+   * Whether Google has indexed the published stories (Search Console URL
+   * Inspection), a 10-minute sweep. Worker only; see search-console/.
+   */
+  searchConsole: 'newsroom-search-console',
+  /**
    * Emails with a one-time code (sign-up, sign-in, password reset, staff and
    * admin codes, privacy request codes). Worked by the API and the worker, so
    * codes still go out while the worker is down. See mail/mail-queue.ts.

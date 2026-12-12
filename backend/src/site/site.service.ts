@@ -21,7 +21,10 @@ import {
   adNetworks,
   badAdsTxtLine,
   badRobotsLine,
+  foundingDateProblem,
+  PUBLISHER_PAGES,
   readConfig,
+  readProfiles,
   SiteConfig,
   SiteConfigGroup,
   tidyLines,
@@ -307,6 +310,16 @@ export class SiteService {
         otherNetworks: adNetworks(a.otherNetworks ?? current.ads.otherNetworks).join(', '),
         withoutConsent: a.withoutConsent ?? current.ads.withoutConsent,
       } as SiteConfig[G];
+    }
+    if (group === 'publisher') {
+      const p = input as SiteConfig['publisher'];
+      const dateProblem = foundingDateProblem(p.foundingDate);
+      if (dateProblem) throw new BadRequestException(dateProblem);
+      const { profiles, problem } = readProfiles(p.otherProfiles);
+      if (problem) throw new BadRequestException(problem);
+      const next = { ...p, otherProfiles: profiles.join('\n') };
+      for (const key of PUBLISHER_PAGES) next[key] = p[key].trim();
+      return next as SiteConfig[G];
     }
     return { ...input };
   }

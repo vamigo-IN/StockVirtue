@@ -1601,6 +1601,7 @@ model NewsArticle {
   bookmarks     NewsBookmark[]
   pushCampaigns NotificationCampaign[]
   socialPosts   SocialPost[]
+  indexStatus   NewsIndexStatus?
 
   /// Full-text search document. A STORED generated column (headline weight A,
   /// standfirst + summary B, body text C) that Postgres keeps up to date; the
@@ -1977,6 +1978,44 @@ model SocialPost {
   @@index([accountId, postedAt])
   @@index([createdAt(sort: Desc)])
   @@map("social_posts")
+}
+
+/// Whether Google has indexed a published story, as Search Console's URL
+/// Inspection reports it: checked by the worker's sweep (search-console/)
+/// and "Check now", one row per story.
+model NewsIndexStatus {
+  articleId       String    @id @db.Uuid
+  /// The address that was checked.
+  url             String
+  /// On Google (verdict PASS); null until Google has answered.
+  indexed         Boolean?
+  /// PASS, NEUTRAL (excluded), FAIL…
+  verdict         String?
+  /// Google's own words: "Submitted and indexed", "Crawled - currently not indexed"…
+  coverageState   String?
+  indexingState   String?
+  pageFetchState  String?
+  robotsTxtState  String?
+  /// The address Google treats as the original, when it has one.
+  googleCanonical String?
+  lastCrawlAt     DateTime?
+  /// The story's report in Search Console.
+  inspectionLink  String?
+  /// Why the last check failed; cleared by a good one.
+  error           String?
+  /// Failed checks in a row.
+  failures        Int       @default(0)
+  checkedAt       DateTime?
+  /// When the sweep checks it again.
+  nextCheckAt     DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  article NewsArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@index([nextCheckAt])
+  @@index([indexed])
+  @@map("news_index_status")
 }
 
 // ─── Website configuration ──────────────────────────────────────────────────

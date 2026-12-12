@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { ArticleStatusBadge } from '@/components/portal/ArticleStatusBadge';
+import { GoogleIndexBadge } from '@/components/portal/GoogleIndexBadge';
 import {
   EmptyState,
   PageHeader,
@@ -184,6 +185,10 @@ export function ArticlesView() {
     'all',
   );
   const [length, setLength] = useState<'all' | 'short'>('all');
+  const [google, setGoogle] = useState<
+    'all' | 'indexed' | 'not_indexed' | 'unchecked'
+  >('all');
+  const seesGoogle = can(me, 'seo.read');
   const [creating, setCreating] = useState(false);
   const categories = useCategories();
   useEffect(() => {
@@ -198,9 +203,14 @@ export function ArticlesView() {
     ...(categoryId !== 'all' ? { categoryId } : {}),
     ...(origin !== 'all' ? { origin } : {}),
     ...(length !== 'all' ? { length } : {}),
+    ...(google !== 'all' ? { google } : {}),
   };
   const filtered =
-    !!q || categoryId !== 'all' || origin !== 'all' || length !== 'all';
+    !!q ||
+    categoryId !== 'all' ||
+    origin !== 'all' ||
+    length !== 'all' ||
+    google !== 'all';
   const list = useArticles(filters);
   const counts = useArticleCounts(scope);
   const rows = list.data?.pages.flatMap((p) => p.items) ?? [];
@@ -383,6 +393,22 @@ export function ArticlesView() {
             <SelectItem value="short">Under {SHORT_WORDS} words</SelectItem>
           </SelectContent>
         </Select>
+        {seesGoogle && (
+          <Select
+            value={google}
+            onValueChange={(v) => setGoogle(v as typeof google)}
+          >
+            <SelectTrigger className="sm:w-44" aria-label="On Google">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Google: any</SelectItem>
+              <SelectItem value="indexed">On Google</SelectItem>
+              <SelectItem value="not_indexed">Not on Google</SelectItem>
+              <SelectItem value="unchecked">Not checked yet</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
       </div>
 
       {list.error ? (
@@ -542,7 +568,12 @@ export function ArticlesView() {
                     </p>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
-                    <ArticleStatusBadge status={a.status} />
+                    <div className="flex flex-wrap items-center justify-end gap-1">
+                      {seesGoogle && a.status === 'PUBLISHED' && (
+                        <GoogleIndexBadge google={a.google} />
+                      )}
+                      <ArticleStatusBadge status={a.status} />
+                    </div>
                     <span
                       className="text-xs text-muted-foreground"
                       title={formatDateTime(a.updatedAt)}

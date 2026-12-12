@@ -92,6 +92,13 @@ export function absolute(path: string): string {
   return `${SITE.url}${path}`;
 }
 
+/**
+ * The publisher's node id in structured data: the NewsMediaOrganization
+ * every page describes in full (components/JsonLd.tsx), which stories name
+ * as their publisher.
+ */
+export const ORGANIZATION_ID = `${SITE.url}/#organization`;
+
 /** The copy social networks should use: about 1200 px wide when we have one. */
 export function shareImage(img: NewsImage | null) {
   if (!img) return null;
@@ -250,7 +257,8 @@ export function newsArticleJsonLd(
     dateModified: istIso(a.updatedAt),
     author: [author],
     publisher: {
-      '@type': 'Organization',
+      '@type': 'NewsMediaOrganization',
+      '@id': ORGANIZATION_ID,
       name: SITE.name,
       url: SITE.url,
       logo: {

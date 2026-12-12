@@ -222,6 +222,19 @@ export interface SiteConfigData {
     officerPhone: string;
     responseDays: number;
   };
+  /** Policy pages, founding date and other profiles in the structured data. */
+  publisher: {
+    editorialPolicy: string;
+    correctionsPolicy: string;
+    ethicsPolicy: string;
+    factCheckingPolicy: string;
+    ownershipPage: string;
+    teamPage: string;
+    feedbackPage: string;
+    foundingDate: string;
+    /** One https:// address per line. */
+    otherProfiles: string;
+  };
 }
 
 export interface SiteImageRef {
@@ -300,6 +313,72 @@ export interface ArticleListItem {
   wordCount?: number;
   /** Made from a news source by no one (auto-stories). Missing from an older API. */
   automatic?: boolean;
+  /** What Google said (Search Console); null until checked. Missing from an older API. */
+  google?: ArticleGoogleBadge | null;
+}
+
+/** The Articles list's view of a story on Google. */
+export interface ArticleGoogleBadge {
+  /** On Google; null: no answer yet (or set aside, verdict NOT_OFFERED). */
+  indexed: boolean | null;
+  verdict: string | null;
+  coverageState: string | null;
+  checkedAt: string | null;
+  error: string | null;
+}
+
+/** A story's full Search Console record (the Google card). */
+export interface ArticleIndexStatus {
+  url: string;
+  indexed: boolean | null;
+  /** PASS, NEUTRAL, FAIL…; NOT_OFFERED: noindex, so not checked automatically. */
+  verdict: string | null;
+  /** Google's words: "Submitted and indexed", "Crawled - currently not indexed"… */
+  coverageState: string | null;
+  indexingState: string | null;
+  pageFetchState: string | null;
+  robotsTxtState: string | null;
+  googleCanonical: string | null;
+  lastCrawlAt: string | null;
+  inspectionLink: string | null;
+  error: string | null;
+  failures: number;
+  checkedAt: string | null;
+  nextCheckAt: string;
+}
+
+/** GET staff/search-console/articles/:id */
+export interface ArticleGoogleView {
+  /** Search Console is set up. */
+  ready: boolean;
+  published: boolean;
+  url: string;
+  status: ArticleIndexStatus | null;
+}
+
+/** GET staff/search-console */
+export interface SearchConsoleView {
+  version: number;
+  updatedAt: string | null;
+  /** "sc-domain:stockvirtue.com" or "https://stockvirtue.com/". */
+  property: string;
+  /** The service account to add as a user of the property. */
+  clientEmail: string;
+  hasKey: boolean;
+  keyProblem: string | null;
+  enabled: boolean;
+  dailyLimit: number;
+  ready: boolean;
+  status: {
+    problem: string | null;
+    problemAt: string | null;
+    pausedUntil: string | null;
+    lastOkAt: string | null;
+  };
+  usedToday: number;
+  googleQuota: number;
+  stories: { indexed: number; notIndexed: number; unchecked: number };
+  siteUrl: string;
 }
 
 export interface ArticlePage {

@@ -16,6 +16,7 @@ import type {
   ArticleComment,
   ArticleCounts,
   ArticleDetail,
+  ArticleGoogleView,
   ArticlePage,
   AuditPage,
   EmailAlert,
@@ -57,6 +58,7 @@ import type {
   SocialAccountsView,
   SocialPostPage,
   SocialPostStatus,
+  SearchConsoleView,
   SocialNetwork,
   SocialSetupView,
   SourceItemDetail,
@@ -138,6 +140,9 @@ export const qk = {
   socialSetup: ['social', 'setup'] as const,
   socialPosts: (f: SocialPostFilters) => ['social', 'posts', f] as const,
   storySocial: (id: string) => ['article', id, 'social'] as const,
+  // Google Search Console
+  searchConsole: ['search-console'] as const,
+  storyGoogle: (id: string) => ['article', id, 'google'] as const,
 };
 
 /** Filters of the Social media post log. */
@@ -189,6 +194,8 @@ export interface ArticleFilters {
   origin?: 'automatic' | 'newsroom';
   /** 'short': under 300 words (too short to index or carry ads). */
   length?: 'short';
+  /** What Google said about published stories (Search Console). */
+  google?: 'indexed' | 'not_indexed' | 'unchecked';
 }
 
 /** The signed-in person, seeded by the server and refreshed on focus. */
@@ -761,6 +768,25 @@ export const useStorySocial = (
       poll && q.state.data && poll(q.state.data) && q.state.dataUpdateCount < 90
         ? 10_000
         : false,
+  });
+
+// ── Google Search Console ─────────────────────────────────────────────────
+
+/** The setup and how the checks are going (Site settings › Search Console). */
+export const useSearchConsole = (enabled = true) =>
+  useQuery({
+    queryKey: qk.searchConsole,
+    queryFn: () => api<SearchConsoleView>('staff/search-console'),
+    enabled,
+  });
+
+/** A story's Google card in the editor. */
+export const useStoryGoogle = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: qk.storyGoogle(id),
+    queryFn: () =>
+      api<ArticleGoogleView>(`staff/search-console/articles/${id}`),
+    enabled,
   });
 
 /** After connecting, changing or disconnecting accounts, or a post was asked for. */

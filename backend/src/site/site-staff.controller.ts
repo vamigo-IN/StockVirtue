@@ -17,6 +17,7 @@ import {
   AnalyticsDto,
   BrandingDto,
   PrivacyContactDto,
+  PublisherDto,
   SearchSettingsDto,
   UpdateSiteSettingsDto,
 } from './site.dto';
@@ -141,6 +142,22 @@ export class SiteStaffController {
     return this.site.updateConfig(
       actor,
       'privacy',
+      { ...dto },
+      this.client(req),
+    );
+  }
+
+  /** Policy pages and profiles in the structured data (Publisher tab). */
+  @StaffOnly('seo.update')
+  @Put('config/publisher')
+  publisher(
+    @CurrentStaff() actor: StaffPrincipal,
+    @Body() dto: PublisherDto,
+    @Req() req: Request,
+  ) {
+    return this.site.updateConfig(
+      actor,
+      'publisher',
       { ...dto },
       this.client(req),
     );

@@ -58,6 +58,12 @@ import { SocialAccountsService } from '../social/social-accounts.service';
 import { SocialPostsService } from '../social/social-posts.service';
 import { SocialProcessor, SocialScheduler } from '../social/social.processor';
 import { SocialSetupService } from '../social/social-setup.service';
+import { GoogleSearchConsole } from '../search-console/google-search-console';
+import {
+  SearchConsoleProcessor,
+  SearchConsoleScheduler,
+} from '../search-console/search-console.processor';
+import { SearchConsoleService } from '../search-console/search-console.service';
 import { StorageService } from '../storage/storage.service';
 import { RealtimeBusService } from '../ticks/realtime-bus.service';
 import {
@@ -114,6 +120,7 @@ import {
     BullModule.registerQueue({ name: QUEUES.ai }),
     BullModule.registerQueue({ name: QUEUES.push }),
     BullModule.registerQueue({ name: QUEUES.social }),
+    BullModule.registerQueue({ name: QUEUES.searchConsole }),
     BullModule.registerQueue({ name: QUEUES.tradeSummary }),
     BullModule.registerQueue({ name: QUEUES.signupReminders }),
   ],
@@ -167,6 +174,12 @@ import {
     SocialPostsService,
     SocialProcessor,
     SocialScheduler,
+    // Whether Google has indexed each story (a 10-minute sweep): the
+    // database, Redis and Google's Search Console API only.
+    GoogleSearchConsole,
+    SearchConsoleService,
+    SearchConsoleProcessor,
+    SearchConsoleScheduler,
     // W7: the current privacy notice version (consent, data exports,
     // erasure) and the app notice gate's switch (news-push audiences),
     // reloaded on the API's Redis message.

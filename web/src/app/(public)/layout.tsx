@@ -38,7 +38,7 @@ export default async function PublicLayout({
       <RawHtml html={settings.headCode} />
       <RawHtml html={settings.bodyStartCode} />
       <SiteScripts config={settings.config} cookieVersion={settings.cookieConsent.version} />
-      <JsonLd logoUrl={settings.config.branding.logo?.url} />
+      <JsonLd settings={settings} />
       <div
         id="sv-public"
         className={`${publicFontVars} ${articleSerif.variable}`}

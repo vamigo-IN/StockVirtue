@@ -15,6 +15,8 @@ import { AdsTab } from './AdsTab';
 import { AnalyticsTab } from './AnalyticsTab';
 import { BrandingTab } from './BrandingTab';
 import { PrivacyTab } from './PrivacyTab';
+import { PublisherTab } from './PublisherTab';
+import { SearchConsoleTab } from './SearchConsoleTab';
 import { SearchTab } from './SearchTab';
 import { SettingsView } from './SettingsView';
 
@@ -32,6 +34,16 @@ export function SettingsTabs() {
       key: 'search',
       label: 'Search & indexing',
       show: read || can(me, 'seo.read'),
+    },
+    {
+      key: 'publisher',
+      label: 'Publisher',
+      show: read || can(me, 'seo.read'),
+    },
+    {
+      key: 'search-console',
+      label: 'Search Console',
+      show: can(me, 'seo.read'),
     },
     { key: 'analytics', label: 'Analytics', show: read },
     {
@@ -116,6 +128,39 @@ export function SettingsTabs() {
             {withConfig((view) => (
               <SearchTab view={view} canEdit={can(me, 'seo.update')} />
             ))}
+          </TabsContent>
+        )}
+        {tabs.some((t) => t.key === 'publisher') && (
+          <TabsContent
+            value="publisher"
+            forceMount
+            className="mt-6 data-[state=inactive]:hidden"
+          >
+            {withConfig((view) =>
+              // An API from before this tab sends no publisher group.
+              view.config.publisher ? (
+                <PublisherTab
+                  view={view}
+                  canEdit={can(me, 'seo.update')}
+                  canListPages={
+                    read || can(me, 'site.manage') || can(me, 'legal.manage')
+                  }
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Restart the API to edit the publisher details.
+                </p>
+              ),
+            )}
+          </TabsContent>
+        )}
+        {tabs.some((t) => t.key === 'search-console') && (
+          <TabsContent
+            value="search-console"
+            forceMount
+            className="mt-6 data-[state=inactive]:hidden"
+          >
+            <SearchConsoleTab canEdit={can(me, 'seo.update')} />
           </TabsContent>
         )}
         {read && (

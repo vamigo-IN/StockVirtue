@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
@@ -16,7 +17,11 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
-import { ADS_WITHOUT_CONSENT, type AdsWithoutConsent } from './site-config';
+import {
+  ADS_WITHOUT_CONSENT,
+  type AdsWithoutConsent,
+  PAGE_LINK,
+} from './site-config';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -209,6 +214,33 @@ export class PrivacyContactDto {
 
   /** The law allows at most 90 days. */
   @IsInt() @Min(1) @Max(90) responseDays!: number;
+}
+
+const pageLink = (label: string) =>
+  applyDecorators(
+    Transform(trim),
+    IsString(),
+    MaxLength(300),
+    Matches(new RegExp(`^$|${PAGE_LINK.source}`, PAGE_LINK.flags), {
+      message: `${label}: enter a page of this site such as /editorial-policy, or a full https:// address.`,
+    }),
+  );
+
+/** The Publisher tab: policy pages, founding date and other profiles. */
+export class PublisherDto {
+  @pageLink('Editorial policy') editorialPolicy!: string;
+  @pageLink('Corrections policy') correctionsPolicy!: string;
+  @pageLink('Ethics policy') ethicsPolicy!: string;
+  @pageLink('Fact-checking policy') factCheckingPolicy!: string;
+  @pageLink('Ownership and funding') ownershipPage!: string;
+  @pageLink('Team page') teamPage!: string;
+  @pageLink('Feedback page') feedbackPage!: string;
+
+  /** Checked in full (a real date, not in the future) by SiteService. */
+  @Transform(trim) @IsString() @MaxLength(10) foundingDate!: string;
+
+  /** One https:// address per line; checked line by line by SiteService. */
+  @IsString() @MaxLength(4000) otherProfiles!: string;
 }
 
 export class ContactDto {

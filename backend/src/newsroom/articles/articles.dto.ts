@@ -260,6 +260,11 @@ export class ArticleListQueryDto {
   @IsIn(['short'])
   length?: 'short';
 
+  /** What Google said about a published story (Search Console). */
+  @IsOptional()
+  @IsIn(['indexed', 'not_indexed', 'unchecked'])
+  google?: 'indexed' | 'not_indexed' | 'unchecked';
+
   @IsOptional()
   @IsString()
   @MaxLength(64)

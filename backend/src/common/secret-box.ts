@@ -19,7 +19,9 @@ export type SecretPurpose =
   /** The social networks' developer app secrets (social/social-setup.service.ts). */
   | 'social-app'
   /** A connected social account's tokens, and a sign-in waiting for its pick. */
-  | 'social-account';
+  | 'social-account'
+  /** The Google service account key for Search Console (search-console/). */
+  | 'search-console';
 
 const VERSION = 'sb1';
 

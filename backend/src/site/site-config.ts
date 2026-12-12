@@ -99,12 +99,57 @@ export interface PrivacyConfig {
   responseDays: number;
 }
 
+/**
+ * The newsroom as search engines see it (Publisher tab): every page's
+ * structured data names the publisher a NewsMediaOrganization with these
+ * policy pages, founding date and official profiles, which Google reads as
+ * trust signals for news sites. A page is a path on this site
+ * ("/editorial-policy") or a full https:// address; blank = not listed.
+ */
+export interface PublisherConfig {
+  /** How stories are chosen, sourced and written (publishingPrinciples). */
+  editorialPolicy: string;
+  /** How mistakes are fixed and shown (correctionsPolicy). */
+  correctionsPolicy: string;
+  /** The newsroom's code of conduct (ethicsPolicy). */
+  ethicsPolicy: string;
+  /** How facts are checked (verificationFactCheckingPolicy). */
+  factCheckingPolicy: string;
+  /** Who owns and funds the newsroom (ownershipFundingInfo). */
+  ownershipPage: string;
+  /** The editors and writers (masthead). */
+  teamPage: string;
+  /** How readers send feedback or report a mistake (actionableFeedbackPolicy). */
+  feedbackPage: string;
+  /** When the publication started: "2024" or "2024-06-01". */
+  foundingDate: string;
+  /**
+   * Official profiles beyond the social links under General (Threads,
+   * Telegram, Wikipedia…): one https:// address per line, at most
+   * MAX_PROFILES.
+   */
+  otherProfiles: string;
+}
+
+export const PUBLISHER_PAGES = [
+  'editorialPolicy',
+  'correctionsPolicy',
+  'ethicsPolicy',
+  'factCheckingPolicy',
+  'ownershipPage',
+  'teamPage',
+  'feedbackPage',
+] as const satisfies readonly (keyof PublisherConfig)[];
+
+export const MAX_PROFILES = 10;
+
 export interface SiteConfig {
   branding: BrandingConfig;
   search: SearchConfig;
   analytics: AnalyticsConfig;
   ads: AdsConfig;
   privacy: PrivacyConfig;
+  publisher: PublisherConfig;
 }
 
 export type SiteConfigGroup = keyof SiteConfig;
@@ -153,6 +198,17 @@ export const DEFAULT_CONFIG: SiteConfig = {
     officerPhone: '',
     responseDays: 30,
   },
+  publisher: {
+    editorialPolicy: '',
+    correctionsPolicy: '',
+    ethicsPolicy: '',
+    factCheckingPolicy: '',
+    ownershipPage: '',
+    teamPage: '',
+    feedbackPage: '',
+    foundingDate: '',
+    otherProfiles: '',
+  },
 };
 
 /** The stored document over the defaults; unknown or wrong-typed keys drop. */
@@ -192,7 +248,69 @@ export function readConfig(stored: unknown): SiteConfig {
     analytics: merge(DEFAULT_CONFIG.analytics, src.analytics),
     ads,
     privacy,
+    publisher: merge(DEFAULT_CONFIG.publisher, src.publisher),
   };
+}
+
+/// A page on this site ("/editorial-policy") or a full https:// address.
+export const PAGE_LINK =
+  /^(\/(?!\/)[^\s<>"'`\\]*|https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{2,5})?([/?#][^\s<>"'`\\]*)?)$/i;
+const PROFILE_LINK =
+  /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{2,5})?([/?#][^\s<>"'`\\]*)?$/i;
+
+/**
+ * "2024" or "2024-06-01", a real date from 1800 to today; anything else is
+ * the reason it's refused.
+ */
+export function foundingDateProblem(
+  value: string,
+  now = new Date(),
+): string | null {
+  if (!value) return null;
+  const m = /^(\d{4})(?:-(\d{2})-(\d{2}))?$/.exec(value);
+  if (!m)
+    return 'Enter the founding date as a year (2024) or a date (2024-06-01).';
+  const year = Number(m[1]);
+  if (year < 1800) return 'Enter the year the publication started, e.g. 2024.';
+  if (m[2]) {
+    const d = new Date(Date.UTC(year, Number(m[2]) - 1, Number(m[3])));
+    if (d.toISOString().slice(0, 10) !== value) {
+      return `${value} isn’t a real date.`;
+    }
+    if (d.getTime() > now.getTime())
+      return 'The founding date can’t be in the future.';
+  }
+  if (year > now.getUTCFullYear())
+    return 'The founding date can’t be in the future.';
+  return null;
+}
+
+/**
+ * The other profiles, one per line, each once (case aside); the first line
+ * that isn't an https:// address, or too many lines, is the reason refused.
+ */
+export function readProfiles(text: string): {
+  profiles: string[];
+  problem: string | null;
+} {
+  const profiles: string[] = [];
+  for (const line of lines(text)) {
+    if (line.length > 300 || !PROFILE_LINK.test(line)) {
+      return {
+        profiles,
+        problem: `Each profile is a full https:// address on its own line. Fix: "${line.slice(0, 80)}"`,
+      };
+    }
+    if (!profiles.some((p) => p.toLowerCase() === line.toLowerCase()))
+      profiles.push(line);
+  }
+  if (profiles.length > MAX_PROFILES) {
+    return {
+      profiles,
+      problem: `List at most ${MAX_PROFILES} other profiles.`,
+    };
+  }
+  return { profiles, problem: null };
 }
 
 const ROBOTS_LINE =
