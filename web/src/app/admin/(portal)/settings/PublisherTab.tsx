@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import {
   Card,
   CardContent,
@@ -12,7 +13,11 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { SITE } from '@/lib/site';
 import { useSiteContentList } from '@/portal/queries';
-import type { SiteConfigData, SiteConfigView } from '@/portal/types';
+import type {
+  SiteConfigData,
+  SiteConfigView,
+  SiteContentItem,
+} from '@/portal/types';
 import { SaveRow, useGroupForm } from './config-form';
 
 type PageKey = Exclude<
@@ -20,7 +25,11 @@ type PageKey = Exclude<
   'foundingDate' | 'otherProfiles'
 >;
 
-/** The policy pages, as schema.org names them for a NewsMediaOrganization. */
+/**
+ * The policy pages, as schema.org names them for a NewsMediaOrganization.
+ * `example` is also the address of the draft the API makes for each one
+ * (backend site-content/seed/publisher-pages.ts), which the tab suggests.
+ */
 const PAGES: { key: PageKey; label: string; hint: string; example: string }[] =
   [
     {
@@ -63,7 +72,7 @@ const PAGES: { key: PageKey; label: string; hint: string; example: string }[] =
       key: 'feedbackPage',
       label: 'Reader feedback',
       hint: 'How readers send feedback or report a mistake.',
-      example: '/contact',
+      example: '/reader-feedback',
     },
   ];
 
@@ -73,9 +82,53 @@ const PAGE_LINK =
 const SITE_URL = `${SITE.url}/`;
 
 /**
- * The newsroom as search engines see it: every page's structured data names
- * the publisher a NewsMediaOrganization with these policy pages, which Google
- * reads as trust signals for news sites, and lists its official profiles.
+ * The custom page at a field's suggested address, when it isn't the value
+ * already: a link to finish the draft, or "Use" once it is published.
+ */
+function Suggestion({
+  page,
+  onUse,
+  disabled,
+}: {
+  page: SiteContentItem | undefined;
+  onUse: (path: string) => void;
+  disabled: boolean;
+}) {
+  if (!page?.path) return null;
+  if (page.status === 'LIVE') {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Published:{' '}
+        <button
+          type="button"
+          onClick={() => onUse(page.path ?? '')}
+          disabled={disabled}
+          className="font-mono text-primary underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-50"
+        >
+          use {page.path}
+        </button>
+      </p>
+    );
+  }
+  return (
+    <p className="text-xs text-muted-foreground">
+      {page.status === 'HIDDEN' ? 'Unpublished page:' : 'A draft is waiting:'}{' '}
+      <Link
+        href={`/admin/pages/${encodeURIComponent(page.key)}`}
+        className="font-mono text-primary underline-offset-4 hover:underline"
+      >
+        {page.path}
+      </Link>
+      . Review it, publish it under Pages, then use it here.
+    </p>
+  );
+}
+
+/**
+ * The newsroom as search engines see it: the home page's structured data
+ * names the publisher a NewsMediaOrganization with these policy pages, which
+ * Google reads as trust signals for news sites, and lists its official
+ * profiles.
  */
 export function PublisherTab({
   view,
@@ -91,9 +144,12 @@ export function PublisherTab({
   const f = g.form;
   const off = !canEdit || g.busy;
   const pages = useSiteContentList(canListPages);
-  const livePages = (pages.data?.items ?? []).filter(
+  const items = pages.data?.items ?? [];
+  const livePages = items.filter(
     (p) => p.path && (p.status === 'LIVE' || p.status === 'BUILT_IN'),
   );
+  const customAt = (path: string) =>
+    items.find((p) => p.kind === 'CUSTOM' && p.path === path);
 
   return (
     <div className="space-y-6">
@@ -101,9 +157,11 @@ export function PublisherTab({
         <CardHeader>
           <CardTitle>Policy pages</CardTitle>
           <CardDescription>
-            Make each page under Pages first, then pick it here. Enter a page of
-            this site such as <code className="font-mono text-xs">/team</code>,
-            or a full https:// address. Blank = not listed.
+            Publish each page under Pages first, then pick it here. Enter a page
+            of this site such as{' '}
+            <code className="font-mono text-xs">/team</code>, or a full https://
+            address. Blank = not listed. Shown in the home page&apos;s
+            structured data.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-5 md:grid-cols-2">
@@ -136,6 +194,13 @@ export function PublisherTab({
                     ? 'Enter a page of this site starting with /, or a full https:// address.'
                     : p.hint}
                 </p>
+                {value.trim() !== p.example ? (
+                  <Suggestion
+                    page={customAt(p.example)}
+                    onUse={(path) => g.set(p.key, path)}
+                    disabled={off}
+                  />
+                ) : null}
               </div>
             );
           })}
@@ -227,7 +292,7 @@ export function PublisherTab({
         dirty={g.dirty}
         busy={g.busy}
         onSave={() =>
-          void g.save('Saved. Every page’s structured data now lists these.')
+          void g.save('Saved. The home page’s structured data now lists these.')
         }
         onDiscard={g.reset}
       />

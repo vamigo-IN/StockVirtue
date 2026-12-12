@@ -1,5 +1,6 @@
 import { HomeView } from '@/components/home/pages/HomeView';
 import { loadHomeData } from '@/components/home/home-data';
+import { JsonLd } from '@/components/JsonLd';
 import { HOME_DEFAULT } from '@/content/site/home';
 import { getSettings } from '@/lib/settings';
 import { getPageContent, getSharedContent } from '@/lib/site-content/api';
@@ -25,6 +26,9 @@ import { getTicker } from '@/market/server';
  *
  * Metadata (title, description, canonical, share image) is the (home)
  * layout's: home has no SEO field of its own (addendum §3.2).
+ *
+ * The site-wide structured data (JsonLd: the publisher, the website, the
+ * app) is rendered here only, as Google advises for an Organization.
  */
 export const revalidate = 15;
 
@@ -35,5 +39,10 @@ export default async function HomePage() {
     getSettings(),
     loadHomeData(getTicker()),
   ]);
-  return <HomeView content={content} wontDo={wontDo} settings={settings} data={data} />;
+  return (
+    <>
+      <JsonLd settings={settings} />
+      <HomeView content={content} wontDo={wontDo} settings={settings} data={data} />
+    </>
+  );
 }

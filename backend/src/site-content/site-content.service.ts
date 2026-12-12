@@ -40,6 +40,7 @@ import { line, newContext, validateContent, type ValidationContext } from './sch
 import { slugProblem } from './schemas/reserved-ids';
 import { SiteContentCache } from './site-content.cache';
 import { ANNOUNCED_VIA, announcementProblem, istDay, type AnnouncedVia } from './terms-notice';
+import { UNFINISHED_MESSAGE, unfinishedPath } from './unfinished';
 import type {
   CreatePageDto,
   DraftVersionDto,
@@ -651,6 +652,9 @@ export class SiteContentService {
             throw new SiteContentError(HttpStatus.BAD_REQUEST, 'missing_hook', problems[0], { problems });
           }
         }
+        // A seeded draft's "[To fill in …]" notes never go live.
+        const unfinished = unfinishedPath(value);
+        if (unfinished !== null) throw invalidContent([{ path: unfinished, message: UNFINISHED_MESSAGE }]);
         const prev = row.publishedRevision;
         const hash = contentHash(value);
         if (prev && prev.contentHash === hash && row.status === 'LIVE') throw nothingToPublish();

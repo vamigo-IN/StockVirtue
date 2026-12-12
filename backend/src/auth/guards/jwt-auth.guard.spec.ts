@@ -95,9 +95,13 @@ describe('JwtAuthGuard and the app notice gate: the route inventory (§5.11)', (
   const routes = inventory();
   const guarded = routes.filter((r) => r.guards.includes(JwtAuthGuard));
 
-  it('finds the app routes (15 controllers use JwtAuthGuard; the 15th: app ads, 8 Dec 2026)', () => {
-    expect(new Set(guarded.map((r) => r.controller)).size).toBe(15);
+  it('finds the app routes (16 controllers use JwtAuthGuard; the 15th: app ads, 8 Dec 2026; the 16th: announcements, 9 Dec 2026)', () => {
+    expect(new Set(guarded.map((r) => r.controller)).size).toBe(16);
     expect(guarded.length).toBeGreaterThan(60);
+    // The Home banner is gated like the rest of the app.
+    const banner = routes.find((r) => r.route === 'GET app/announcements');
+    expect(banner?.guards).toContain(JwtAuthGuard);
+    expect(banner?.exempt).toBe(false);
   });
 
   it('the exempt list equals §5.11.3 exactly (everything else guarded by JwtAuthGuard is gated)', () => {

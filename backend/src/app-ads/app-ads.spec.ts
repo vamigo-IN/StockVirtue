@@ -36,6 +36,9 @@ function form(over: Record<string, unknown> = {}): Record<string, unknown> {
     unit_ios_rewarded: '',
     newsAfter: '2',
     ordersAfter: '5',
+    storyEvery: '4',
+    storyMax: '2',
+    newsListEvery: '8',
     lessonBonus: '₹25,000',
     rewardedAds: 'on',
     verify: 'ssv',
@@ -72,6 +75,9 @@ describe('ad settings', () => {
       places: { home_news: 'native', story: 'native', rooms: 'off' },
       newsAfter: 99, // out of range: default
       ordersAfter: 7,
+      storyEvery: 1, // below the minimum: default
+      storyMax: 2,
+      newsListEvery: 21, // above the maximum: default
       rewards: { lessonBonus: 2.5, verify: 'ssv', noAdFallback: false },
     });
     expect(s.enabled).toBe(true);
@@ -88,6 +94,13 @@ describe('ad settings', () => {
     expect(s.places.rooms).toBe('off');
     expect(s.newsAfter).toBe(3);
     expect(s.ordersAfter).toBe(7);
+    expect(s.storyEvery).toBe(3);
+    expect(s.storyMax).toBe(2);
+    expect(s.newsListEvery).toBe(5);
+    // A stored row from before the in-story and news-list places gets their
+    // defaults.
+    expect(s.places.story_inline).toBe('native');
+    expect(s.places.news_list).toBe('native');
     expect(s.rewards.lessonBonus).toBe(10_000);
     expect(s.rewards.verify).toBe('ssv');
     expect(s.rewards.noAdFallback).toBe(false);
@@ -115,6 +128,11 @@ describe('ad settings', () => {
     expect(settings.places.profile).toBe('off');
     expect(settings.newsAfter).toBe(2);
     expect(settings.ordersAfter).toBe(5);
+    expect(settings.storyEvery).toBe(4);
+    expect(settings.storyMax).toBe(2);
+    expect(settings.places.story_inline).toBe('native');
+    expect(settings.newsListEvery).toBe(8);
+    expect(settings.places.news_list).toBe('native');
     expect(settings.rewards.lessonBonus).toBe(25_000);
     expect(settings.rewards.verify).toBe('ssv');
     // What the form saves reads back the same.
@@ -133,6 +151,9 @@ describe('ad settings', () => {
         verify: 'maybe',
         newsAfter: '0',
         ordersAfter: '4.5',
+        storyEvery: '11',
+        storyMax: '4',
+        newsListEvery: '2',
         lessonBonus: '100001',
       }),
     );
@@ -141,9 +162,12 @@ describe('ad settings', () => {
         'lessonBonus',
         'maxRating',
         'newsAfter',
+        'newsListEvery',
         'ordersAfter',
         'place_home_news',
         'place_story',
+        'storyEvery',
+        'storyMax',
         'unit_ios_banner',
         'verify',
       ].sort(),
@@ -156,6 +180,21 @@ describe('ad settings', () => {
     const { settings, problems } = settingsFromForm(form({ lessonBonus: '0' }));
     expect(problems).toEqual([]);
     expect(settings.rewards.lessonBonus).toBe(0);
+  });
+
+  it('tells the app where story ads go', () => {
+    const s = settingsFromForm(form()).settings;
+    const view = appView(s);
+    expect(view.places.story_inline).toBe('native');
+    expect(view.storyEvery).toBe(4);
+    expect(view.storyMax).toBe(2);
+  });
+
+  it('tells the app where All news ads go', () => {
+    const view = appView(settingsFromForm(form()).settings);
+    expect(view.places.news_list).toBe('native');
+    expect(view.newsListEvery).toBe(8);
+    expect(appView(defaultSettings()).newsListEvery).toBe(5);
   });
 
   it('tells the app whether a claim needs an ad', () => {
@@ -183,6 +222,9 @@ describe('ad settings', () => {
       'android.banner: (empty) → ca-app-pub-1234567890123456/1111111111',
     );
     expect(text).toContain('place.profile: banner → off');
+    expect(text).toContain('storyEvery: 3 → 4');
+    expect(text).toContain('storyMax: 3 → 2');
+    expect(text).toContain('newsListEvery: 5 → 8');
     expect(text).toContain('lessonBonus: 10000 → 25000');
     expect(settingsChanges(after, after)).toBe('no changes');
   });

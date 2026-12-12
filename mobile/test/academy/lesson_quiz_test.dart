@@ -222,6 +222,21 @@ void main() {
     expect(t.notes.titles.last, 'Bonus added: ₹10,000');
   });
 
+  testWidgets('on a phone, the result scrolls into view, and Try again goes '
+      'back to the first wrong answer', (tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await _pump(tester, _FakeLearn());
+    await _tapText(tester, 'A1');
+    await _tapText(tester, 'A2');
+    await _tapText(tester, 'Check answers');
+    expect(find.text('1 of 2 right').hitTestable(), findsOneWidget);
+
+    await _tapText(tester, 'Try again');
+    expect(find.text('Server Q1?').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('with ads on but no ad to show: the retry is not held back, '
       'and the bonus is paid without one', (tester) async {
     final learn = _FakeLearn(needsAd: true, retryWithAd: true);

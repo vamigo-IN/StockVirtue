@@ -310,6 +310,7 @@ describe('achievements', () => {
       {} as any,
       {} as any,
       new PnlService(e.prisma as any),
+      { publishedLessonIds: () => Promise.resolve([]) } as any,
     );
     const stats = await achievements.computeStats('u1');
     const fees = e.prisma.orders.reduce((t, o) => t + (o.feesP as bigint), 0n);

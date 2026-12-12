@@ -6,6 +6,7 @@ import { MediaResolver } from './media-resolve';
 import { PrivacyNoticeGateController } from './privacy-notice-gate.controller';
 import { PrivacyNoticePublishService } from './privacy-notice-publish.service';
 import { PublicSiteContentService } from './public-site-content.service';
+import { PublisherPagesSeeder } from './publisher-pages.seeder';
 import { SiteContentCoreModule } from './site-content-core.module';
 import { SiteContentPublicController } from './site-content.controller';
 import { SiteContentSeeder } from './site-content.seeder';
@@ -16,8 +17,9 @@ import { SitePreviewsService } from './site-previews.service';
 /**
  * The admin-managed public site (W7): the content store, its public reads
  * (/api/v1/site/…), the staff routes (/api/v1/staff/site/content, …/pages,
- * …/previews) and the boot seeder of the legal documents. API only: the
- * worker doesn't load it (the seeder runs once, in the API process).
+ * …/previews), the boot seeder of the legal documents and the one-time
+ * publisher policy drafts. API only: the worker doesn't load it (the
+ * seeders run in the API process).
  * StaffModule provides @StaffOnly; NewsroomModule the media library;
  * SiteContentCoreModule the legal record, cookie versions and cache;
  * PrivacyCoreModule the current notice version (M7.3: the privacy notice
@@ -38,6 +40,7 @@ import { SitePreviewsService } from './site-previews.service';
     SitePreviewsService,
     MediaResolver,
     SiteContentSeeder,
+    PublisherPagesSeeder,
     PrivacyNoticePublishService,
   ],
   exports: [SiteContentService],

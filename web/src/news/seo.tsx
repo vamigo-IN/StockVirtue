@@ -93,8 +93,8 @@ export function absolute(path: string): string {
 }
 
 /**
- * The publisher's node id in structured data: the NewsMediaOrganization
- * every page describes in full (components/JsonLd.tsx), which stories name
+ * The publisher's node id in structured data: the NewsMediaOrganization the
+ * home page describes in full (components/JsonLd.tsx), which stories name
  * as their publisher.
  */
 export const ORGANIZATION_ID = `${SITE.url}/#organization`;
@@ -205,11 +205,26 @@ export async function listingMetadata(opts: {
   };
 }
 
+/** Google's article headline: at most 110 characters, ending on a whole word. */
+export function articleHeadline(title: string, max = 110): string {
+  const t = title.trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  const head = space > max / 2 ? cut.slice(0, space) : cut;
+  return `${head.replace(/[\s,;:.\-–—]+$/u, '')}…`;
+}
+
 /**
  * NewsArticle structured data, matching what the page shows: the featured
  * image in Google's three article shapes, Indian time, a person's byline as a
  * Person and the News Desk as an Organization (never the publisher posing as
  * a journalist), the companies the story is about, and the publisher's logo.
+ *
+ * The publisher is described here in short (name, address, logo) with the
+ * home page's @id, and story pages carry no other organisation node: the
+ * full NewsMediaOrganization beside it made the Rich Results Test list that
+ * node under Articles as an "Unnamed item" (components/JsonLd.tsx).
  */
 export function newsArticleJsonLd(
   a: NewsArticle,
@@ -242,7 +257,7 @@ export function newsArticleJsonLd(
   return {
     '@context': 'https://schema.org',
     '@type': 'NewsArticle',
-    headline: a.title.slice(0, 110),
+    headline: articleHeadline(a.title),
     description: a.seo.description || a.summary || undefined,
     image: img
       ? (['16x9.jpg', '4x3.jpg', '1x1.jpg'] as const).map((size) => ({

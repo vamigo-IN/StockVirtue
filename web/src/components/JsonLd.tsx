@@ -40,7 +40,8 @@ export function publisherProfiles(settings: SiteSettings): string[] {
 /**
  * The newsroom as a NewsMediaOrganization: the policy pages Google reads as
  * trust signals for news publishers (Site settings › Publisher). Stories
- * point at this node by its @id (newsArticleJsonLd).
+ * carry a short copy as their publisher, with the same @id
+ * (newsArticleJsonLd), never this node beside it.
  */
 export function organizationJsonLd(settings: SiteSettings) {
   const p = settings.config.publisher;
@@ -66,10 +67,18 @@ export function organizationJsonLd(settings: SiteSettings) {
 }
 
 /**
- * Structured data (schema.org) for every public page, rendered once by the
- * (public) layout: the newsroom as a NewsMediaOrganization, the website with
- * its news search (SearchAction, spec §10), and the Android app as a
- * MobileApplication.
+ * The site-wide structured data (schema.org), on the home page only: the
+ * newsroom as a NewsMediaOrganization, the website with its news search
+ * (SearchAction, spec §10), and the Android app as a MobileApplication.
+ *
+ * Home only, as Google advises for an Organization ("You don't need to
+ * include it on every page"). On a story page this node beside the story's
+ * own publisher (same @id) made Google's Rich Results Test list it under
+ * Articles as an "Unnamed item" missing headline, author and image.
+ *
+ * The app has no aggregateRating on purpose: Google's review rules forbid
+ * ratings gathered on other sites (the Play Store's), and the site collects
+ * none of its own.
  *
  * The tag stays exactly `<script type="application/ld+json">` with valid
  * JSON inside (privacy-e2e parses it with a regex), escaped by jsonLdHtml

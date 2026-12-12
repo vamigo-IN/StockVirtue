@@ -441,7 +441,8 @@ void main() {
         'from': '2026-11-30T10:30:00.000Z',
         'to': '2026-12-01T10:29:59.999Z',
       });
-      final gold = tester.getTopLeft(find.text('GOLDM04DEC26FUT')).dy;
+      // Contracts show their readable name (fno_badge.dart prettyContract).
+      final gold = tester.getTopLeft(find.text('GOLDM 04 Dec FUT')).dy;
       final reliance = tester.getTopLeft(find.text('RELIANCE')).dy;
       final tcs = tester.getTopLeft(find.text('TCS')).dy;
       expect(gold < reliance && reliance < tcs, isTrue);

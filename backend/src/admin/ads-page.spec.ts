@@ -23,6 +23,9 @@ function form(over: Record<string, unknown> = {}): Record<string, unknown> {
     unit_android_banner: 'ca-app-pub-1234567890123456/1111111111',
     newsAfter: '3',
     ordersAfter: '4',
+    storyEvery: '3',
+    storyMax: '3',
+    newsListEvery: '5',
     lessonBonus: '10000',
     rewardedAds: 'on',
     noAdFallback: 'on',
@@ -141,6 +144,13 @@ describe('admin App ads page', () => {
     expect(page).toContain('5 ads started');
     expect(page).toContain('server-verified: 4');
     for (const p of AD_PLACES) expect(page).toContain(`name="place_${p.id}"`);
+    // In-story ads: the place, and how far apart they go.
+    expect(page).toContain('Between the story’s paragraphs');
+    expect(page).toContain('name="storyEvery" value="3"');
+    expect(page).toContain('name="storyMax" value="3"');
+    // All news ads between the stories, and their spacing.
+    expect(page).toContain('Between the stories in the list');
+    expect(page).toContain('name="newsListEvery" value="5"');
     expect(page).not.toContain('Saved.');
   });
 

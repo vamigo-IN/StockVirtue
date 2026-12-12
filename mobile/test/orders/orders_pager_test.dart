@@ -172,7 +172,27 @@ void main() {
       await t.container.read(ordersListProvider(null).future);
       await pager.loadMore();
       final page = t.container.read(ordersListProvider(null)).value!;
+      // The newest 21 again: only o0025 is new, and it's the next older one.
+      expect(page.orders.length, 21);
+      expect(page.orders.last.id, 'o0025');
+      expect(page.orders.map((o) => o.id).toSet().length, 21);
+      expect(page.hasMore, isFalse);
+    },
+  );
+
+  test(
+    'an order placed since the list loaded is not added at the bottom',
+    () async {
+      final t = _setUp(_FakeOrders(45, oldServer: true));
+      final pager = t.container.read(ordersListProvider(null).notifier);
+      await t.container.read(ordersListProvider(null).future);
+      // The old server sends the newest 21, which now starts with o0046.
+      t.api.orders = [_order(46), ...t.api.orders];
+      await pager.loadMore();
+      final page = t.container.read(ordersListProvider(null)).value!;
+      // o0046 waits for the next refresh, which puts it at the top.
       expect(page.orders.length, 20);
+      expect(page.orders.map((o) => o.id), isNot(contains('o0046')));
       expect(page.hasMore, isFalse);
     },
   );

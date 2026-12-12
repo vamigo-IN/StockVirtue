@@ -146,6 +146,10 @@ class FakePrisma {
     },
     findUnique: async ({ where }: Row) =>
       this.orders.find((o) => o.id === where.id) ?? null,
+    findMany: async ({ where }: Row) =>
+      this.orders.filter((o) =>
+        Object.entries(where).every(([k, v]) => o[k] === v),
+      ),
     update: async ({ where, data }: Row) => {
       const o = this.orders.find((x) => x.id === where.id)!;
       Object.assign(o, data);

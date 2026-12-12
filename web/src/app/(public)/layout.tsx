@@ -1,6 +1,5 @@
 import './public.css';
 import { RawHtml } from '@/components/CodeInjection';
-import { JsonLd } from '@/components/JsonLd';
 import { DisclosureInit } from '@/components/public/DisclosureInit';
 import { SiteScripts } from '@/components/SiteScripts';
 import { DISCLOSURE_SCRIPT } from '@/lib/disclosure';
@@ -10,9 +9,10 @@ import { getSettings } from '@/lib/settings';
 
 /**
  * Every public page: the home page, the site pages and the news site
- * (spec §2.5). The admin-managed code injections, SiteScripts (the consent
- * banner, analytics and ads) and the structured data render here, ONCE per
- * page, and never under /admin, so a broken snippet can't lock staff out.
+ * (spec §2.5). The admin-managed code injections and SiteScripts (the
+ * consent banner, analytics and ads) render here, ONCE per page, and never
+ * under /admin, so a broken snippet can't lock staff out. The site-wide
+ * structured data (JsonLd) is the home page's alone.
  * The family layouts inside ((home), (site), news) render only the chrome.
  *
  * The font variables (Hanken Grotesk, SV Mono and the ₹ face; see
@@ -38,7 +38,6 @@ export default async function PublicLayout({
       <RawHtml html={settings.headCode} />
       <RawHtml html={settings.bodyStartCode} />
       <SiteScripts config={settings.config} cookieVersion={settings.cookieConsent.version} />
-      <JsonLd settings={settings} />
       <div
         id="sv-public"
         className={`${publicFontVars} ${articleSerif.variable}`}

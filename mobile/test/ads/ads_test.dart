@@ -141,14 +141,24 @@ void main() {
       expect(ready.formatFor(AdPlaces.homeNews), AdFormat.banner);
     });
 
-    test('requests are non-personalised unless the admin allows', () {
+    test('personalised only when the admin offers it and the person '
+        'allows it', () {
       final config = AdsConfig.fromJson(serverView());
       expect(AdsState(config: config).request().nonPersonalizedAds, isTrue);
+      expect(
+        AdsState(config: config, personAllows: true).personalised,
+        isFalse,
+      );
       final personal = AdsConfig.fromJson({
         ...serverView(),
         'personalised': true,
       });
-      expect(AdsState(config: personal).request().nonPersonalizedAds, isFalse);
+      // The person's choice not read yet: non-personalised.
+      expect(AdsState(config: personal).request().nonPersonalizedAds, isTrue);
+      final allowed = AdsState(config: personal, personAllows: true);
+      expect(allowed.personalised, isTrue);
+      expect(allowed.request().nonPersonalizedAds, isFalse);
+      expect(allowed.copyWith(personAllows: false).personalised, isFalse);
     });
 
     test('a rewarded ad is unavailable while ads are not ready', () async {

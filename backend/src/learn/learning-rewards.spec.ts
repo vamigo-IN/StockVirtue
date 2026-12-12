@@ -10,12 +10,34 @@ import {
 } from '@prisma/client';
 import { AppAdsSettings, defaultSettings } from '../app-ads/app-ads.config';
 import { RewardHandler } from '../app-ads/rewarded-tickets.service';
+import type { QuizQuestion } from './academy-content';
 import { LearnService } from './learn.service';
-import { LESSON_IDS } from './lesson-catalog';
-import { LESSON_QUIZZES } from './lesson-quizzes';
 import { LearningRewardsService } from './learning-rewards.service';
 
 const START = 100_000_000n; // ₹10 lakh in paise, as at sign-up
+
+/** The published lessons' quizzes, as the catalog serves them. */
+const QUIZZES: Record<string, QuizQuestion[]> = {
+  candles: [
+    { question: 'Q1', options: ['a', 'b', 'c', 'd'], answer: 1, why: 'w1' },
+    { question: 'Q2', options: ['a', 'b', 'c', 'd'], answer: 3, why: 'w2' },
+    { question: 'Q3', options: ['yes', 'no'], answer: 0, why: 'w3' },
+  ],
+  sr: [{ question: 'S1', options: ['w', 'x', 'y', 'z'], answer: 2, why: 'ws' }],
+  // A lesson with no quiz: it completes once read, with no bonus.
+  reading: [],
+};
+
+const catalog = {
+  lesson: (id: string) =>
+    Promise.resolve(
+      id in QUIZZES ? { id, title: `Lesson ${id}`, quiz: QUIZZES[id] } : null,
+    ),
+  lessonTitle: (id: string) =>
+    Promise.resolve(id in QUIZZES ? `Lesson ${id}` : null),
+  totalLessons: () => Promise.resolve(Object.keys(QUIZZES).length),
+  publishedLessonIds: () => Promise.resolve(Object.keys(QUIZZES)),
+};
 
 /** In-memory stand-ins for the tables the Academy bonus touches. */
 function world(initial: Partial<AppAdsSettings['rewards']> = {}) {
@@ -143,6 +165,7 @@ function world(initial: Partial<AppAdsSettings['rewards']> = {}) {
         attempts.push(data);
         return Promise.resolve(data);
       },
+      groupBy: () => Promise.resolve([]),
     },
     lessonProgress: {
       upsert: ({
@@ -204,10 +227,16 @@ function world(initial: Partial<AppAdsSettings['rewards']> = {}) {
     prisma as never,
     ads as never,
     ticketSvc as never,
+    catalog as never,
   );
   svc.onModuleInit();
   const achievements = { evaluate: jest.fn(() => Promise.resolve()) };
-  const learn = new LearnService(prisma as never, achievements as never, svc);
+  const learn = new LearnService(
+    prisma as never,
+    achievements as never,
+    svc,
+    catalog as never,
+  );
   return {
     svc,
     learn,
@@ -245,19 +274,30 @@ function world(initial: Partial<AppAdsSettings['rewards']> = {}) {
 }
 
 const LESSON = 'candles';
-const RIGHT = LESSON_QUIZZES[LESSON].questions.map((q) => q.answer);
+const RIGHT = QUIZZES[LESSON].map((q) => q.answer);
 const WRONG = RIGHT.map((a, i) => (i === 0 ? (a + 1) % 4 : a));
 
-describe('the quiz bank', () => {
-  it('has a quiz for every lesson, with valid answers', () => {
-    expect(Object.keys(LESSON_QUIZZES).sort()).toEqual([...LESSON_IDS].sort());
-    for (const quiz of Object.values(LESSON_QUIZZES)) {
-      expect(quiz.questions.length).toBeGreaterThan(0);
-      for (const q of quiz.questions) {
-        expect(q.answer).toBeGreaterThanOrEqual(0);
-        expect(q.answer).toBeLessThan(q.options.length);
-      }
-    }
+describe('lessons from the catalog', () => {
+  it('a lesson with no quiz has none to take, and completes once read', async () => {
+    const w = world();
+    await expect(w.learn.getQuiz('u1', 'reading')).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(
+      w.learn.submitQuiz('u1', 'reading', []),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(await w.learn.completeLesson('u1', 'reading')).toEqual({
+      completedLessons: ['reading'],
+    });
+    // A lesson that isn't published (or doesn't exist) can't be completed.
+    await expect(w.learn.completeLesson('u1', 'hidden')).rejects.toMatchObject({
+      status: 400,
+    });
+  });
+
+  it('counts the published lessons', async () => {
+    const w = world();
+    expect((await w.learn.getProgress('u1')).totalLessons).toBe(3);
   });
 });
 
@@ -422,7 +462,7 @@ describe('claiming the bonus', () => {
     await w.learn.submitQuiz(
       'u1',
       'sr',
-      LESSON_QUIZZES.sr.questions.map((q) => q.answer),
+      QUIZZES.sr.map((q) => q.answer),
     );
     const other = (await w.svc.ticket('u1', 'sr')).ticket;
     await expect(
