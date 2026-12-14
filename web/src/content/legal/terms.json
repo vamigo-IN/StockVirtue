@@ -753,19 +753,23 @@
             },
             {
               "type": "text",
-              "text": " days."
-            }
-          ]
-        },
-        {
-          "type": "paragraph",
-          "attrs": {
-            "variant": "note"
-          },
-          "content": [
+              "text": " days. Complaints about our news stories are acknowledged within 24 hours and decided within 15 days, as our "
+            },
             {
               "type": "text",
-              "text": "This document is a general template provided for convenience and does not constitute legal advice. Please have it reviewed by a qualified lawyer before relying on it."
+              "text": "Reader feedback",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "/reader-feedback"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " page explains."
             }
           ]
         }
