@@ -155,7 +155,9 @@ const FIXED_ROUTES = new Set([
   '/news/latest',
   '/news/search',
   '/news/feed.xml',
+  '/academy',
 ]);
+const ACADEMY_LESSON = /^\/academy\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NEWS_LISTING = /^\/news\/(?:category|tag|author)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NEWS_STOCK = /^\/news\/stocks\/[A-Za-z0-9&%._-]+$/;
 const CUSTOM_PAGE = /^\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
@@ -163,7 +165,7 @@ const NEVER_IN_MENUS = /^\/(?:admin|api|preview)(?:\/|$)/;
 
 /**
  * Whether a menu's `path` target is a route the site has (§6.2): the fixed
- * pages, the news hubs and listings, a stock page, or one of `liveSlugs`
+ * pages, the news hubs and listings, a stock page, an Academy lesson, or one of `liveSlugs`
  * (LIVE custom pages); an optional #fragment; never /admin, /api, /preview,
  * and no query string. Advisory on the web (the portal's link picker); the
  * API decides on save.
@@ -173,7 +175,9 @@ export function isKnownSitePath(path: string, liveSlugs?: ReadonlySet<string>): 
   const hash = path.indexOf('#');
   const bare = hash === -1 ? path : path.slice(0, hash);
   if (bare.includes('?') || NEVER_IN_MENUS.test(bare)) return false;
-  if (FIXED_ROUTES.has(bare) || NEWS_LISTING.test(bare) || NEWS_STOCK.test(bare)) return true;
+  if (FIXED_ROUTES.has(bare) || NEWS_LISTING.test(bare) || NEWS_STOCK.test(bare) || ACADEMY_LESSON.test(bare)) {
+    return true;
+  }
   const custom = CUSTOM_PAGE.exec(bare);
   return !!custom && !!liveSlugs?.has(custom[1]);
 }

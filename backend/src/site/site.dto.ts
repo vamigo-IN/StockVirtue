@@ -20,6 +20,8 @@ import {
 import {
   ADS_WITHOUT_CONSENT,
   type AdsWithoutConsent,
+  HOME_PAGES,
+  type HomePage,
   PAGE_LINK,
 } from './site-config';
 
@@ -190,6 +192,11 @@ export class AdsDto {
   @IsOptional()
   @IsIn(ADS_WITHOUT_CONSENT)
   withoutConsent?: AdsWithoutConsent;
+
+  /** The home page: the news front (takes ads) or the app's page. Older portals don't send it. */
+  @IsOptional()
+  @IsIn(HOME_PAGES)
+  homePage?: HomePage;
 }
 
 export class PrivacyContactDto {

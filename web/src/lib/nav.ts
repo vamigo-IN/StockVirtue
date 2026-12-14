@@ -41,7 +41,10 @@ export interface NavLink {
 export const NAV: readonly NavLink[] = [
   { href: '/news', label: 'News' },
   { href: '/news/markets', label: 'Markets' },
-  { href: '/news/education', label: 'Learn' },
+  // The Trading Academy (Dec 2026). It took the place of "Learn"
+  // (/news/education): six items don't fit the header at 768 px
+  // (PRIMARY_WIDTH_BUDGET_PX). Learn stays in the footer and the news menu.
+  { href: '/academy', label: 'Academy' },
   { href: '/features', label: 'The app', alsoCurrentOn: ['/download'] },
   { href: '/about', label: 'About' },
 ];
@@ -60,7 +63,7 @@ function bare(path: string): string {
  * LONGEST match wins. "/" matches only itself, and external links never.
  * With NAV this is today's rule on every real route:
  * - News: every /news route except Markets and Learn;
- * - Markets: /news/markets; Learn: /news/education;
+ * - Markets: /news/markets; Academy: /academy and its lessons;
  * - The app: /features and /download;
  * - About: /about.
  * Returns the winning item's href as written (so callers compare with
@@ -214,6 +217,7 @@ export const FOOTER_LINKS: readonly { key: FooterColumnKey; title: string; links
       { href: '/news/ipo', label: 'IPOs' },
       { href: '/news/commodities', label: 'Commodities' },
       { href: '/news/education', label: 'Learn' },
+      { href: '/academy', label: 'Trading Academy' },
       { href: '/news/feed.xml', label: 'RSS feed' },
     ],
   },

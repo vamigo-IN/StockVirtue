@@ -1,0 +1,404 @@
+/* ============================================================================
+   The Academy on the website: lesson tiles (the Academy page and the news
+   home page) and the lesson page. Lesson text reads at 18/30 in a column
+   of about 70 characters; charts run the column's full width. From
+   1024 px the module's lessons sit in a rail on the right.
+   ========================================================================== */
+
+/* ── Lesson tile ───────────────────────────────────────────────────────── */
+.tile {
+  position: relative;
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--sv-rule);
+  border-radius: 14px;
+  background: var(--sv-surface);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.tile:hover {
+  border-color: var(--sv-green-700);
+  box-shadow: 0 6px 18px rgb(11 26 19 / 0.06);
+}
+.tile:focus-within {
+  outline: 2px solid var(--sv-focus);
+  outline-offset: 2px;
+}
+.tileText {
+  min-width: 0;
+}
+.tileKicker,
+.moduleKicker,
+.exampleKicker {
+  margin: 0 0 2px;
+  color: var(--sv-green-700);
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tileTitle {
+  margin: 0;
+  color: var(--sv-fg);
+  font-weight: 750;
+  font-size: 17px;
+  line-height: 22px;
+}
+.stretch {
+  color: inherit;
+  text-decoration: none;
+}
+.stretch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.stretch:focus-visible {
+  outline: none;
+}
+.tileBlurb {
+  margin: 6px 0 0;
+  color: var(--sv-fg-2);
+  font-size: 14px;
+  line-height: 20px;
+}
+.tileFacts {
+  margin: 8px 0 0;
+  color: var(--sv-fg-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* ── The Academy page ──────────────────────────────────────────────────── */
+.indexBody {
+  padding-block: 24px 64px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--sv-rule);
+  border-radius: 999px;
+  background: var(--sv-surface);
+  color: var(--sv-fg);
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+}
+.chip:hover {
+  border-color: var(--sv-green-700);
+  color: var(--sv-green-800);
+}
+.module {
+  margin-top: 48px;
+  scroll-margin-top: 96px;
+}
+.moduleTitle {
+  margin: 0;
+  color: var(--sv-fg);
+  font-weight: 800;
+  font-size: 26px;
+  line-height: 32px;
+  letter-spacing: -0.01em;
+}
+.moduleBlurb {
+  max-width: 64ch;
+  margin: 6px 0 0;
+  color: var(--sv-fg-2);
+  font-size: 16px;
+  line-height: 24px;
+}
+.tiles {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+}
+@media (min-width: 768px) {
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+  }
+}
+.appBox,
+.quizBox {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 56px;
+  padding: 24px;
+  border: 1px solid var(--sv-rule);
+  border-radius: 16px;
+  background: var(--sv-surface-2);
+}
+.appBox > div {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+.appTitle {
+  margin: 0 0 8px;
+  color: var(--sv-fg);
+  font-weight: 800;
+  font-size: 20px;
+  line-height: 26px;
+}
+
+/* ── The lesson page ───────────────────────────────────────────────────── */
+.lesson {
+  padding-bottom: 72px;
+}
+.lessonGrid {
+  display: grid;
+  gap: 40px;
+  padding-top: 24px;
+}
+@media (min-width: 1024px) {
+  .lessonGrid {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 56px;
+  }
+}
+.lessonMain {
+  min-width: 0;
+  max-width: 760px;
+}
+.contents {
+  margin-bottom: 32px;
+  padding: 18px 20px;
+  border: 1px solid var(--sv-rule);
+  border-radius: 14px;
+  background: var(--sv-surface);
+}
+.contentsTitle {
+  margin: 0 0 8px;
+  color: var(--sv-fg);
+  font-weight: 750;
+  font-size: 15px;
+  line-height: 20px;
+}
+.contentsList {
+  margin: 0;
+  padding-left: 22px;
+  color: var(--sv-fg-2);
+  font-size: 15px;
+  line-height: 26px;
+}
+.contentsList a {
+  color: var(--sv-green-700);
+  text-decoration: none;
+}
+.contentsList a:hover {
+  text-decoration: underline;
+}
+.part,
+.example {
+  scroll-margin-top: 96px;
+}
+.part + .part,
+.part + .example,
+.example + .part,
+.example + .example {
+  margin-top: 36px;
+}
+.partTitle {
+  margin: 0 0 12px;
+  color: var(--sv-fg);
+  font-weight: 800;
+  font-size: 24px;
+  line-height: 30px;
+  letter-spacing: -0.01em;
+}
+.para {
+  margin: 0 0 14px;
+  color: var(--sv-fg);
+  font-size: 18px;
+  line-height: 30px;
+}
+.list {
+  margin: 0 0 14px;
+  padding-left: 24px;
+  color: var(--sv-fg);
+  font-size: 18px;
+  line-height: 30px;
+}
+.list li + li {
+  margin-top: 4px;
+}
+.example {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 20px;
+  border: 1px solid var(--sv-rule);
+  border-left: 4px solid var(--sv-green-700);
+  border-radius: 14px;
+  background: var(--sv-surface);
+}
+.exampleText {
+  min-width: 0;
+}
+.example .partTitle {
+  font-size: 20px;
+  line-height: 26px;
+}
+.example .para:last-child,
+.part .para:last-child,
+.list:last-child {
+  margin-bottom: 0;
+}
+@media (max-width: 767.98px) {
+  .partTitle {
+    font-size: 21px;
+    line-height: 27px;
+  }
+  .para,
+  .list {
+    font-size: 17px;
+    line-height: 28px;
+  }
+  .example {
+    flex-direction: column;
+    padding: 16px;
+  }
+}
+
+/* A chart: the drawing on a white card, its caption under it. */
+.figure {
+  margin: 4px 0 18px;
+  padding: 14px 14px 10px;
+  border: 1px solid var(--sv-rule);
+  border-radius: 14px;
+  background: var(--sv-surface);
+}
+.chartNarrow {
+  display: none;
+}
+@media (max-width: 599.98px) {
+  .chartWide {
+    display: none;
+  }
+  .chartNarrow {
+    display: block;
+  }
+  .figure {
+    padding: 10px 8px 8px;
+  }
+}
+.caption {
+  margin-top: 8px;
+  color: var(--sv-fg-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.quizBox {
+  margin-top: 48px;
+}
+.quizBox > :not(a) {
+  flex: 1 1 100%;
+}
+.pager {
+  display: grid;
+  gap: 12px;
+  margin-top: 32px;
+}
+@media (min-width: 640px) {
+  .pager {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.pagerLink {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  border: 1px solid var(--sv-rule);
+  border-radius: 12px;
+  background: var(--sv-surface);
+  text-decoration: none;
+}
+.pagerLink:hover {
+  border-color: var(--sv-green-700);
+}
+.pagerNext {
+  text-align: right;
+}
+.pagerDir {
+  color: var(--sv-fg-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+.pagerTitle {
+  color: var(--sv-fg);
+  font-weight: 700;
+  font-size: 16px;
+  line-height: 22px;
+}
+.lessonRail {
+  align-self: start;
+  padding: 18px 20px;
+  border: 1px solid var(--sv-rule);
+  border-radius: 14px;
+  background: var(--sv-surface);
+}
+@media (min-width: 1024px) {
+  .lessonRail {
+    position: sticky;
+    top: 96px;
+  }
+}
+.railList {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.railItem {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-top: 1px solid var(--sv-rule);
+  color: var(--sv-fg-2);
+  font-size: 15px;
+  line-height: 20px;
+  text-decoration: none;
+}
+.railList li:first-child .railItem {
+  border-top: 0;
+}
+a.railItem:hover {
+  color: var(--sv-green-800);
+}
+.railCurrent {
+  color: var(--sv-fg);
+  font-weight: 700;
+}
+.railNumber {
+  flex: none;
+  width: 18px;
+  color: var(--sv-fg-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.inlineLink {
+  color: var(--sv-green-700);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

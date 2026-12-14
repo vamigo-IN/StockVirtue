@@ -64,7 +64,7 @@ export const APP_FACTS: Record<FactId, AppFact> = {
     status: 'confirmed',
   },
   F9: {
-    text: 'Trading Academy: 17 lessons in 7 modules (Market foundations 3, Know your sectors 5, Reading the chart 2, Indicators 2, Orders & execution 2, Futures & options 2, Trader psychology 1). Every lesson has quiz questions you answer to move on (29 in all)',
+    text: 'Trading Academy: 25 lessons in 7 modules (Market foundations 3, Know your sectors 5, Reading the chart 7, Indicators 4, Orders & execution 3, Futures & options 2, Trader psychology 1), many with charts. Every lesson has quiz questions you answer to move on (75 in all). The lessons can also be read on this site at /academy; the quizzes are in the app only',
     status: 'confirmed',
   },
   F10: {
@@ -263,7 +263,7 @@ const ALL_FACT_FILE_ROWS: FactFileRow[] = [
   },
   {
     label: 'Trading Academy',
-    value: '17 lessons in 7 modules, with quiz questions in every lesson',
+    value: '25 lessons in 7 modules, with quiz questions in every lesson',
     facts: ['F9'],
   },
   { label: 'Price', value: 'Free', facts: ['F22'] },
@@ -330,15 +330,17 @@ export const ACADEMY = {
   label: 'From StockVirtue',
   heading: 'In the app: the Trading Academy',
   // F9
-  body: 'Seventeen short lessons in seven modules, with quiz questions to answer as you go. The modules cover market foundations, sectors, reading the chart, indicators, orders, F&O and trader psychology.',
+  body: 'Twenty-five short lessons in seven modules, with charts and quiz questions to answer as you go. The modules cover market foundations, sectors, reading the chart, indicators, orders, F&O and trader psychology.',
   link: 'Get the app',
+  /** The lessons on this site (/academy); the quizzes stay in the app. */
+  readLink: 'Read the lessons here',
   facts: ['F9'] as FactId[],
 };
 
 /* ── The home page's Learning band: the module list (spec §9.5.1, "Module
    list"; shown from 768 px, never on phones). Seven rows in the app's
    order: `label` is the module (set in `title`), `value` its lesson count
-   (set in `meta`); the counts add up to F9's 17 lessons. The names are the
+   (set in `meta`); the counts add up to F9's 25 lessons. The names are the
    spec's ("Orders and execution", "Futures and options"; the app writes
    "&"). Code, not content (addendum §1.4): the list changes only with the
    app's Academy, recounted with F9 at each app release. ─────────────────── */
@@ -346,9 +348,9 @@ export const ACADEMY = {
 const ALL_ACADEMY_MODULES: FactFileRow[] = [
   { label: 'Market foundations', value: '3 lessons', facts: ['F9'] },
   { label: 'Know your sectors', value: '5 lessons', facts: ['F9'] },
-  { label: 'Reading the chart', value: '2 lessons', facts: ['F9'] },
-  { label: 'Indicators', value: '2 lessons', facts: ['F9'] },
-  { label: 'Orders and execution', value: '2 lessons', facts: ['F9'] },
+  { label: 'Reading the chart', value: '7 lessons', facts: ['F9'] },
+  { label: 'Indicators', value: '4 lessons', facts: ['F9'] },
+  { label: 'Orders and execution', value: '3 lessons', facts: ['F9'] },
   { label: 'Futures and options', value: '2 lessons', facts: ['F9'] },
   { label: 'Trader psychology', value: '1 lesson', facts: ['F9'] },
 ];

@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'academy_icons.dart';
+import 'lesson_chart_scene.dart';
 
-/// A single page inside a lesson. Three shapes:
+/// A single page inside a lesson. Four shapes:
 ///   * [LessonNote]   — concept paragraph the user reads
 ///   * [LessonExample] — labelled visual / chart-style mock-up
+///   * [LessonChart]  — a chart drawn from the lesson's data, then its text
 ///   * [LessonQuiz]   — multiple-choice question; must be answered to advance
 sealed class LessonCard {
   const LessonCard();
@@ -26,6 +28,19 @@ class LessonExample extends LessonCard {
     required this.body,
     required this.icon,
     required this.tint,
+  });
+}
+
+/// A chart card: its [scene] is drawn (widgets/lesson_chart.dart) between
+/// its heading and its text. Only lessons from the server have these.
+class LessonChart extends LessonCard {
+  final String heading;
+  final String body;
+  final ChartScene scene;
+  const LessonChart({
+    required this.heading,
+    required this.body,
+    required this.scene,
   });
 }
 
@@ -74,21 +89,31 @@ class Lesson {
     tint: academyTint(j['tint']),
     cards: [
       for (final c in (j['cards'] as List? ?? const []))
-        if (c is Map && c['body'] is String)
-          c['kind'] == 'example'
-              ? LessonExample(
-                  heading: '${c['heading'] ?? ''}',
-                  body: c['body'] as String,
-                  icon: academyIcon(c['icon'] as String?),
-                  tint: academyTint(c['tint']),
-                )
-              : LessonNote(
-                  heading: '${c['heading'] ?? ''}',
-                  body: c['body'] as String,
-                ),
+        if (c is Map && c['body'] is String) _cardFromJson(c),
     ],
     quizCount: (j['quizSize'] as num?)?.toInt() ?? 0,
   );
+
+  static LessonCard _cardFromJson(Map<dynamic, dynamic> c) {
+    final heading = '${c['heading'] ?? ''}';
+    final body = c['body'] as String;
+    switch (c['kind']) {
+      case 'example':
+        return LessonExample(
+          heading: heading,
+          body: body,
+          icon: academyIcon(c['icon'] as String?),
+          tint: academyTint(c['tint']),
+        );
+      case 'chart':
+        final scene = ChartScene.tryParse(c['chart']);
+        // A chart this app can't draw: its text still reads as a note.
+        if (scene != null) {
+          return LessonChart(heading: heading, body: body, scene: scene);
+        }
+    }
+    return LessonNote(heading: heading, body: body);
+  }
 
   /// Questions in the quick quiz; 0: the lesson completes once read.
   int get quizSize => quizCount ?? cards.whereType<LessonQuiz>().length;

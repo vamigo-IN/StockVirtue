@@ -1,5 +1,7 @@
 import { HomeView } from '@/components/home/pages/HomeView';
 import { loadHomeData } from '@/components/home/home-data';
+import { NewsHomeView } from '@/components/home/news/NewsHomeView';
+import { loadNewsHome } from '@/components/home/news/news-home-data';
 import { JsonLd } from '@/components/JsonLd';
 import { HOME_DEFAULT } from '@/content/site/home';
 import { getSettings } from '@/lib/settings';
@@ -32,7 +34,23 @@ import { getTicker } from '@/market/server';
  */
 export const revalidate = 15;
 
+/**
+ * Settings › Advertising › Home page (owner, 14 Dec 2026): the news home
+ * page (NewsHomeView, news-home-data.ts) while it says `news`, for the
+ * AdSense review; the app's page (HomeView, below) once it says `app`.
+ * Both keep the site-wide structured data.
+ */
 export default async function HomePage() {
+  const settings0 = await getSettings();
+  if (settings0.config.ads.homePage !== 'app') {
+    const data = await loadNewsHome();
+    return (
+      <>
+        <JsonLd settings={settings0} />
+        <NewsHomeView data={data} />
+      </>
+    );
+  }
   const [content, wontDo, settings, data] = await Promise.all([
     getPageContent('home', HOME_DEFAULT),
     getSharedContent('wont-do'),

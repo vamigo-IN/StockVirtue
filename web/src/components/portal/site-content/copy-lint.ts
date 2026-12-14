@@ -68,7 +68,7 @@ const CLAIMS: { key: string; name: string; re: RegExp }[] = [
   { key: 'kyc', name: 'PAN, Aadhaar and bank details', re: /PAN, Aadhaar/i },
   { key: 'unit', name: 'commodities by the unit', re: /by the unit|single units/i },
   { key: 'charges', name: 'charges', re: /\bSTT\b|contract note/i },
-  { key: 'academy', name: 'the Academy’s size', re: /17 lessons|seventeen/i },
+  { key: 'academy', name: 'the Academy’s size', re: /\b(?:17|25) lessons|seventeen|twenty-five/i },
 ];
 
 /**

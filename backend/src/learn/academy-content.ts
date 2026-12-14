@@ -4,6 +4,7 @@
  * made and changed in the admin console). Pure: the shapes, their limits,
  * and the checks every save goes through.
  */
+import { type ChartSpec, parseChart, storedChart } from './academy-chart';
 
 /**
  * Icon names a lesson or example card can use. The app maps each name to
@@ -84,15 +85,26 @@ export const CONTENT_LIMITS = {
   bonusQuestions: { min: 1, max: 30 },
 } as const;
 
-export type CardKind = 'note' | 'example';
+export type CardKind = 'note' | 'example' | 'chart';
 
-/** One reading card. Example cards carry an icon and a tint. */
+/**
+ * One reading card. Example cards carry an icon and a tint; chart cards a
+ * chart (academy-chart.ts), drawn above their text. Apps from before
+ * charts (1.5.5 and older) show a chart card as a note: its text must make
+ * sense on its own.
+ */
 export interface LessonCard {
   kind: CardKind;
   heading: string;
   body: string;
   icon?: string;
   tint?: string;
+  chart?: ChartSpec;
+  /**
+   * A chart card whose chart couldn't be read, as typed: only while its
+   * form comes back with problems, never saved.
+   */
+  chartDraft?: string;
 }
 
 /** One multiple-choice question; [answer] indexes [options]. */
@@ -166,7 +178,8 @@ export function parseCards(raw: unknown): {
   list.forEach((item, i) => {
     const c = isRecord(item) ? item : {};
     const at = `Card ${i + 1}`;
-    const kind: CardKind = c.kind === 'example' ? 'example' : 'note';
+    const kind: CardKind =
+      c.kind === 'example' ? 'example' : c.kind === 'chart' ? 'chart' : 'note';
     const heading = text(c.heading);
     const body = text(c.body);
     textProblem(
@@ -201,6 +214,15 @@ export function parseCards(raw: unknown): {
       }
       card.icon = icon;
       card.tint = tint;
+    }
+    if (kind === 'chart') {
+      const chart = parseChart(c.chart, `cards.${i}.chart`, at);
+      problems.push(...chart.problems);
+      if (chart.spec) card.chart = chart.spec;
+      else {
+        card.chartDraft =
+          typeof c.chart === 'string' ? c.chart : JSON.stringify(c.chart ?? '');
+      }
     }
     cards.push(card);
   });
@@ -323,7 +345,10 @@ export function storedQuestions(raw: unknown): QuizQuestion[] {
   });
 }
 
-/** Cards read back from the database (see storedQuestions). */
+/**
+ * Cards read back from the database (see storedQuestions). A chart card
+ * whose chart can't be read shows as a note.
+ */
 export function storedCards(raw: unknown): LessonCard[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((c): LessonCard[] => {
@@ -337,8 +362,29 @@ export function storedCards(raw: unknown): LessonCard[] {
       card.icon = typeof c.icon === 'string' ? c.icon : 'insights';
       card.tint = isTint(c.tint) ? c.tint : '#22C55E';
     }
+    if (c.kind === 'chart') {
+      const chart = storedChart(c.chart);
+      if (chart) {
+        card.kind = 'chart';
+        card.chart = chart;
+      }
+    }
     return [card];
   });
+}
+
+/** Cards as they're saved: what the form needed only to come back goes. */
+export function cardsToStore(cards: readonly LessonCard[]): LessonCard[] {
+  return cards.map(({ chartDraft: _draft, ...card }) => card);
+}
+
+/** Words a reader reads in these cards (headings and text). */
+export function cardWords(cards: readonly LessonCard[]): number {
+  let words = 0;
+  for (const c of cards) {
+    words += `${c.heading} ${c.body}`.split(/\s+/).filter(Boolean).length;
+  }
+  return words;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

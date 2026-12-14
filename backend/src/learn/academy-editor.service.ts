@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AcademyLesson, AcademyModule, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { storedQuestions } from './academy-content';
+import { cardsToStore, storedQuestions } from './academy-content';
 import { AcademyCatalogService } from './academy-catalog.service';
 import type { LessonInput, ModuleInput } from './academy-forms';
 
@@ -182,7 +182,7 @@ export class AcademyEditorService {
           icon: input.icon,
           tint: input.tint,
           published: input.published,
-          cards: json(input.cards),
+          cards: json(cardsToStore(input.cards)),
           quiz: json(input.quiz),
           position: await this.nextLessonPosition(input.moduleId),
         },
@@ -219,7 +219,7 @@ export class AcademyEditorService {
         icon: input.icon,
         tint: input.tint,
         published: input.published,
-        cards: json(input.cards),
+        cards: json(cardsToStore(input.cards)),
         quiz: json(input.quiz),
         // Moved to another module: it goes last there.
         ...(moved

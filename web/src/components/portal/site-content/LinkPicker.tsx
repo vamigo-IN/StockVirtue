@@ -48,6 +48,7 @@ export const SITE_PAGES: { path: string; label: string }[] = [
   { path: '/faq', label: 'FAQ' },
   { path: '/about', label: 'About' },
   { path: '/contact', label: 'Contact' },
+  { path: '/academy', label: 'Trading Academy (lessons)' },
   { path: '/organizer', label: 'Host a trading competition (organizers)' },
   { path: '/organizer/apply', label: 'Apply to host tournaments' },
   { path: '/organizer/login', label: 'Organizer sign-in' },

@@ -309,6 +309,7 @@ export class SiteService {
         adsTxt: tidyLines(a.adsTxt),
         otherNetworks: adNetworks(a.otherNetworks ?? current.ads.otherNetworks).join(', '),
         withoutConsent: a.withoutConsent ?? current.ads.withoutConsent,
+        homePage: a.homePage ?? current.ads.homePage,
       } as SiteConfig[G];
     }
     if (group === 'publisher') {

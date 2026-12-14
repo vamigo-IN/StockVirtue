@@ -77,10 +77,20 @@ export interface AdsConfig {
    * non-personalised ads, or no ads at all.
    */
   withoutConsent: AdsWithoutConsent;
+  /**
+   * What the home page (stockvirtue.com/) is (owner, 14 Dec 2026): 'news',
+   * a news front page that takes ads like the news pages, for the AdSense
+   * review; or 'app', the app's showcase page, which never shows ads. The
+   * owner plans to switch back to 'app' once AdSense approves the site.
+   */
+  homePage: HomePage;
 }
 
 export const ADS_WITHOUT_CONSENT = ['non_personalised', 'off'] as const;
 export type AdsWithoutConsent = (typeof ADS_WITHOUT_CONSENT)[number];
+
+export const HOME_PAGES = ['news', 'app'] as const;
+export type HomePage = (typeof HOME_PAGES)[number];
 
 /**
  * Who answers for personal data (DPDP Act s.8(9); DPDP Rules 2025, rule 9):
@@ -189,6 +199,8 @@ export const DEFAULT_CONFIG: SiteConfig = {
     adsTxt: '',
     otherNetworks: '',
     withoutConsent: 'non_personalised',
+    // The news home page until someone switches it (owner, 14 Dec 2026).
+    homePage: 'news',
   },
   privacy: {
     legalName: 'Vamigo Media (OPC) Pvt. Ltd.',
@@ -236,6 +248,9 @@ export function readConfig(stored: unknown): SiteConfig {
   const ads = merge(DEFAULT_CONFIG.ads, src.ads);
   if (!ADS_WITHOUT_CONSENT.includes(ads.withoutConsent)) {
     ads.withoutConsent = DEFAULT_CONFIG.ads.withoutConsent;
+  }
+  if (!HOME_PAGES.includes(ads.homePage)) {
+    ads.homePage = DEFAULT_CONFIG.ads.homePage;
   }
   const privacy = merge(DEFAULT_CONFIG.privacy, src.privacy);
   privacy.responseDays = Math.min(

@@ -1,6 +1,8 @@
 import type { MetadataRoute } from 'next';
 import { SITE } from '@/lib/site';
 import { getContentIndex } from '@/lib/site-content/api';
+import { getAcademy } from '@/academy/api';
+import { academyPath, MIN_INDEXED_WORDS } from '@/academy/routes';
 
 /**
  * /sitemap.xml: the public site's own pages. The news site lists its stories,
@@ -14,6 +16,10 @@ import { getContentIndex } from '@/lib/site-content/api';
  * - LIVE custom pages are listed at /<slug>, except those marked noindex.
  * A custom page publish, unpublish, archive or slug change sends
  * `site-pages`, which refreshes this file.
+ *
+ * The Academy (tag `academy`): /academy while it has lessons, and each
+ * lesson of MIN_INDEXED_WORDS or more (shorter ones are noindex, like thin
+ * stories), dated by the lesson's last edit.
  */
 const ROUTES: { path: string; priority: number }[] = [
   { path: '', priority: 1 },
@@ -36,6 +42,10 @@ const ROUTES: { path: string; priority: number }[] = [
 /** A custom page's priority: below the designed pages, like the legal ones. */
 const CUSTOM_PRIORITY = 0.4;
 
+/** The Academy page and its lessons: teaching pages, under the news. */
+const ACADEMY_PRIORITY = 0.7;
+const LESSON_PRIORITY = 0.6;
+
 /** An ISO date the index gave, or undefined (no date, or not a date). */
 function dateOf(value: string | null | undefined): Date | undefined {
   if (!value) return undefined;
@@ -44,7 +54,7 @@ function dateOf(value: string | null | undefined): Date | undefined {
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const index = await getContentIndex();
+  const [index, academy] = await Promise.all([getContentIndex(), getAcademy()]);
   // The index gives each fixed page's path ("/" for home); ROUTES writes home as ''.
   const updated = new Map(index.fixed.map((f) => [f.path === '/' ? '' : f.path, dateOf(f.updatedAt)]));
   const fixed: MetadataRoute.Sitemap = ROUTES.map((r) => {
@@ -67,5 +77,31 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         priority: CUSTOM_PRIORITY,
       };
     });
-  return [...fixed, ...custom];
+  const lessons = academy.modules.flatMap((m) => m.lessons);
+  const newest = lessons.reduce<Date | undefined>((acc, l) => {
+    const d = dateOf(l.updatedAt);
+    return d && (!acc || d > acc) ? d : acc;
+  }, undefined);
+  const learn: MetadataRoute.Sitemap = lessons.length
+    ? [
+        {
+          url: `${SITE.url}${academyPath.home()}`,
+          ...(newest ? { lastModified: newest } : {}),
+          changeFrequency: 'weekly',
+          priority: ACADEMY_PRIORITY,
+        },
+        ...lessons
+          .filter((l) => l.words >= MIN_INDEXED_WORDS)
+          .map((l) => {
+            const lastModified = dateOf(l.updatedAt);
+            return {
+              url: `${SITE.url}${academyPath.lesson(l.id)}`,
+              ...(lastModified ? { lastModified } : {}),
+              changeFrequency: 'monthly' as const,
+              priority: LESSON_PRIORITY,
+            };
+          }),
+      ]
+    : [];
+  return [...fixed, ...learn, ...custom];
 }

@@ -6,6 +6,9 @@ import {
   type LessonCard,
   type QuizQuestion,
 } from '../learn/academy-content';
+import { CHART_LIMITS, chartScene } from '../learn/academy-chart';
+import { CHART_CSS_DARK, chartSvg } from '../learn/academy-chart-svg';
+import { CHART_TEMPLATES, chartJson } from '../learn/academy-chart-templates';
 import type { AdminModule } from '../learn/academy-editor.service';
 import type {
   BonusQuizInput,
@@ -249,13 +252,41 @@ export function academyModuleBody(o: {
   </form>`;
 }
 
+/** A chart card's chart as typed, as saved, or nothing yet. */
+function chartText(c: LessonCard): string {
+  if (c.chartDraft !== undefined) return c.chartDraft;
+  return c.chart ? chartJson(c.chart) : '';
+}
+
+/** The chart as it was last checked (saved, or sent with problems elsewhere). */
+function chartPreview(c: LessonCard): string {
+  if (!c.chart) {
+    return `<div class="text-xs text-zinc-500">The preview shows here once the chart is saved.</div>`;
+  }
+  let svg: string;
+  try {
+    svg = chartSvg(chartScene(c.chart), 'wide');
+  } catch {
+    return `<div class="text-xs text-rose-300">This chart couldn't be drawn. Check its numbers.</div>`;
+  }
+  return `<div class="rounded-xl border border-zinc-800 bg-zinc-900 p-3">
+      <div class="text-[11px] uppercase tracking-wider text-zinc-500 mb-2">Preview, as last saved (computers; phones get a narrower version)</div>
+      ${svg}
+    </div>`;
+}
+
 function cardItem(c: LessonCard): string {
   const example = c.kind === 'example';
+  const chart = c.kind === 'chart';
+  const templates = CHART_TEMPLATES.map(
+    (t, k) => `<option value="${k}">${esc(t.name)}</option>`,
+  ).join('');
   return `<div data-card class="border border-zinc-800 rounded-xl p-4 space-y-3 bg-zinc-950/40">
     <div class="flex flex-wrap items-center gap-2">
-      <select data-f="kind" class="${INPUT} w-44">
-        <option value="note" ${example ? '' : 'selected'}>Note (text)</option>
+      <select data-f="kind" class="${INPUT} w-52">
+        <option value="note" ${example || chart ? '' : 'selected'}>Note (text)</option>
         <option value="example" ${example ? 'selected' : ''}>Example (icon + colour)</option>
+        <option value="chart" ${chart ? 'selected' : ''}>Chart (chart + text)</option>
       </select>
       <span class="flex-1"></span>
       <button type="button" data-act="up" class="${BTN_QUIET}">↑</button>
@@ -267,6 +298,14 @@ function cardItem(c: LessonCard): string {
     <div data-example class="flex flex-wrap items-center gap-3 ${example ? '' : 'hidden'}">
       <select data-f="icon" class="${INPUT} w-64">${iconOptions(c.icon ?? 'insights')}</select>
       ${tintField('', c.tint ?? '#22C55E', 'data-f="tint"')}
+    </div>
+    <div data-chart class="space-y-3 ${chart ? '' : 'hidden'}">
+      <div class="flex flex-wrap items-center gap-2">
+        <select data-f="template" class="${INPUT} w-80"><option value="">Start from a chart…</option>${templates}</select>
+        <span class="text-xs text-zinc-500">Replaces the chart below. The text above shows under the chart (and on its own in apps older than 1.5.6).</span>
+      </div>
+      <textarea data-f="chart" rows="12" spellcheck="false" placeholder='{"type": "candles", "candles": [[open, high, low, close], …]}' class="${INPUT} font-mono text-xs leading-5">${esc(chartText(c))}</textarea>
+      ${chart ? chartPreview(c) : ''}
     </div>
   </div>`;
 }
@@ -310,11 +349,37 @@ const BLANK_QUESTION: QuizQuestion = {
 
 /** The cards editor: its items, an add button and the item template. */
 function cardsEditor(cards: LessonCard[]): string {
-  return `<div data-list="cards" class="space-y-3">${cards.map(cardItem).join('')}</div>
+  // The starting charts, for the editor's script (data only: never run).
+  const templates = JSON.stringify(
+    CHART_TEMPLATES.map((t) => chartJson(t.spec)),
+  ).replace(/</g, '\\u003c');
+  return `<style>${CHART_CSS_DARK}</style>
+    ${CHART_HELP}
+    <div data-list="cards" class="space-y-3">${cards.map(cardItem).join('')}</div>
     <button type="button" data-add="cards" class="${BTN_QUIET} mt-3">+ Card</button>
     <template data-template="cards">${cardItem(BLANK_CARD)}</template>
-    <template data-template="option">${optionRow('', false)}</template>`;
+    <template data-template="option">${optionRow('', false)}</template>
+    <script type="application/json" id="chart-templates">${templates}</script>`;
 }
+
+/** How a chart card's chart is written, for whoever edits one. */
+const CHART_HELP = `<details class="mb-4 rounded-xl border border-zinc-800 bg-zinc-950/40 p-4 text-xs text-zinc-400 leading-6">
+  <summary class="cursor-pointer text-zinc-300 font-semibold">How to write a chart</summary>
+  <p class="mt-2">Pick a starting chart, then change it. Charts are made-up prices that show one idea; the website and the app say so under each one. Positions count candles (or points, or bars) from <b>0</b>.</p>
+  <ul class="list-disc pl-5 mt-2 space-y-1">
+    <li><b>"type"</b>: <code>candles</code>, <code>line</code>, <code>bars</code> or <code>xy</code> (x–y, e.g. profit or loss at expiry).</li>
+    <li><b>"candles"</b>: ${CHART_LIMITS.candles.min}–${CHART_LIMITS.candles.max} of <code>[open, high, low, close]</code>, or with a 5th number, the volume.</li>
+    <li><b>"series"</b> (line, xy): up to ${CHART_LIMITS.series} of <code>{"label": "…", "values": […]}</code> (line) or <code>{"label": "…", "points": [[x, y], …]}</code> (xy); <code>"dash": true</code>, <code>"area": true</code>.</li>
+    <li><b>"bars"</b>: <code>{"label": "…", "value": 12}</code>, ${CHART_LIMITS.bars.min}–${CHART_LIMITS.bars.max} of them.</li>
+    <li><b>"overlays"</b> (candles, line): <code>{"kind": "sma", "period": 20}</code>, <code>"ema"</code>, or <code>{"kind": "bollinger", "period": 20, "mult": 2}</code>.</li>
+    <li><b>"panel"</b> under the chart: <code>{"kind": "volume"}</code>, <code>{"kind": "rsi", "period": 14}</code> or <code>{"kind": "macd", "fast": 12, "slow": 26, "signal": 9}</code>.</li>
+    <li><b>"levels"</b>: <code>{"y": 450, "label": "Support ₹450", "tone": "up", "dash": true}</code>. <b>"zones"</b>: <code>{"from": 440, "to": 455, "label": "…"}</code>.</li>
+    <li><b>"lines"</b>: <code>{"from": [x, y], "to": [x, y], "label": "Trend line"}</code>. <b>"spans"</b> (shaded stretches): <code>{"from": 20, "to": 26, "label": "…"}</code>.</li>
+    <li><b>"marks"</b> (notes): <code>{"at": 12, "label": "Hammer", "place": "below"}</code>; it points at the candle's low (below) or high (above) unless you give <code>"y"</code>.</li>
+    <li><b>"xLabels"</b>: <code>[[0, "1 Oct"], [20, "29 Oct"]]</code>. <b>"unit"</b>: <code>"₹"</code>, <code>"%"</code> or <code>""</code>; <b>"xUnit"</b> for xy. <b>"xTitle"</b>, <b>"yTitle"</b>: axis names.</li>
+    <li><b>"tone"</b> (colours): ${['up', 'down', 'accent', 'blue', 'amber', 'purple', 'muted'].map((t) => `<code>${t}</code>`).join(', ')}.</li>
+  </ul>
+</details>`;
 
 /** The questions editor (lessons and bonus quizzes). */
 function questionsEditor(
@@ -397,7 +462,7 @@ export function academyLessonBody(o: {
     </section>
     <section class="${CARD} p-6">
       <h2 class="font-bold mb-1">Cards</h2>
-      <div class="text-xs text-zinc-500 mb-4">What the reader swipes through, in order (${CONTENT_LIMITS.cards.min}–${CONTENT_LIMITS.cards.max}). A note is text; an example also shows an icon in a colour.</div>
+      <div class="text-xs text-zinc-500 mb-4">What the reader swipes through in the app, in order (${CONTENT_LIMITS.cards.min}–${CONTENT_LIMITS.cards.max}); the website shows them as one page. A note is text; an example also shows an icon in a colour; a chart card shows a chart above its text.</div>
       ${cardsEditor(i.cards)}
     </section>
     <section class="${CARD} p-6">
@@ -707,8 +772,19 @@ const EDITOR_SCRIPT = `<script>
   });
   document.addEventListener('change',function(e){
     if(e.target.matches('[data-card] select[data-f=kind]')){
-      var ex=e.target.closest('[data-card]').querySelector('[data-example]');
+      var card=e.target.closest('[data-card]');
+      var ex=card.querySelector('[data-example]');
       if(ex) ex.classList.toggle('hidden',e.target.value!=='example');
+      var ch=card.querySelector('[data-chart]');
+      if(ch) ch.classList.toggle('hidden',e.target.value!=='chart');
+    }
+    if(e.target.matches('[data-card] select[data-f=template]')){
+      var pick=e.target.value; e.target.value='';
+      var box=e.target.closest('[data-chart]').querySelector('textarea[data-f=chart]');
+      var data=document.getElementById('chart-templates');
+      if(pick===''||!box||!data) return;
+      if(box.value.trim()&&!confirm('Replace this chart with the one you picked?')) return;
+      try{ box.value=JSON.parse(data.textContent)[Number(pick)]; }catch(err){}
     }
   });
   function val(el,f){ var x=el.querySelector('[data-f="'+f+'"]'); return x?x.value:''; }
@@ -718,6 +794,7 @@ const EDITOR_SCRIPT = `<script>
       if(cards){ cards.value=JSON.stringify(Array.prototype.map.call(form.querySelectorAll('[data-list=cards] [data-card]'),function(c){
         var kind=val(c,'kind'); var out={kind:kind,heading:val(c,'heading'),body:val(c,'body')};
         if(kind==='example'){ out.icon=val(c,'icon'); out.tint=val(c,'tint').toUpperCase(); }
+        if(kind==='chart'){ out.chart=val(c,'chart'); }
         return out; })); }
       var qs=form.querySelector('[data-json=questions]');
       var list=form.querySelector('[data-list=questions]');

@@ -36,6 +36,7 @@ const DEVICE = { all: 'Phones and computers', desktop: 'Computers only', mobile:
 
 /** Pages to open with the place markers on. */
 const MARKER_LINKS = [
+  { href: `/${AD_PLACES_HASH}`, label: 'Home page (news)' },
   { href: `/news${AD_PLACES_HASH}`, label: 'News home' },
   { href: `/news/markets${AD_PLACES_HASH}`, label: 'Markets page' },
   { href: `/news/latest${AD_PLACES_HASH}`, label: 'Latest (then open a story)' },
@@ -111,7 +112,7 @@ export function AdsView() {
     <>
       <PageHeader
         title="Ads"
-        description="The places on the news pages that can show an ad. Choose what each one shows: an AdSense unit, a picture, a video, another site’s ad page or an ad network’s code. Ads appear on the news pages only, never on the home page, About, Contact or the policies."
+        description="The places on the news pages that can show an ad. Choose what each one shows: an AdSense unit, a picture, a video, another site’s ad page or an ad network’s code. Ads appear on the news pages, and on the home page while it is the news home page (Site settings › Advertising › Home page); never on About, Contact, the Academy or the policies."
       />
 
       {adsenseClient === '' ? (

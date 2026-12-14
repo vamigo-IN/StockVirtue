@@ -213,6 +213,8 @@ export interface SiteConfigData {
     /** Other ad networks used in the ad places, comma-separated names. */
     otherNetworks?: string;
     withoutConsent: 'non_personalised' | 'off';
+    /** The home page: the news home page (takes ads) or the app's page. Missing from an older API. */
+    homePage?: 'news' | 'app';
   };
   privacy: {
     legalName: string;

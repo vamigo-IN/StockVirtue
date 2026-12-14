@@ -7,8 +7,10 @@ import { Prisma } from '@prisma/client';
  *
  * The places are fixed in the page templates; staff fill each one in the
  * portal (Ads). Only the news pages take ads (the owner's rule since 6 Nov
- * 2026: never the home page, About, Contact, FAQ, Features, Download, the
- * policies or the CMS pages), so every place here is on /news or under it.
+ * 2026: never About, Contact, FAQ, Features, Download, the policies or the
+ * CMS pages), so every place is on /news or under it, except the home-*
+ * places: the home page takes ads while it is the news home page (owner,
+ * 14 Dec 2026, for the AdSense review; Settings › Advertising › Home page).
  *
  * One `site_config` row holds them, versioned and audited. A place shows
  * only when it is switched on and has an ad; everything starts switched off.
@@ -25,6 +27,10 @@ export const AD_PLACEMENT_IDS = [
   'story-inline',
   'story-end',
   'story-sidebar',
+  'home-top',
+  'home-middle',
+  'home-sidebar',
+  'home-bottom',
 ] as const;
 export type AdPlacementId = (typeof AD_PLACEMENT_IDS)[number];
 

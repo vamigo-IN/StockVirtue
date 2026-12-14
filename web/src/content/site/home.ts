@@ -56,7 +56,7 @@ export const HOME_DEFAULT: HomeContent = {
       },
       {
         id: 'lessons',
-        figure: { value: '17 lessons', facts: ['F9'], fallback: null },
+        figure: { value: '25 lessons', facts: ['F9'], fallback: null },
         title: 'In 7 modules',
         body: { value: 'Short lessons with quizzes, and 20 badges to earn.', facts: ['F9', 'F10'], fallback: null },
       },
@@ -165,7 +165,7 @@ export const HOME_DEFAULT: HomeContent = {
         id: 'academy',
         title: 'Trading Academy',
         body: {
-          value: 'Seventeen short lessons in seven modules, with quiz questions to answer as you go.',
+          value: 'Twenty-five short lessons in seven modules, with quiz questions to answer as you go.',
           facts: ['F9'],
           fallback: null,
         },
@@ -231,14 +231,14 @@ export const HOME_DEFAULT: HomeContent = {
   learning: {
     label: 'Trading Academy',
     title: {
-      value: 'Seventeen short lessons, and a market to try them on.',
+      value: 'Twenty-five short lessons, and a market to try them on.',
       facts: ['F9'],
       fallback: null,
     },
     paragraphs: [
       {
         value:
-          'The Trading Academy in the app has seven modules, from reading a candlestick chart to futures and options, with quiz questions to answer as you go.',
+          'The Trading Academy has seven modules, from reading a candlestick chart to futures and options. Read the lessons on this site, and answer their quiz questions in the app.',
         facts: ['F9'],
         fallback: null,
       },

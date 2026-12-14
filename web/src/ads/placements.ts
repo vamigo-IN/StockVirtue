@@ -4,7 +4,9 @@
  * and where they sit. Pure data, safe for server, browser and portal.
  *
  * Ads go on the news pages only (the owner's rule since 6 Nov 2026), so
- * every place is on /news or a page under it. A place shows an ad only when
+ * every place is on /news or a page under it, except the home-* places:
+ * the home page takes ads while it is the news home page (owner, 14 Dec
+ * 2026; Settings › Advertising › Home page). A place shows an ad only when
  * staff switched it on with an ad (portal › Ads); otherwise it renders an
  * empty, hidden marker that `#ad-places` outlines on the live site.
  */
@@ -20,6 +22,10 @@ export const AD_PLACEMENT_IDS = [
   'story-inline',
   'story-end',
   'story-sidebar',
+  'home-top',
+  'home-middle',
+  'home-sidebar',
+  'home-bottom',
 ] as const;
 export type AdPlacementId = (typeof AD_PLACEMENT_IDS)[number];
 
@@ -65,7 +71,7 @@ export interface AdPlacement {
   creative: AdCreative | null;
 }
 
-export type AdPageGroup = 'all' | 'front' | 'listing' | 'story';
+export type AdPageGroup = 'all' | 'front' | 'listing' | 'story' | 'home';
 
 export interface AdPlaceInfo {
   id: AdPlacementId;
@@ -83,6 +89,7 @@ export const AD_GROUPS: { id: AdPageGroup; title: string; example: string }[] = 
   { id: 'front', title: 'News home', example: '/news' },
   { id: 'listing', title: 'Section and category pages', example: '/news/markets' },
   { id: 'story', title: 'Story pages', example: '/news/latest' },
+  { id: 'home', title: 'Home page (while it is the news home page)', example: '/' },
 ];
 
 export const AD_PLACES: readonly AdPlaceInfo[] = [
@@ -155,6 +162,34 @@ export const AD_PLACES: readonly AdPlaceInfo[] = [
     label: 'Sidebar',
     where: 'In the column beside the story, above “Most read” (after the story on phones).',
     sizes: '300×250 or 300×600.',
+  },
+  {
+    id: 'home-top',
+    group: 'home',
+    label: 'Home: top banner',
+    where: 'Under the header and the price ticker of the news home page.',
+    sizes: '728×90 or 970×90 on computers; 320×100 or 320×50 on phones.',
+  },
+  {
+    id: 'home-middle',
+    group: 'home',
+    label: 'Home: after the top stories',
+    where: 'Between the top stories and the markets of the news home page.',
+    sizes: '970×250 or 728×90; 300×250 on phones.',
+  },
+  {
+    id: 'home-sidebar',
+    group: 'home',
+    label: 'Home: sidebar',
+    where: 'In the right-hand column of the news home page, above “Most read” (lower down on phones).',
+    sizes: '300×250 or 300×600.',
+  },
+  {
+    id: 'home-bottom',
+    group: 'home',
+    label: 'Home: before the lessons',
+    where: 'Between the section stories and the Academy lessons of the news home page.',
+    sizes: '970×250 or 728×90; 300×250 on phones.',
   },
 ];
 

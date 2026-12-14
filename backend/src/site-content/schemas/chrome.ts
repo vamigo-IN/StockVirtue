@@ -53,6 +53,8 @@ export const MENU_FIXED_PATHS = [
   '/news/education',
   '/news/commodities',
   '/news/ipo',
+  // the Trading Academy (its lessons: MENU_PATH_PATTERNS)
+  '/academy',
 ] as const;
 const SLUG = '[a-z0-9]+(?:-[a-z0-9]+)*';
 export const MENU_PATH_PATTERNS: readonly RegExp[] = [
@@ -60,6 +62,7 @@ export const MENU_PATH_PATTERNS: readonly RegExp[] = [
   new RegExp(`^/news/tag/${SLUG}$`),
   new RegExp(`^/news/author/${SLUG}$`),
   /^\/news\/stocks\/[A-Z0-9][A-Z0-9&_.-]{0,29}$/,
+  new RegExp(`^/academy/${SLUG}$`),
 ];
 const NEVER = /^\/(admin|api|preview)(\/|$)/;
 

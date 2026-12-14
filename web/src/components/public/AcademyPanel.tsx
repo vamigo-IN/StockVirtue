@@ -1,6 +1,8 @@
+import Link from 'next/link';
+import { academyPath } from '@/academy/routes';
 import { ACADEMY } from '@/content/app';
 import { cn } from '@/lib/utils';
-import { QuietLink } from './Button';
+import { QuietArrow, QuietLink, quietLinkClass } from './Button';
 import { Panel } from './Panel';
 
 /**
@@ -13,8 +15,10 @@ import { Panel } from './Panel';
  * so two landmarks would share one name), opening with the visible label
  * "From StockVirtue" so it reads as a house message, not as part of the
  * news. Then the heading "In the app: the Trading Academy" (h3 by
- * default), the one paragraph (F9) and a quiet link "Get the app" to the
- * Play listing. No prices, no badge, never a reference to a story.
+ * default), the one paragraph (F9) and two quiet links: "Read the lessons
+ * here" to /academy (the lessons on this site; their quizzes stay in the
+ * app) and "Get the app" to the Play listing. No prices, no badge, never a
+ * reference to a story.
  * Server component.
  */
 export function AcademyPanel({
@@ -39,7 +43,11 @@ export function AcademyPanel({
       <H className="t-title mt-3 text-fg">{ACADEMY.heading}</H>
       {/* F9 */}
       <p className="t-body mt-2 max-w-[34em] text-fg-2">{ACADEMY.body}</p>
-      <p className="t-body mt-4">
+      <p className="t-body mt-4 flex flex-wrap gap-x-6">
+        <Link href={academyPath.home()} className={cn(quietLinkClass, 'sv-quiet-hit')}>
+          {ACADEMY.readLink}
+          <QuietArrow />
+        </Link>
         <QuietLink href={playUrl} external>
           {ACADEMY.link}
         </QuietLink>

@@ -42,6 +42,14 @@ let stale: Purposes | null = null;
 let applied: Purposes | null = null;
 /** Mounted ConsentScripts: 0 after a soft navigation left the public pages. */
 let mounted = 0;
+/**
+ * Whether the home page is the news home page, which takes ads like the
+ * news pages (OptionalServices.homeAds); set from the settings on mount.
+ */
+let homeAds = false;
+
+/** Whether ads may run at `pathname` (isAdPath, with the home page's setting). */
+const adPath = (pathname: string) => isAdPath(pathname, homeAds);
 
 function addScript(key: string, attrs: { src?: string; text?: string }) {
   if (added.has(key)) return;
@@ -86,11 +94,12 @@ const NO_ADS = '[data-news-404], [data-no-ads]';
 
 /** Whether the page open now may run AdSense: a news page that isn't a 404. */
 function adsAllowedHere(): boolean {
-  return isAdPath(location.pathname) && !document.querySelector(NO_ADS);
+  return adPath(location.pathname) && !document.querySelector(NO_ADS);
 }
 
 /**
- * AdSense (Auto ads), on the news pages only (isAdPath). The consent rules
+ * AdSense (Auto ads), on the news pages only, and the home page while it
+ * is the news home page (adPath). The consent rules
  * are unchanged: with advertising consent, personalised ads; without it,
  * non-personalised ads or none, as the settings say. A loaded ad script
  * can't be taken back, so from then on every way out of the news section is
@@ -137,7 +146,7 @@ function leaveByLink(e: MouseEvent) {
   } catch {
     return;
   }
-  if (url.origin !== location.origin || isAdPath(url.pathname)) return;
+  if (url.origin !== location.origin || adPath(url.pathname)) return;
   if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
   let cancelled = false;
   const prevent = e.preventDefault.bind(e);
@@ -157,7 +166,7 @@ function leaveByLink(e: MouseEvent) {
  * window runs before the app router's own popstate listener.
  */
 function leaveByHistory(e: PopStateEvent) {
-  if (isAdPath(location.pathname)) return;
+  if (adPath(location.pathname)) return;
   e.stopImmediatePropagation();
   location.reload();
 }
@@ -239,6 +248,11 @@ export function ConsentScripts({
   version?: number;
 }) {
   const pathname = usePathname();
+  // First of the effects (they run in order): the ones below decide where
+  // ads may load, and the two exits read it too.
+  useEffect(() => {
+    homeAds = services.homeAds;
+  }, [services.homeAds]);
   useEffect(() => {
     const saved = readConsent();
     const ok = isCurrentConsent(saved, version);

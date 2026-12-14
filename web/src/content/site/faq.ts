@@ -197,7 +197,7 @@ export const FAQ_DEFAULT: FaqContent = {
           answer: [
             answer(
               plain(
-                "There are 17 short lessons in seven modules, from market basics to F&O and trader psychology. Each lesson has quiz questions to answer as you go, and you can try what you've learnt on the market straight away.",
+                "There are 25 short lessons in seven modules, from market basics and reading a chart to F&O and trader psychology. You can read every lesson on this site. In the app, each lesson has quiz questions to answer as you go, and you can try what you've learnt on the market straight away.",
               ),
               ['F9'],
             ),

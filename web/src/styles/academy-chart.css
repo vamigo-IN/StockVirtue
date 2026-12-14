@@ -1,0 +1,81 @@
+/* ============================================================================
+   Academy charts (the lesson pages). The API draws each chart as an SVG
+   (backend src/learn/academy-chart-svg.ts) whose shapes carry short class
+   names and a tone class (t-up, t-down, t-accent, t-blue, t-amber, t-purple,
+   t-muted); every colour comes from here, so a chart follows the site's
+   tokens and the colour-blind palette. The admin preview uses the same
+   class names with a dark set (CHART_CSS_DARK in that file).
+   Class names: gr grid, ax axis, tk tick label, xt / yt axis titles,
+   wk wick, bd candle body, ln line (th thin), ds dashed, ar area under a
+   line, br bar, bn band, hl level line, zn zone, vs shaded span, sg drawn
+   segment, lg legend key, mk marker, lb level / zone label, ml marker label,
+   bl bar value, pt panel title, lt legend text.
+   ========================================================================== */
+.svc {
+  --up: var(--sv-up);
+  --down: var(--sv-down);
+  --accent: var(--sv-green-700);
+  --blue: var(--sv-series-2);
+  --amber: var(--sv-series-3);
+  --purple: var(--sv-series-4);
+  --muted: var(--sv-flat);
+  --grid: rgb(11 26 19 / 0.09);
+  --text: var(--sv-fg);
+  --text-2: var(--sv-fg-2);
+  --halo: var(--sv-surface);
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+/* Blue and orange mean up and down in the colour-blind palette, so the
+   overlays move off those two hues. */
+[data-palette="bo"] .svc {
+  --blue: var(--sv-series-1);
+  --amber: #0f766e;
+}
+.svc .t-up { --t: var(--up); }
+.svc .t-down { --t: var(--down); }
+.svc .t-accent { --t: var(--accent); }
+.svc .t-blue { --t: var(--blue); }
+.svc .t-amber { --t: var(--amber); }
+.svc .t-purple { --t: var(--purple); }
+.svc .t-muted { --t: var(--muted); }
+.svc .gr,
+.svc .ax { stroke: var(--grid); stroke-width: 1; }
+.svc .ax { stroke: rgb(11 26 19 / 0.18); }
+.svc .tk,
+.svc .xt,
+.svc .yt { fill: var(--text-2); }
+.svc .lt,
+.svc .pt,
+.svc .bl { fill: var(--text); }
+.svc .pt { font-weight: 700; }
+.svc .wk { stroke: var(--t); stroke-width: 1.2; }
+.svc .bd { fill: var(--t); }
+.svc .ln { fill: none; stroke: var(--t); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.svc .ln.th { stroke-width: 1.6; }
+.svc .ds { stroke-dasharray: 6 4; }
+.svc .ar { fill: var(--t); opacity: 0.1; }
+.svc .br { fill: var(--t); opacity: 0.82; }
+.svc .bn { fill: var(--t); opacity: 0.08; }
+.svc .hl { stroke: var(--t); stroke-width: 1.4; }
+.svc .zn { fill: var(--t); opacity: 0.1; }
+.svc .vs { fill: var(--t); opacity: 0.08; }
+.svc .sg { stroke: var(--t); stroke-width: 2; stroke-linecap: round; }
+.svc .lg { stroke: var(--t); stroke-width: 2.5; }
+.svc .mk { fill: var(--t); }
+.svc .lb,
+.svc .ml { fill: var(--t); font-weight: 650; }
+.svc .lb,
+.svc .ml,
+.svc .bl,
+.svc .pt,
+.svc .lt {
+  paint-order: stroke;
+  stroke: var(--halo);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}

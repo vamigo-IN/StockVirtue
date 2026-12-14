@@ -56,9 +56,9 @@ function Frame({ title, children }: { title: string; children: React.ReactNode }
 }
 
 /**
- * The news pages as small wireframes with every ad place drawn where it
- * sits, numbered as in the list: green shows an ad, amber is off. Each
- * place is a button that opens its editor.
+ * The news pages (and the news home page) as small wireframes with every
+ * ad place drawn where it sits, numbered as in the list: green shows an ad,
+ * amber is off. Each place is a button that opens its editor.
  */
 export function AdMap({
   placements,
@@ -74,7 +74,26 @@ export function AdMap({
   );
   const want = (g: AdPageGroup) => !only || only.includes(g);
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {want('home') ? (
+        <Frame title="Home page (news)">
+          {s('home-top', 'h-5 w-full')}
+          <div className="grid grid-cols-3 gap-1">
+            <div className="col-span-2 space-y-1">
+              <Block className="h-10" />
+              {s('home-middle', 'h-5 w-full')}
+              <Block className="h-6" />
+              {s('home-bottom', 'h-5 w-full')}
+              <Block className="h-4" />
+            </div>
+            <div className="space-y-1">
+              <Block className="h-8" />
+              {s('home-sidebar', 'h-10 w-full')}
+              <Block className="h-6" />
+            </div>
+          </div>
+        </Frame>
+      ) : null}
       {want('front') || want('all') ? (
         <Frame title="News home">
           {s('news-top', 'h-5 w-full')}

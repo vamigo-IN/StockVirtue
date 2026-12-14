@@ -21,6 +21,8 @@ export interface OptionalServices {
   };
   /** Without advertising consent: non-personalised ads, or none. */
   adsWithoutConsent: 'non_personalised' | 'off';
+  /** The home page is the news home page, so it takes ads too (isAdPath). */
+  homeAds: boolean;
 }
 
 /** "Media.net,  Adsterra, media.net" → ["Media.net", "Adsterra"] (as the API stores them). */
@@ -60,6 +62,7 @@ export function optionalServices(config: SiteConfig): OptionalServices {
     ].filter((s): s is string => !!s),
     ids,
     adsWithoutConsent: withoutConsent,
+    homeAds: config.ads.homePage !== 'app',
   };
 }
 
@@ -71,12 +74,16 @@ export const hasOptionalServices = (config: SiteConfig) => {
 
 /**
  * Where AdSense may run (the owner's rule, 6 Nov 2026): the news site only,
- * /news and every page under it. Never the home page, the site pages
- * (About, Contact, FAQ, Features, Download), the policies, the CMS pages at
- * /[slug], a 404, the staff portal or the preview route. The consent rules
- * are the same everywhere; this only decides where the ad script may load.
- * The site has no basePath, so a URL's pathname and usePathname() agree.
+ * /news and every page under it; and the home page while it is the news
+ * home page (`homeAds`; owner, 14 Dec 2026, for the AdSense review). Never
+ * the app's home page, the site pages (About, Contact, FAQ, Features,
+ * Download), the Academy, the policies, the CMS pages at /[slug], a 404,
+ * the staff portal or the preview route. The consent rules are the same
+ * everywhere; this only decides where the ad script may load. The site has
+ * no basePath, so a URL's pathname and usePathname() agree.
  */
-export function isAdPath(pathname: string | null | undefined): boolean {
-  return !!pathname && (pathname === '/news' || pathname.startsWith('/news/'));
+export function isAdPath(pathname: string | null | undefined, homeAds = false): boolean {
+  if (!pathname) return false;
+  if (homeAds && pathname === '/') return true;
+  return pathname === '/news' || pathname.startsWith('/news/');
 }

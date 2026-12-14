@@ -66,6 +66,12 @@ export interface SiteConfig {
     otherNetworks: string;
     /** Visitors who haven't allowed advertising cookies: non-personalised ads, or none. */
     withoutConsent: 'non_personalised' | 'off';
+    /**
+     * The home page (owner, 14 Dec 2026): 'news', the news home page, which
+     * takes ads like the news pages (for the AdSense review); 'app', the
+     * app's page, which never does. Settings › Advertising › Home page.
+     */
+    homePage: 'news' | 'app';
   };
   /** Who answers for personal data (DPDP Act), from the Privacy tab. */
   privacy: {
@@ -125,6 +131,8 @@ export const DEFAULT_CONFIG: SiteConfig = {
     adsTxt: '',
     otherNetworks: '',
     withoutConsent: 'non_personalised',
+    // As the API: the news home page until someone switches it.
+    homePage: 'news',
   },
   privacy: {
     legalName: SITE.company,

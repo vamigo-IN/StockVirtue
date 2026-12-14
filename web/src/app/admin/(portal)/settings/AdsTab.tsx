@@ -37,14 +37,64 @@ export function AdsTab({
   const g = useGroupForm(view, 'ads');
   const off = !canEdit || g.busy;
   const adsTxt = preview(g.form.adsenseClient, g.form.adsTxt);
+  // An API from before the switch sends none: the news home page, as it does.
+  const homePage = g.form.homePage ?? 'news';
   return (
     <div className="space-y-6">
       <Card>
         <CardHeader>
+          <CardTitle>Home page</CardTitle>
+          <CardDescription>
+            What stockvirtue.com/ shows. Switch whenever you like: the home
+            page changes within a minute, and nothing else on the site does.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <fieldset className="space-y-3">
+            <legend className="sr-only">Home page</legend>
+            {(
+              [
+                [
+                  'news',
+                  'News home page (takes ads)',
+                  'A news front page: the top stories, the latest news, the markets, a box for each section and the Academy lessons. It takes ads like the news pages: AdSense, and the four home page places under Ads. Use it while AdSense reviews the site.',
+                ],
+                [
+                  'app',
+                  'App home page (no ads)',
+                  'The page that shows the app off, as it was before. No ads ever load on it. Switch back to it once AdSense approves the site, if you like.',
+                ],
+              ] as const
+            ).map(([value, label, hint]) => (
+              <label key={value} className="flex cursor-pointer items-start gap-3 text-sm">
+                <input
+                  type="radio"
+                  name="homePage"
+                  className="mt-1"
+                  checked={homePage === value}
+                  onChange={() => g.set('homePage', value)}
+                  disabled={off}
+                />
+                <span>
+                  {label}
+                  <span className="block text-xs text-muted-foreground">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <p className="text-xs text-muted-foreground">
+            Saved with the AdSense settings below (Save at the bottom of this tab).
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Google AdSense</CardTitle>
           <CardDescription>
-            Ads on the website&apos;s news pages only (never on its other
-            pages, in this portal or in the app).
+            Ads on the website&apos;s news pages, and on its home page while
+            that is the news home page (never on its other pages, in this
+            portal or in the app).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -67,7 +117,7 @@ export function AdsTab({
           <SwitchRow
             id="autoAds"
             label="Show AdSense ads"
-            hint="Loads AdSense on the news pages only (stockvirtue.com/news and the pages under it), never on the home page, the policies, About or Contact. Needed both for Auto ads and for the AdSense units you place under Ads. Turn on after AdSense approves the site."
+            hint="Loads AdSense on the news pages (stockvirtue.com/news and the pages under it) and on the news home page; never on the app's home page, the Academy, the policies, About or Contact. Needed both for Auto ads and for the AdSense units you place under Ads. It can stay on while AdSense reviews the site: no ads show until the site is approved."
             checked={g.form.autoAds}
             onChange={(v) => g.set('autoAds', v)}
             disabled={off}
@@ -129,9 +179,9 @@ export function AdsTab({
             </AlertTitle>
             <AlertDescription>
               Code injection runs on every public page, so an AdSense snippet
-              there would show ads on the home page, the policies, About and
-              Contact too. The Publisher ID and the switch above are all
-              AdSense needs, and they keep ads on the news pages only.
+              there would show ads on the policies, About, Contact and the
+              app&apos;s home page too. The Publisher ID and the switch above
+              are all AdSense needs, and they keep ads where they belong.
             </AlertDescription>
           </Alert>
           <Alert>

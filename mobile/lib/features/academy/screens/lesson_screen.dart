@@ -1,13 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/design/tokens.dart';
 import '../../notifications/notifications_provider.dart';
 import '../lesson_definitions.dart';
 import '../lesson_progress.dart';
+import '../widgets/lesson_chart.dart';
 import 'lesson_quiz_screen.dart';
 
 /// Paged lesson reader. Each lesson is a stack of LessonCards; the user
-/// swipes (or taps "Next") through its Note and Example cards, then takes
+/// swipes (or taps "Next") through its Note, Example and Chart cards, then takes
 /// the lesson's quick quiz on its own screen, where the server grades it and
 /// a pass earns the lesson's bonus. A lesson without a quiz is recorded as
 /// done on the way out, so its notification fires only the first time.
@@ -118,6 +120,7 @@ class _LessonScreenState extends ConsumerState<LessonScreen> {
                     child: switch (card) {
                       LessonNote() => _NoteCard(card: card),
                       LessonExample() => _ExampleCard(card: card),
+                      LessonChart() => _ChartCard(card: card),
                       // Asked on the quiz screen, never here.
                       LessonQuiz() => const SizedBox.shrink(),
                     },
@@ -250,6 +253,64 @@ class _ExampleCard extends StatelessWidget {
           style: TextStyle(
             fontSize: 14.5,
             height: 1.5,
+            color: scheme.onSurface.withValues(alpha: 0.85),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A chart card: its heading, the chart (drawn from the lesson's data, as on
+/// the website), a line saying the prices are made up, then its text.
+class _ChartCard extends StatelessWidget {
+  const _ChartCard({required this.card});
+  final LessonChart card;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 8),
+        if (card.heading.isNotEmpty) ...[
+          Text(
+            card.heading,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+              height: 1.2,
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(10, 10, 6, 8),
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            border: Border.all(color: context.market.cardBorder),
+          ),
+          child: LessonChartView(scene: card.scene),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Illustrative chart: made-up prices that show the idea, not any real share.',
+          style: TextStyle(
+            fontSize: 12,
+            height: 1.4,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          card.body,
+          style: TextStyle(
+            fontSize: 15,
+            height: 1.55,
             color: scheme.onSurface.withValues(alpha: 0.85),
           ),
         ),

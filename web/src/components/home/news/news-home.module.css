@@ -1,0 +1,261 @@
+/* ============================================================================
+   The news home page (NewsHomeView): stockvirtue.com/ as a news front.
+   Phones < 768 px stack everything in reading order; tablets 768–1023 px
+   pair things up; from 1024 px the top stories sit in three columns
+   (lead 6, two more 3, latest headlines 3 of 12) and the section boxes
+   beside a 4-column rail. Units are StoryCard's; boxes are cards on the
+   mint page ground.
+   ========================================================================== */
+
+.page {
+  padding-bottom: 56px;
+}
+
+.breaking {
+  margin-top: 16px;
+}
+
+/* ── Dateline ──────────────────────────────────────────────────────────── */
+.dateline {
+  margin-top: 8px;
+}
+.datelineRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--sv-rule);
+}
+.dateText {
+  margin: 0;
+  color: var(--sv-fg);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 20px;
+}
+.dateUpdated {
+  color: var(--sv-fg-3);
+  font-weight: 500;
+}
+.datelineStatus {
+  color: var(--sv-fg-2);
+}
+
+/* ── Top stories ───────────────────────────────────────────────────────── */
+.top {
+  display: grid;
+  gap: 24px;
+  margin-top: 24px;
+}
+.lead,
+.second,
+.latest {
+  min-width: 0;
+}
+.second {
+  display: grid;
+  gap: 24px;
+}
+@media (min-width: 768px) {
+  .top {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px 24px;
+  }
+  .lead,
+  .latest {
+    grid-column: 1 / -1;
+  }
+  .second {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .top {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 3fr) minmax(0, 3fr);
+  }
+  .lead,
+  .second,
+  .latest {
+    grid-column: auto;
+  }
+  .second {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+}
+
+/* The newest headlines: a card with times in a column. */
+.latest {
+  align-self: start;
+  border-top: 2px solid var(--sv-fg);
+  padding-top: 12px;
+}
+.latestHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.boxTitle {
+  margin: 0;
+  color: var(--sv-fg);
+  font-weight: 800;
+  font-size: 16px;
+  line-height: 22px;
+}
+.quiet {
+  color: var(--sv-green-700);
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+}
+.quiet:hover {
+  text-decoration: underline;
+}
+.latestList {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.latestItem {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  padding-block: 10px;
+  border-top: 1px solid var(--sv-rule);
+}
+.latestItem:first-child {
+  border-top: 0;
+}
+.latestTime {
+  color: var(--sv-fg-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.latestLink {
+  color: var(--sv-fg);
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 20px;
+  text-decoration: none;
+}
+.latestLink:hover {
+  text-decoration: underline;
+}
+
+/* ── Bands ─────────────────────────────────────────────────────────────── */
+.band {
+  margin-top: 40px;
+}
+@media (min-width: 1024px) {
+  .band {
+    margin-top: 56px;
+  }
+}
+
+/* Markets today: three boards side by side from 1024 px. */
+.markets {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+@media (min-width: 768px) {
+  .markets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .markets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+  }
+}
+.module {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--sv-rule);
+  border-radius: 12px;
+  background: var(--sv-surface);
+}
+/* A board that drew nothing (no licence for prices, or no data) leaves no
+   empty card: a module counts only while its board's own root
+   ([data-market-module]) or its loading skeleton ([aria-busy]) is there,
+   as on the news front. Browsers without :has() keep every card. */
+.module:not(:has([data-market-module], [aria-busy="true"])) {
+  display: none;
+}
+/* With no board at all, the Markets band (its head too) goes. */
+.marketsBand:not(:has([data-market-module], [aria-busy="true"])) {
+  display: none;
+}
+
+/* Section boxes beside the rail. */
+.split {
+  display: grid;
+  gap: 40px;
+  margin-top: 40px;
+}
+@media (min-width: 1024px) {
+  .split {
+    grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
+    gap: 32px;
+    margin-top: 56px;
+  }
+}
+.hubs {
+  display: grid;
+  gap: 40px 24px;
+  align-content: start;
+}
+@media (min-width: 768px) {
+  .hubs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.hub {
+  min-width: 0;
+}
+.hubBody {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.hubRows {
+  margin-top: 4px;
+}
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+/* The Academy band. */
+.academyLead {
+  max-width: 62ch;
+  margin: 12px 0 0;
+  color: var(--sv-fg-2);
+  font-size: 16px;
+  line-height: 24px;
+}
+.lessons {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+@media (min-width: 768px) {
+  .lessons {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .lessons {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
+}

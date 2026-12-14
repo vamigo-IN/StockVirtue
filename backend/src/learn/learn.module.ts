@@ -3,6 +3,7 @@ import { AchievementsModule } from '../achievements/achievements.module';
 import { AppAdsModule } from '../app-ads/app-ads.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AcademyContentModule } from './academy-content.module';
+import { AcademyPublicController } from './academy-public.controller';
 import { BonusQuizzesService } from './bonus-quizzes.service';
 import { LearnController } from './learn.controller';
 import { LearnService } from './learn.service';
@@ -18,7 +19,8 @@ import { LearningRewardsService } from './learning-rewards.service';
     AcademyContentModule,
     NotificationsModule,
   ],
-  controllers: [LearnController],
+  // AcademyPublicController: the lessons on the website (no sign-in).
+  controllers: [LearnController, AcademyPublicController],
   providers: [LearnService, LearningRewardsService, BonusQuizzesService],
   exports: [
     LearnService,

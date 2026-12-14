@@ -1,3 +1,5 @@
+import { getAcademy } from '@/academy/api';
+import { academyPath, MIN_INDEXED_WORDS } from '@/academy/routes';
 import { getSettings } from '@/lib/settings';
 import { SITE } from '@/lib/site';
 import { getCategories, getSitemap } from '@/news/api';
@@ -6,7 +8,7 @@ import { absolute } from '@/news/seo';
 
 /**
  * /llms.txt (llmstxt.org): a plain Markdown map of the site for AI assistants,
- * with the main pages, news sections and latest stories. Switched on and
+ * with the main pages, news sections, Academy lessons and latest stories. Switched on and
  * described under Site settings → Search & indexing.
  */
 export const dynamic = 'force-static';
@@ -39,7 +41,15 @@ export async function GET() {
       headers: { 'content-type': 'text/plain; charset=utf-8' },
     });
   }
-  const [map, categories] = await Promise.all([getSitemap(), getCategories()]);
+  const [map, categories, academy] = await Promise.all([
+    getSitemap(),
+    getCategories(),
+    getAcademy(),
+  ]);
+  // Indexed lessons only (MIN_INDEXED_WORDS, like the sitemap).
+  const lessons = academy.modules
+    .flatMap((m) => m.lessons)
+    .filter((l) => l.words >= MIN_INDEXED_WORDS);
   const name = settings.siteTitle || SITE.name;
   const summary =
     search.llmsSummary || settings.siteDescription || SITE.description;
@@ -55,6 +65,9 @@ export async function GET() {
     item('Latest news', absolute(newsPath.latest())),
     item('Markets', absolute(newsPath.category('markets'))),
     item('Learn', absolute(newsPath.category('education'))),
+    ...(lessons.length > 0
+      ? [item('Trading Academy', `${SITE.url}${academyPath.home()}`, 'free lessons on markets, charts and indicators')]
+      : []),
     item('Features', `${SITE.url}/features`),
     item('Download the app', `${SITE.url}/download`),
     item('About', `${SITE.url}/about`),
@@ -67,6 +80,15 @@ export async function GET() {
       '## News sections',
       ...sections.map((c) =>
         item(c.name, absolute(newsPath.category(c.slug)), c.description),
+      ),
+    );
+  }
+  if (lessons.length > 0) {
+    lines.push(
+      '',
+      '## Trading Academy lessons',
+      ...lessons.map((l) =>
+        item(l.title, `${SITE.url}${academyPath.lesson(l.id)}`, l.blurb),
       ),
     );
   }

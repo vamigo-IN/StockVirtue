@@ -26,7 +26,7 @@ const MAX_SKEW_MS = 5 * 60_000;
  * - `content:<key>` for the twelve designed, shared and legal keys;
  * - `custom:<slug>` for a custom page (at most 70 characters).
  */
-const EXACT_TAGS = new Set(['news', 'market', 'site-chrome', 'site-pages', 'site-settings']);
+const EXACT_TAGS = new Set(['news', 'market', 'site-chrome', 'site-pages', 'site-settings', 'academy']);
 const CONTENT_TAG =
   /^content:(home|features|about|faq|download|contact|wont-do|privacy|privacy-hi|terms|disclaimer|privacy-requests)$/;
 const CUSTOM_TAG = /^custom:[a-z0-9]+(?:-[a-z0-9]+)*$/;
