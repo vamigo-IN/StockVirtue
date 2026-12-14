@@ -67,3 +67,19 @@ mobile/android/local.properties
 *.swp
 .DS_Store
 Thumbs.db
+
+# ── tests & test data (owner, 14 Dec 2026) ─────────────────────
+# Tests and their data stay on developers' machines: GitHub gets release
+# code only. (backend/test-clients/ stays: feed-check.mjs can run as an
+# uptime check.)
+**/*.spec.ts
+**/*.spec.tsx
+**/*.test.ts
+**/*.test.tsx
+**/*.testspec.ts
+**/*.e2e-spec.ts
+**/*_test.dart
+backend/test/
+mobile/test/
+mobile/integration_test/
+mobile/test_driver/
