@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +10,7 @@ import '../../academy/bonus_quiz_models.dart';
 import '../../academy/screens/bonus_quiz_screen.dart';
 import '../../tournaments/screens/tournament_detail_screen.dart';
 import '../notifications_provider.dart';
+import '../push_service.dart';
 import '../../../widgets/ui/skeletons.dart';
 import '../trade_summary.dart';
 import 'trade_summary_screen.dart';
@@ -34,12 +38,17 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     });
   }
 
+  /// Clear all, for good (on the server, so they don't come back), and off
+  /// the phone's notification shade.
   Future<void> _clear() async {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Clear notifications?'),
-        content: const Text('This will remove all notifications. Undoable.'),
+        title: const Text('Clear all notifications?'),
+        content: const Text(
+          'They’re deleted for good, on all your devices. This can’t be '
+          'undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -54,8 +63,71 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
         ],
       ),
     );
-    if (confirm != true) return;
-    await ref.read(notificationsProvider.notifier).clear();
+    if (confirm != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(notificationsProvider.notifier).clear();
+      unawaited(ref.read(pushServiceProvider).clearShown());
+    } catch (_) {
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Couldn’t clear your notifications. Check your connection and '
+            'try again.',
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Swiped away: gone from the list at once, deleted for good once the
+  /// Undo has had its few seconds.
+  void _remove(AppNotification n) {
+    final notifier = ref.read(notificationsProvider.notifier);
+    final removed = notifier.hide(n.id);
+    if (removed == null) return;
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    var undone = false;
+    unawaited(
+      messenger
+          .showSnackBar(
+            SnackBar(
+              content: const Text('Notification deleted'),
+              // With an action, a snack bar stays until tapped unless told
+              // not to (Flutter 3.32+).
+              persist: false,
+              duration: const Duration(seconds: 4),
+              action: SnackBarAction(
+                label: 'Undo',
+                onPressed: () {
+                  undone = true;
+                  notifier.restore(removed);
+                },
+              ),
+            ),
+          )
+          .closed
+          .then((_) async {
+            if (undone) return;
+            try {
+              await notifier.delete(removed.id);
+            } catch (_) {
+              // Offline, or signed out meanwhile: it stays.
+              try {
+                notifier.restore(removed);
+              } catch (_) {}
+              if (!messenger.mounted) return;
+              messenger.showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Couldn’t delete it. Check your connection and try again.',
+                  ),
+                ),
+              );
+            }
+          }),
+    );
   }
 
   @override
@@ -71,7 +143,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           IconButton(
             icon: const Icon(Icons.delete_sweep_outlined),
             tooltip: 'Clear all',
-            onPressed: _clear,
+            onPressed: (async.value ?? const []).isEmpty ? null : _clear,
           ),
         ],
       ),
@@ -130,11 +202,63 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             itemCount: list.length,
             separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (_, i) => _NotificationTile(notification: list[i]),
+            itemBuilder: (_, i) {
+              final n = list[i];
+              // Swipe either way to delete; screen readers get a Delete
+              // action instead.
+              return Semantics(
+                customSemanticsActions: {
+                  const CustomSemanticsAction(label: 'Delete'): () =>
+                      _remove(n),
+                },
+                child: Dismissible(
+                  key: ValueKey(n.id),
+                  direction: DismissDirection.horizontal,
+                  background: const _SwipeToDelete(
+                    alignment: Alignment.centerLeft,
+                  ),
+                  secondaryBackground: const _SwipeToDelete(
+                    alignment: Alignment.centerRight,
+                  ),
+                  onDismissed: (_) => _remove(n),
+                  child: _NotificationTile(notification: n),
+                ),
+              );
+            },
           );
         },
       ),
     ));
+  }
+}
+
+/// What shows under a notification as it's swiped away.
+class _SwipeToDelete extends StatelessWidget {
+  const _SwipeToDelete({required this.alignment});
+  final Alignment alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.error;
+    return Container(
+      alignment: alignment,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.delete_outline_rounded, color: color, size: 20),
+          const SizedBox(width: 6),
+          Text(
+            'Delete',
+            style: TextStyle(color: color, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
   }
 }
 

@@ -289,6 +289,7 @@ export class PrivacyService {
         adultConfirmedAt: user.adultConfirmedAt,
         tradeEmails: user.tradeEmailsOptIn,
         tradeSummaryInApp: user.tradeSummaryInApp,
+        achievementEmails: user.achievementEmails,
         consentHistory: consents,
         nominee,
         requests,

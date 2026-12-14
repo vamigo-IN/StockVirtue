@@ -217,6 +217,29 @@ export class NotificationsService {
   }
 
   /**
+   * Deletes one of the caller's notifications (swiped away in the app); 0
+   * when it isn't theirs or is already gone. Deleted rows never come back:
+   * the app's list and badge are read from here.
+   */
+  async remove(userId: string, id: string): Promise<number> {
+    const { count } = await this.prisma.notification.deleteMany({
+      where: { id, userId },
+    });
+    return count;
+  }
+
+  /**
+   * Deletes the caller's notifications ("Clear all" in the app): all of
+   * them, or those created up to `before`.
+   */
+  async removeAll(userId: string, before?: Date): Promise<number> {
+    const { count } = await this.prisma.notification.deleteMany({
+      where: { userId, ...(before ? { createdAt: { lte: before } } : {}) },
+    });
+    return count;
+  }
+
+  /**
    * Admin broadcast: store a copy in every user's inbox, signal all open
    * sockets to refresh, and push via FCM. Returns the recipient count.
    */

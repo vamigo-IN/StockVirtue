@@ -148,6 +148,12 @@ class AdsSdk {
     }
   }
 
+  /// Goes up each time Google's privacy options form closes (the person may
+  /// have changed their ad consent): an ad loaded before then isn't shown
+  /// after it (rewarded_ads.dart).
+  int get consentVersion => _consentVersion;
+  int _consentVersion = 0;
+
   /// Shows Google's privacy options form, to change ad consent.
   Future<void> showPrivacyOptions() async {
     final closed = Completer<void>();
@@ -159,5 +165,6 @@ class AdsSdk {
       if (!closed.isCompleted) closed.complete();
     }
     await closed.future;
+    _consentVersion++;
   }
 }

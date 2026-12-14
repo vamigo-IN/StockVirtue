@@ -78,13 +78,22 @@ class AppNotification {
 
 /// Server-backed notification inbox. The backend owns the notifications
 /// (fills, alerts, achievements, market-close reminders, admin broadcasts);
-/// this fetches them, marks them read, and accepts real-time inserts pushed
-/// over the Socket.IO connection.
+/// this fetches them, marks them read, deletes them (swiped away, or Clear
+/// all: for good, so they never come back), and accepts real-time inserts
+/// pushed over the Socket.IO connection.
 class NotificationsNotifier extends AsyncNotifier<List<AppNotification>> {
+  /// Taken out of the list (swiped away, cleared): a refresh or a late
+  /// real-time copy never brings them back, even while the server delete is
+  /// still on its way or waits out an Undo.
+  final _hidden = <String>{};
+
   @override
   Future<List<AppNotification>> build() async {
     final rows = await ref.read(notificationsRepositoryProvider).list();
-    return rows.map(AppNotification.fromServer).toList();
+    return rows
+        .map(AppNotification.fromServer)
+        .where((n) => !_hidden.contains(n.id))
+        .toList();
   }
 
   /// Re-fetch from the server, preserving any optimistic client-only entries
@@ -92,7 +101,10 @@ class NotificationsNotifier extends AsyncNotifier<List<AppNotification>> {
   /// rows are the source of truth for everything else.
   Future<void> refresh() async {
     final rows = await ref.read(notificationsRepositoryProvider).list();
-    final serverList = rows.map(AppNotification.fromServer).toList();
+    final serverList = rows
+        .map(AppNotification.fromServer)
+        .where((n) => !_hidden.contains(n.id))
+        .toList();
     final localOnly = (state.value ?? const <AppNotification>[])
         .where((n) => n.id.startsWith('local:'));
     final merged = [...localOnly, ...serverList]
@@ -122,8 +134,66 @@ class NotificationsNotifier extends AsyncNotifier<List<AppNotification>> {
     state = AsyncData([entry, ...current].take(60).toList());
   }
 
+  /// Takes [id] out of the list for now (swiped away) and returns it:
+  /// [restore] puts it back (Undo), [delete] deletes it for good.
+  AppNotification? hide(String id) {
+    final list = state.value ?? const <AppNotification>[];
+    final index = list.indexWhere((n) => n.id == id);
+    if (index < 0) return null;
+    _hidden.add(id);
+    state = AsyncData([...list]..removeAt(index));
+    return list[index];
+  }
+
+  /// Puts back one that [hide] took out (Undo, or its delete failed).
+  void restore(AppNotification n) {
+    _hidden.remove(n.id);
+    final list = state.value ?? const <AppNotification>[];
+    if (list.any((e) => e.id == n.id)) return;
+    state = AsyncData([...list, n]..sort((a, b) => b.at.compareTo(a.at)));
+  }
+
+  /// Deletes one that [hide] took out, on the server too (one only on this
+  /// phone just goes). Throws when the server can't be reached: the caller
+  /// puts it back with [restore].
+  Future<void> delete(String id) async {
+    _hidden.add(id);
+    if (id.startsWith('local:')) return;
+    await ref.read(notificationsRepositoryProvider).delete(id);
+  }
+
+  /// Clear all, for good: on the server, every notification up to the newest
+  /// one shown (one arriving meanwhile stays). Throws when the server can't
+  /// be reached, with the list put back.
   Future<void> clear() async {
+    final shown = state.value ?? const <AppNotification>[];
+    final server = [
+      for (final n in shown)
+        if (!n.id.startsWith('local:')) n,
+    ];
+    final ids = {for (final n in server) n.id};
+    _hidden.addAll(ids);
     state = const AsyncData([]);
+    if (server.isNotEmpty) {
+      final newest = server
+          .map((n) => n.at)
+          .reduce((a, b) => a.isAfter(b) ? a : b);
+      try {
+        await ref
+            .read(notificationsRepositoryProvider)
+            .deleteAll(before: newest);
+      } catch (_) {
+        _hidden.removeAll(ids);
+        final now = state.value ?? const <AppNotification>[];
+        final there = {for (final n in now) n.id};
+        state = AsyncData([
+          ...now,
+          for (final n in shown)
+            if (!there.contains(n.id)) n,
+        ]..sort((a, b) => b.at.compareTo(a.at)));
+        rethrow;
+      }
+    }
   }
 
   /// Prepend a notification delivered in real time. Deduped by id so a
@@ -136,7 +206,7 @@ class NotificationsNotifier extends AsyncNotifier<List<AppNotification>> {
       return;
     }
     final current = state.value ?? const <AppNotification>[];
-    if (current.any((n) => n.id == id)) return;
+    if (_hidden.contains(id) || current.any((n) => n.id == id)) return;
     state = AsyncData([AppNotification.fromServer(json), ...current]);
   }
 

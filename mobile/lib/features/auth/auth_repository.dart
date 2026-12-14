@@ -174,6 +174,15 @@ class AuthRepository {
     );
   }
 
+  /// Turns badge unlock emails on or off. Returns the saved value.
+  Future<bool> setAchievementEmails(bool on) async {
+    final res = await _dio.patch<Map<String, dynamic>>(
+      '/achievements/preferences',
+      data: {'achievementEmails': on},
+    );
+    return res.data?['achievementEmails'] as bool? ?? on;
+  }
+
   Future<AppUser> updateProfile({
     String? displayName,
     String? email,

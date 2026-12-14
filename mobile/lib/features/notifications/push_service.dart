@@ -164,6 +164,17 @@ class PushService {
     }
   }
 
+  /// Takes this app's notifications off the phone's notification shade
+  /// (after "Clear all" in the app). Best effort.
+  Future<void> clearShown() async {
+    try {
+      await _ensureLocal();
+      await _local.cancelAll();
+    } catch (e) {
+      if (kDebugMode) debugPrint('[Push] clear failed: $e');
+    }
+  }
+
   /// On sign-out, while still signed in: tells the server to stop pushing to
   /// this phone, then drops the FCM token so the next account gets a fresh
   /// one. Best effort and quick — never holds up signing out.

@@ -50,6 +50,9 @@ class LessonBonus {
   bool get claimable => state == 'earned';
   bool get claimed => state == 'claimed';
 
+  /// A rewarded ad may be offered for it: to claim it, or to retry at once.
+  bool get mayShowAd => retryWithAd || (needsAd && (onOffer || claimable));
+
   LessonBonus withState(String next) => LessonBonus(
     amount: amount,
     state: next,

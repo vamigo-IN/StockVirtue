@@ -182,9 +182,21 @@ export class AchievementsService {
     return qualified;
   }
 
-  /// Fires an in-app push (always) and a celebratory email (if the user has an
-  /// address). Both are best-effort and isolated so one failing doesn't block
-  /// the other or the unlock itself.
+  /// Turns badge unlock emails on or off for this account; returns the saved
+  /// value.
+  async setEmails(userId: string, on: boolean): Promise<boolean> {
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { achievementEmails: on },
+      select: { achievementEmails: true },
+    });
+    return updated.achievementEmails;
+  }
+
+  /// Fires an in-app notification (always) and a celebratory email (only when
+  /// the user turned badge emails on: `User.achievementEmails`, off by
+  /// default, and has an address). Both are best-effort and isolated so one
+  /// failing doesn't block the other or the unlock itself.
   private async announce(userId: string, badgeId: string): Promise<void> {
     const badge = BADGE_BY_ID[badgeId];
     if (!badge) return;
@@ -203,9 +215,9 @@ export class AchievementsService {
 
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { emailAlias: true },
+      select: { emailAlias: true, achievementEmails: true },
     });
-    if (!user?.emailAlias) return;
+    if (!user?.achievementEmails || !user.emailAlias) return;
     await this.mail
       .notify(
         user.emailAlias,

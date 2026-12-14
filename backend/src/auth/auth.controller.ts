@@ -91,6 +91,8 @@ export class AuthController {
       tradeEmailsOptIn: user.tradeEmailsOptIn,
       // The daily trade summary in the app (the email one is tradeEmailsOptIn).
       tradeSummaryInApp: user.tradeSummaryInApp,
+      // An email when a badge unlocks (off unless turned on).
+      achievementEmails: user.achievementEmails,
       status: user.status,
       profileComplete: this.users.isProfileComplete(user),
       // Sign-in method — drives which identity field the client locks when

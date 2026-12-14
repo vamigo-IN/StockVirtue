@@ -107,33 +107,40 @@ class _Hero extends ConsumerWidget {
                   style: t.headlineLarge?.copyWith(color: onHero),
                 ),
                 const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: pillFill,
-                        borderRadius: BorderRadius.circular(AppRadius.xs),
-                      ),
-                      child: Text(
-                        '${formatInr(live.unrealizedPnL, sign: true)} '
-                        '(${isUp ? '+' : ''}${pnlPct.toStringAsFixed(2)}%)',
-                        style: t.labelMedium?.copyWith(
-                          color: pillText,
-                          fontWeight: FontWeight.w800,
+                // Nothing open: say so, not "+₹0.00 (+0.00%)".
+                if (snap.positions.isEmpty)
+                  Text(
+                    'No open positions',
+                    style: t.bodySmall?.copyWith(color: muted),
+                  )
+                else
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pillFill,
+                          borderRadius: BorderRadius.circular(AppRadius.xs),
+                        ),
+                        child: Text(
+                          '${formatInr(live.unrealizedPnL, sign: true)} '
+                          '(${isUp ? '+' : ''}${pnlPct.toStringAsFixed(2)}%)',
+                          style: t.labelMedium?.copyWith(
+                            color: pillText,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'on open positions',
-                      style: t.bodySmall?.copyWith(color: muted),
-                    ),
-                  ],
-                ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'on open positions',
+                        style: t.bodySmall?.copyWith(color: muted),
+                      ),
+                    ],
+                  ),
                 // An older server can't split realised from charges: show
                 // nothing rather than a figure with charges counted twice.
                 if (live.pnl.exact) ...[

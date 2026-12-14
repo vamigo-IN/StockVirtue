@@ -596,6 +596,7 @@ export class AuthService {
       avatarUrl: user.avatarUrl,
       tradeEmailsOptIn: user.tradeEmailsOptIn,
       tradeSummaryInApp: user.tradeSummaryInApp,
+      achievementEmails: user.achievementEmails,
       status: user.status,
       profileComplete: this.users.isProfileComplete(user),
       // How this account signs in. Drives which identity field the client locks

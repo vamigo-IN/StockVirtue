@@ -9,10 +9,14 @@ import '../ads_config.dart';
 import '../ads_providers.dart';
 import '../ads_sdk.dart';
 
-/// Inline banners are the standard 320×50 banner, as the anchored ones are
-/// (the owner found taller ones too big, 8 Dec 2026): an ad never takes
-/// over a list.
-const _bannerSize = AdSize.banner;
+/// Inline banners are adaptive: as wide as the list, as tall as Google
+/// finds best for that width (fixed 320×50 banners filled poorly on
+/// tablets and paid little, 14 Dec 2026), but no taller than this, about a
+/// small native ad's card: an ad never takes over a list.
+const _inlineBannerMaxHeight = 100;
+
+/// A slot narrower than this shows no banner.
+const _minBannerWidth = 320;
 
 /// An ad inside a screen's scrolling content, in the format the admin picked
 /// for [place]: a banner, a native ad, or nothing. It takes no space until an
@@ -95,25 +99,41 @@ class _InlineBannerState extends ConsumerState<_InlineBanner>
     with AutomaticKeepAliveClientMixin {
   BannerAd? _ad;
   bool _loaded = false;
-  bool _started = false;
+
+  /// The loaded banner's size, as Google picked it.
+  AdSize? _size;
+
+  /// The width the banner was asked for: a new one is asked for when the
+  /// list's width changes (the screen turned).
+  int? _width;
 
   // Scrolled out of a list and back is the same ad, not a new request.
   @override
   bool get wantKeepAlive => true;
 
-  void _load() {
+  void _load(int width) {
     final ads = ref.read(adsProvider);
     final unit = ads.unitFor(AdUnitKind.banner);
     if (unit == null) return;
     late final BannerAd banner;
     banner = BannerAd(
       adUnitId: unit,
-      size: _bannerSize,
+      size: AdSize.getInlineAdaptiveBannerAdSize(width, _inlineBannerMaxHeight),
       request: ads.request(),
       listener: BannerAdListener(
-        onAdLoaded: (_) {
+        onAdLoaded: (_) async {
+          // Google picks the height (up to the cap) for each ad it shows.
+          AdSize? size;
+          try {
+            size = await banner.getPlatformAdSize();
+          } catch (e) {
+            debugPrint('Banner size not read: $e');
+          }
           if (mounted && identical(_ad, banner)) {
-            setState(() => _loaded = true);
+            setState(() {
+              _loaded = true;
+              _size = size;
+            });
           }
         },
         onAdFailedToLoad: (ad, _) {
@@ -140,16 +160,25 @@ class _InlineBannerState extends ConsumerState<_InlineBanner>
     super.build(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        // A slot narrower than the banner shows none.
-        if (!_started && width.isFinite && width >= _bannerSize.width) {
-          _started = true;
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth.truncate()
+            : 0;
+        if (width >= _minBannerWidth && width != _width) {
+          // The first banner, or one for the list's new width.
+          final old = _ad;
+          _ad = null;
+          _loaded = false;
+          _size = null;
+          _width = width;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _load();
+            disposeAd(old);
+            if (mounted && _width == width) _load(width);
           });
         }
         final ad = _ad;
         if (ad == null || !_loaded) return const SizedBox.shrink();
+        final size = _size;
+        final h = size?.height ?? 0;
         return Padding(
           padding: widget.padding,
           child: Column(
@@ -158,8 +187,11 @@ class _InlineBannerState extends ConsumerState<_InlineBanner>
               const _AdLabel(),
               ClipRect(
                 child: SizedBox(
-                  width: math.min(_bannerSize.width.toDouble(), width),
-                  height: _bannerSize.height.toDouble(),
+                  width: math.min(size?.width ?? width, width).toDouble(),
+                  height: (h > 0 && h < _inlineBannerMaxHeight
+                          ? h
+                          : _inlineBannerMaxHeight)
+                      .toDouble(),
                   child: AdWidget(ad: ad),
                 ),
               ),

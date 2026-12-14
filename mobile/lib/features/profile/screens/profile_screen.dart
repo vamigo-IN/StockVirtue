@@ -13,6 +13,7 @@ import '../../glossary/screens/glossary_screen.dart';
 import '../../leaderboard/screens/leaderboard_screen.dart';
 import '../../privacy/screens/privacy_screen.dart';
 import '../../rooms/screens/rooms_landing_screen.dart';
+import '../../watchlists/screens/watchlists_screen.dart';
 import '../../settings/screens/settings_screen.dart';
 import '_profile_tiles_extra.dart';
 import '../../ads/ad_places.dart';
@@ -57,6 +58,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _AccountCard(user: user),
           const SizedBox(height: 14),
           const _AchievementsTile(),
+          const SizedBox(height: 14),
+          const _WatchlistsTile(),
           const SizedBox(height: 14),
           const _RoomsTile(),
           const SizedBox(height: 14),
@@ -890,6 +893,73 @@ class _AchievementsTile extends ConsumerWidget {
 
 /// Profile entry to the multiplayer trading rooms landing — private
 /// invite-code rooms, public discovery, and tournaments all live there.
+/// Profile entry to the watchlists (they used to sit on Home).
+class _WatchlistsTile extends StatelessWidget {
+  const _WatchlistsTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => openWatchlists(context),
+      child: Ink(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.3),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                Icons.bookmarks_rounded,
+                color: scheme.primary,
+                size: 18,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'My watchlists',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'The stocks you keep an eye on, in lists',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: scheme.onSurface.withValues(alpha: 0.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _RoomsTile extends StatelessWidget {
   const _RoomsTile();
 

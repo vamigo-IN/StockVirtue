@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { AlertStatus, Prisma, User } from '@prisma/client';
@@ -59,6 +60,31 @@ export class NotificationsController {
   async read(@CurrentUser() user: User, @Param('id') id: string) {
     await this.notifications.markRead(user.id, id);
     return { ok: true };
+  }
+
+  /**
+   * Clear all: the caller's notifications go for good. With `before` (an ISO
+   * time: the newest one the app showed), only those up to it, so one that
+   * arrives while the person taps Clear isn't lost unseen.
+   */
+  @Delete()
+  async removeAll(
+    @CurrentUser() user: User,
+    @Query('before') before?: string,
+  ) {
+    const cut = before ? new Date(before) : undefined;
+    if (cut && Number.isNaN(cut.getTime())) {
+      throw new BadRequestException('before must be an ISO date and time');
+    }
+    const deleted = await this.notifications.removeAll(user.id, cut);
+    return { ok: true, deleted };
+  }
+
+  /** One notification swiped away. Someone else's id deletes nothing. */
+  @Delete(':id')
+  async remove(@CurrentUser() user: User, @Param('id') id: string) {
+    const deleted = await this.notifications.remove(user.id, id);
+    return { ok: true, deleted };
   }
 
   // ── Device tokens ────────────────────────────────────────────────

@@ -21,7 +21,7 @@ import '../../portfolio/portfolio_live.dart';
 import '../../portfolio/portfolio_providers.dart';
 import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
-import '../../watchlists/watchlists_providers.dart';
+import '../../tournaments/tournaments_repository.dart';
 import '../home_providers.dart';
 import '../recently_viewed_storage.dart';
 import '../widgets/home_app_bar.dart';
@@ -32,7 +32,6 @@ import '../widgets/quick_actions.dart';
 import '../widgets/recently_viewed_carousel.dart';
 import '../widgets/top_movers_section.dart';
 import '../widgets/trending_stocks_carousel.dart';
-import '../widgets/watchlists_strip.dart';
 
 /// The Groww-style landing tab. Owns the tick-subscription lifecycle for the
 /// indices and trending strips: when the home data arrives we subscribe to
@@ -110,13 +109,13 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     ref.invalidate(homeIndicesProvider);
     ref.invalidate(homeTrendingProvider);
     ref.invalidate(portfolioProvider);
-    ref.invalidate(watchlistsListProvider);
     ref.invalidate(ipoBoardProvider);
     ref.invalidate(moversProvider);
     ref.invalidate(marketsNewsProvider);
     ref.invalidate(recentQuotesProvider);
     ref.invalidate(homeAnnouncementsProvider);
     ref.invalidate(bonusQuizzesProvider);
+    ref.invalidate(publicTournamentsProvider);
     await Future.wait([
       ref.read(homeIndicesProvider.future),
       ref.read(homeTrendingProvider.future),
@@ -171,8 +170,6 @@ class _HomeTabState extends ConsumerState<HomeTab> {
             ),
             const TopMoversSection(),
             const IpoHomeSection(),
-            const SectionHeader(title: 'My watchlists'),
-            const WatchlistsStrip(),
             const BookmarksRail(),
             const RecentlyViewedCarousel(),
             const NewsSection(),

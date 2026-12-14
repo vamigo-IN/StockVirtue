@@ -126,6 +126,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               children: const [_TradeSummaryToggles()],
             ),
             const SizedBox(height: 18),
+            // Only against a server that offers the switch.
+            if (ref.watch(
+                  authControllerProvider.select(
+                    (u) => u.value?.achievementEmails,
+                  ),
+                ) !=
+                null) ...[
+              _SectionTitle('Badges'),
+              _SettingsCard(children: const [_BadgeEmailToggle()]),
+              const SizedBox(height: 18),
+            ],
             _SectionTitle('News alerts'),
             _SettingsCard(children: const [_NewsAlertToggles()]),
             const SizedBox(height: 18),
@@ -434,6 +445,55 @@ class _TradeSummaryToggles extends ConsumerWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Badge unlock emails, saved on the account: off unless the person turns
+/// them on (owner, 14 Dec 2026). Every unlock still shows in Notifications.
+class _BadgeEmailToggle extends ConsumerWidget {
+  const _BadgeEmailToggle();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final user = ref.watch(authControllerProvider).value;
+    final on = user?.achievementEmails ?? false;
+    final address = user?.email;
+
+    Future<void> save(bool v) async {
+      try {
+        await ref.read(authControllerProvider.notifier).setAchievementEmails(v);
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not update badge emails')),
+          );
+        }
+      }
+    }
+
+    return SwitchListTile.adaptive(
+      key: const Key('badge-emails'),
+      value: on,
+      // Without an address it can only be turned off.
+      onChanged: user == null || (address == null && !on) ? null : save,
+      title: const Text(
+        'Email me when I unlock a badge',
+        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+      ),
+      subtitle: Text(
+        address == null
+            ? 'Add an email address to your profile to get them by email. '
+                'New badges always show in your notifications.'
+            : 'To $address. New badges always show in your notifications.',
+        style: TextStyle(
+          fontSize: 11.5,
+          color: scheme.onSurface.withValues(alpha: 0.6),
+        ),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+      dense: true,
     );
   }
 }

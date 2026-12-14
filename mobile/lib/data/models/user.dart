@@ -98,6 +98,11 @@ class AppUser {
   /// Null when the server is older and doesn't offer it: Settings then hides
   /// the switch.
   final bool? tradeSummaryInApp;
+
+  /// An email when a badge unlocks. Off unless they turn it on; every unlock
+  /// still gets its notification in the app. Null when the server is older
+  /// and doesn't offer it: Settings then hides the switch.
+  final bool? achievementEmails;
   final String status;
   final bool profileComplete;
   /// How the account signs in: 'email', 'google', or 'phone'. Determines which
@@ -140,6 +145,7 @@ class AppUser {
     required this.avatarUrl,
     required this.tradeEmailsOptIn,
     this.tradeSummaryInApp,
+    this.achievementEmails,
     required this.status,
     required this.profileComplete,
     required this.authProvider,
@@ -162,6 +168,7 @@ class AppUser {
     String? avatarUrl,
     bool? tradeEmailsOptIn,
     bool? tradeSummaryInApp,
+    bool? achievementEmails,
     bool? profileComplete,
     String? referredById,
     bool? needsPrivacyNotice,
@@ -180,6 +187,7 @@ class AppUser {
         avatarUrl: avatarUrl ?? this.avatarUrl,
         tradeEmailsOptIn: tradeEmailsOptIn ?? this.tradeEmailsOptIn,
         tradeSummaryInApp: tradeSummaryInApp ?? this.tradeSummaryInApp,
+        achievementEmails: achievementEmails ?? this.achievementEmails,
         status: status,
         profileComplete: profileComplete ?? this.profileComplete,
         authProvider: authProvider,
@@ -207,6 +215,7 @@ class AppUser {
         avatarUrl: avatarUrl,
         tradeEmailsOptIn: tradeEmailsOptIn,
         tradeSummaryInApp: tradeSummaryInApp,
+        achievementEmails: achievementEmails,
         status: status,
         profileComplete: profileComplete,
         authProvider: authProvider,
@@ -235,6 +244,8 @@ class AppUser {
       tradeEmailsOptIn: json['tradeEmailsOptIn'] as bool? ?? false,
       // Absent from older servers: null keeps the in-app switch hidden.
       tradeSummaryInApp: json['tradeSummaryInApp'] as bool?,
+      // Absent from older servers: null keeps the badge email switch hidden.
+      achievementEmails: json['achievementEmails'] as bool?,
       status: json['status'] as String? ?? 'ACTIVE',
       profileComplete: json['profileComplete'] as bool? ?? false,
       authProvider: json['authProvider'] as String? ?? 'phone',

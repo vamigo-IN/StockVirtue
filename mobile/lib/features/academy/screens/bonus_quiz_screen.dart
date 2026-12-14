@@ -81,6 +81,13 @@ class _BonusQuizScreenState extends ConsumerState<BonusQuizScreen> {
         _loading = false;
         _loadError = null;
       });
+      // Live, an ad may back a retry or the claim; otherwise only a claim.
+      final reward = _reward;
+      if (detail.quiz.isLive
+          ? reward.mayShowAd
+          : reward.needsAd && reward.claimable) {
+        warmRewardedAd(ref.read(adsProvider));
+      }
     } catch (e) {
       if (!mounted) return;
       final shown = _detail != null;

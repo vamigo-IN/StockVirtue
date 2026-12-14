@@ -323,6 +323,10 @@ model User {
   /// The daily trade summary IN THE APP: the same summary as a notification
   /// (inbox, and a push to their phones). Default OFF; on days they trade.
   tradeSummaryInApp       Boolean    @default(false)
+  /// An email when a badge unlocks. Default OFF (owner, 14 Dec 2026; it used
+  /// to go to everyone with an address); turned on in the app's Settings.
+  /// Every unlock still gets its notification in the app.
+  achievementEmails       Boolean    @default(false)
   /// Set the first time achievements are evaluated for this account. New
   /// accounts get it stamped at creation (so their genuine first unlock
   /// notifies). Existing accounts are null until their first evaluation,

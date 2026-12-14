@@ -135,6 +135,7 @@ class _LessonQuizScreenState extends ConsumerState<LessonQuizScreen> {
         _questionKeys = [for (final _ in _questions) GlobalKey()];
         _loading = false;
       });
+      if (_bonus.mayShowAd) warmRewardedAd(ref.read(adsProvider));
     } catch (e) {
       if (mounted) {
         setState(() {

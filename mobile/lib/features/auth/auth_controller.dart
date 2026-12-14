@@ -513,6 +513,17 @@ class AuthController extends AsyncNotifier<AppUser?> {
     }
   }
 
+  /// Badge unlock emails on or off (Settings › Badges), saved on the
+  /// account.
+  Future<void> setAchievementEmails(bool on) async {
+    final saved =
+        await ref.read(authRepositoryProvider).setAchievementEmails(on);
+    final current = state.value;
+    if (current != null) {
+      state = AsyncData<AppUser?>(current.copyWith(achievementEmails: saved));
+    }
+  }
+
   // ── Profile updates ──────────────────────────────────────────────
 
   Future<void> updateProfile({
