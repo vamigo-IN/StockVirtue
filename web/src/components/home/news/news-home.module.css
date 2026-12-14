@@ -228,6 +228,20 @@
 .hubRows {
   margin-top: 4px;
 }
+/* An odd last box spans both columns, its lead story beside its rows. */
+@media (min-width: 768px) {
+  .hubWide {
+    grid-column: 1 / -1;
+  }
+  .hubWide .hubBody {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 24px;
+    align-items: start;
+  }
+  .hubWide .hubRows {
+    margin-top: 0;
+  }
+}
 .rail {
   display: flex;
   flex-direction: column;

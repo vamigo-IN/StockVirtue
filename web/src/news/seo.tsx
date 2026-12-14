@@ -48,18 +48,24 @@ export function storyIndexable(a: NewsArticle, s: SiteSettings): boolean {
 
 /**
  * Fewest stories a listing page needs before search engines are asked to
- * index it, the sitemap lists it and it carries ads. A page with a story
- * or two is thin, and Google's reviews (AdSense: "low value content") count
+ * index it, the sitemap lists it and it carries ads. A page with a few
+ * stories is thin, and Google's reviews (AdSense: "low value content") count
  * thin pages against the whole site; such pages stay open and their links
  * are followed, they're just not indexed.
  */
 export const MIN_INDEXED_STORIES = {
   /** /news/latest and the section pages (/news/markets…). */
   section: 1,
-  category: 3,
+  /** A category page is a list of story cards: under 6 it's a thin page. */
+  category: 6,
   author: 3,
   stock: 3,
-  tag: 5,
+  /**
+   * Never. A tag page only repeats cards found on the category pages, and
+   * free-form tags overlap (gold-price, gold-price-today, mcx-gold…), so
+   * dozens of near-identical lists read as duplicate, low-value pages.
+   */
+  tag: Number.POSITIVE_INFINITY,
 } as const;
 
 /** Whether a listing of `kind` with `total` stories is worth indexing (MIN_INDEXED_STORIES). */

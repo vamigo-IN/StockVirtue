@@ -157,8 +157,13 @@ export function NewsHomeView({ data }: { data: NewsHomeData }) {
 
       <Container className={s.split}>
         <div className={s.hubs}>
-          {hubs.map((hub) => (
-            <section key={hub.slug} aria-labelledby={`section-home-${hub.slug}`} className={s.hub}>
+          {hubs.map((hub, i) => (
+            <section
+              key={hub.slug}
+              aria-labelledby={`section-home-${hub.slug}`}
+              // An odd last box takes the whole row, not half of it beside a gap.
+              className={hubs.length % 2 === 1 && i === hubs.length - 1 ? `${s.hub} ${s.hubWide}` : s.hub}
+            >
               <RuleHead id={`home-${hub.slug}`} title={hub.title} href={hub.href} />
               <div className={s.hubBody}>
                 <StoryCard card={hub.items[0]} variant="feature" headingLevel="h3" />
