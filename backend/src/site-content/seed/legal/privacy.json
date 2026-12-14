@@ -1937,6 +1937,81 @@
           "type": "paragraph",
           "content": [
             {
+              "type": "text",
+              "text": "Google and other ad vendors",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": ": third-party vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites. Google's use of advertising cookies enables it and its partners to serve ads to you based on your visits to this site and/or other sites on the Internet. Other ad vendors and ad networks that Google works with may also use cookies to serve ads here. On this site, ads are chosen this way only if you agree to advertising cookies."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "You can opt out of personalised advertising in Google's "
+            },
+            {
+              "type": "text",
+              "text": "Ads Settings",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://www.google.com/settings/ads"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": ", and opt out of many other vendors' use of cookies for personalised advertising at "
+            },
+            {
+              "type": "text",
+              "text": "www.aboutads.info",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://www.aboutads.info"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": ". Google explains "
+            },
+            {
+              "type": "text",
+              "text": "how it uses information from sites that use its services",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://policies.google.com/technologies/partner-sites"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
               "type": "token",
               "attrs": {
                 "name": "cookies.servicesInUse",
