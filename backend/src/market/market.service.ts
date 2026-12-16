@@ -29,6 +29,7 @@ import {
 import { CAP_LISTS, CapSegment } from './cap-segments';
 import { CompanyDirectoryService } from './company-directory.service';
 import { INDEX_ALIASES, unavailableIndex } from './index-aliases';
+import { DayRange, IndexRangesService } from './index-ranges.service';
 import { nearestTradingExpiry, strikesAround } from './option-chain-near';
 import { ScripMasterService } from './scrip-master.service';
 import { Instrument } from './scrip-master.types';
@@ -180,6 +181,7 @@ export class MarketService {
     private readonly scripMaster: ScripMasterService,
     private readonly directory: CompanyDirectoryService,
     @Optional() private readonly live?: LivePricesService,
+    @Optional() private readonly indexRanges?: IndexRangesService,
   ) {}
 
   /**
@@ -319,6 +321,49 @@ export class MarketService {
     };
   }
 
+  /** The index an instrument is (or its code row stands for), or null. */
+  private indexOf(inst: Instrument): Instrument | null {
+    const row = this.scripMaster.indexTwin(inst) ?? inst;
+    return row.instrumentType === 'AMXIDX' || row.instrumentType === 'INDEX'
+      ? row
+      : null;
+  }
+
+  /**
+   * The broker's FULL quote of one instrument. Six indices (NIFTY,
+   * BANKNIFTY, FINNIFTY, NIFTYNXT50, MIDCPNIFTY, BANKEX) are priced by their
+   * code row (NSE 26000), whose open, high and low are always 0: those come
+   * from the index's own row (99926000), asked for in the same request.
+   */
+  private async fullQuote(
+    inst: Instrument,
+  ): Promise<MultiQuoteFetched | undefined> {
+    const twin = this.scripMaster.indexTwin(inst);
+    const fetched = await this.smartapi.getMultiQuote(
+      { [inst.exchange]: twin ? [inst.token, twin.token] : [inst.token] },
+      'FULL',
+    );
+    if (!twin) return fetched[0];
+    const q = fetched.find((f) => f.symbolToken === inst.token);
+    const index = fetched.find((f) => f.symbolToken === twin.token);
+    if (!q || !index) return q;
+    return { ...q, open: index.open, high: index.high, low: index.low };
+  }
+
+  /**
+   * A quote's open, high and low. For an index the broker may have none:
+   * IndexRangesService fills in what it can, and null says there is none.
+   */
+  private async dayRange(
+    inst: Instrument,
+    { open, high, low }: DayRange,
+  ): Promise<{ open: number | null; high: number | null; low: number | null }> {
+    const index = this.indexOf(inst);
+    if (!index || !this.indexRanges) return { open, high, low };
+    const day = await this.indexRanges.day(index, { open, high, low });
+    return day ?? { open: null, high: null, low: null };
+  }
+
   async getQuote(symbol: string, exchange: Exchange = 'NSE') {
     if (!this.scripMaster.isReady()) {
       throw new ServiceUnavailableException(MARKET_DATA_LOADING);
@@ -343,18 +388,12 @@ export class MarketService {
     // carries the richer stats — VWAP, traded volume, OI, and total buy/sell
     // quantity — that the detail screen surfaces below the price.
     try {
-      const fetched = await this.smartapi.getMultiQuote(
-        { [inst.exchange]: [inst.token] },
-        'FULL',
-      );
-      const q = fetched[0];
+      const q = await this.fullQuote(inst);
       if (q && q.ltp > 0) {
         return {
           ...base,
           ltp: q.ltp,
-          open: q.open,
-          high: q.high,
-          low: q.low,
+          ...(await this.dayRange(inst, q)),
           close: q.close,
           netChange: q.netChange,
           percentChange: q.percentChange,
@@ -384,9 +423,7 @@ export class MarketService {
       return {
         ...base,
         ltp: ltp.ltp,
-        open: ltp.open,
-        high: ltp.high,
-        low: ltp.low,
+        ...(await this.dayRange(inst, ltp)),
         close: ltp.close,
         fetchedAt: new Date().toISOString(),
       };
@@ -1183,14 +1220,9 @@ export class MarketService {
         notFoundMessage(symbol, exchange),
       );
     }
-    const fetched = await this.smartapi.getMultiQuote(
-      { [inst.exchange]: [inst.token] },
-      'FULL',
-    );
-    if (fetched.length === 0) {
-      throw new ServiceUnavailableException(QUOTE_NOT_AVAILABLE);
-    }
-    const q = fetched[0];
+    const q = await this.fullQuote(inst);
+    if (!q) throw new ServiceUnavailableException(QUOTE_NOT_AVAILABLE);
+    const index = this.indexOf(inst);
     return {
       symbol: inst.name,
       tradingsymbol: inst.symbol,
@@ -1201,18 +1233,18 @@ export class MarketService {
       tickSize: inst.tickSize,
       ...this.contractInfo(inst),
       ltp: q.ltp,
-      open: q.open,
-      high: q.high,
-      low: q.low,
+      ...(await this.dayRange(inst, q)),
       close: q.close,
       netChange: q.netChange ?? null,
       percentChange: q.percentChange ?? null,
       avgPrice: q.avgPrice ?? null,
       tradeVolume: q.tradeVolume ?? null,
-      upperCircuit: q.upperCircuit ?? null,
-      lowerCircuit: q.lowerCircuit ?? null,
-      yearHigh: q['52WeekHigh'] ?? null,
-      yearLow: q['52WeekLow'] ?? null,
+      // 0 is the broker's "none": an index has no circuit limits.
+      upperCircuit: q.upperCircuit || null,
+      lowerCircuit: q.lowerCircuit || null,
+      yearHigh: q['52WeekHigh'] || null,
+      yearLow: q['52WeekLow'] || null,
+      ...(index ? await this.indexRanges?.year(index, q) : null),
       totBuyQuantity: q.totBuyQuan ?? null,
       totSellQuantity: q.totSellQuan ?? null,
       depth: q.depth

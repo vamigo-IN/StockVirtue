@@ -100,10 +100,12 @@ export class TicksGateway
         lastTradedQty: tick.lastTradedQty,
         bids: tick.bids,
         asks: tick.asks,
-        upperCircuit: tick.upperCircuit,
-        lowerCircuit: tick.lowerCircuit,
-        yearHigh: tick.yearHigh,
-        yearLow: tick.yearLow,
+        // Left out at 0, the feed's "none" (an index has no circuit limits):
+        // the app then keeps the numbers its screen opened with.
+        upperCircuit: tick.upperCircuit || undefined,
+        lowerCircuit: tick.lowerCircuit || undefined,
+        yearHigh: tick.yearHigh || undefined,
+        yearLow: tick.yearLow || undefined,
       });
     });
   }

@@ -17,12 +17,20 @@ import 'news_tiles.dart';
 /// backend) it shows the headline feed as before. On the home tab it pages
 /// 10 at a time with "Load more"; on a symbol screen it shows stories tagged
 /// with that company, else headlines mentioning it, and hides itself when
-/// there are none.
+/// there are none. An index's screen shows the home tab's list.
 class NewsSection extends ConsumerWidget {
-  const NewsSection({super.key, this.symbol});
+  const NewsSection({super.key, this.symbol}) : _onIndex = false;
+
+  /// For an index's screen: all the news, as on the home tab. Stories are
+  /// tagged with companies, never with an index, so there are none "on
+  /// NIFTY" to ask for. Without the home tab's ad: the screen has its own.
+  const NewsSection.forIndex({super.key})
+      : symbol = null,
+        _onIndex = true;
 
   /// When set, only news about this NSE symbol.
   final String? symbol;
+  final bool _onIndex;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -50,10 +58,16 @@ class NewsSection extends ConsumerWidget {
           );
     }
 
+    // The detail screen already spaces its sections.
+    final headerPadding = EdgeInsets.fromLTRB(16, _onIndex ? 0 : 20, 8, 10);
     final async = ref.watch(marketsNewsProvider);
     return async.when(
-      loading: () => const _NewsShell(child: _LoadingRow()),
+      loading: () => _NewsShell(
+        headerPadding: headerPadding,
+        child: const _LoadingRow(),
+      ),
       error: (_, _) => _NewsShell(
+        headerPadding: headerPadding,
         child: _MessageRow(
           text: 'News is unavailable right now.',
           onRetry: () => ref.invalidate(marketsNewsProvider),
@@ -61,16 +75,22 @@ class NewsSection extends ConsumerWidget {
       ),
       data: (feed) {
         if (feed.isEmpty) {
-          return const _NewsShell(
-            child: _MessageRow(text: 'No market news at the moment.'),
+          return _NewsShell(
+            headerPadding: headerPadding,
+            child: const _MessageRow(text: 'No market news at the moment.'),
           );
         }
         final ownStories = feed.stories.isNotEmpty;
+        final items = <Widget>[
+          for (final c in feed.stories) NewsListTile(card: c),
+          for (final h in feed.headlines) _HeadlineTile(headline: h),
+        ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SectionHeader(
               title: 'Markets news',
+              padding: headerPadding,
               actionLabel: ownStories ? 'All news' : null,
               onAction: ownStories
                   ? () => Navigator.of(context).push(
@@ -78,13 +98,13 @@ class NewsSection extends ConsumerWidget {
                       )
                   : null,
             ),
-            ..._withAd(
-              [
-                for (final c in feed.stories) NewsListTile(card: c),
-                for (final h in feed.headlines) _HeadlineTile(headline: h),
-              ],
-              ref.watch(adsProvider.select((s) => s.config.newsAfter)),
-            ),
+            if (_onIndex)
+              ...items
+            else
+              ..._withAd(
+                items,
+                ref.watch(adsProvider.select((s) => s.config.newsAfter)),
+              ),
             if (feed.hasMore)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
@@ -116,7 +136,8 @@ List<Widget> _withAd(List<Widget> items, int after) {
 }
 
 class _NewsShell extends StatelessWidget {
-  const _NewsShell({required this.child});
+  const _NewsShell({required this.headerPadding, required this.child});
+  final EdgeInsets headerPadding;
   final Widget child;
 
   @override
@@ -124,7 +145,7 @@ class _NewsShell extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeader(title: 'Markets news'),
+        SectionHeader(title: 'Markets news', padding: headerPadding),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
           child: child,

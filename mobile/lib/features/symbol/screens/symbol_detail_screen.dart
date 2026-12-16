@@ -27,6 +27,7 @@ import '../../market/market_repository.dart';
 import '../../orders/widgets/trade_sheet.dart';
 import '../../portfolio/portfolio_providers.dart';
 import '../../home/widgets/recently_viewed_carousel.dart';
+import '../../news/news_repository.dart';
 import '../../news/widgets/news_section.dart';
 import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
@@ -164,6 +165,10 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     return allIndices
         .any((e) => e.symbol.toUpperCase() == sym && e.exchange == _exchange);
   }
+
+  /// An index, or a contract on one: no story is tagged with either, so the
+  /// screen shows all the news.
+  bool get _showsAllNews => _isIndex || isIndexSymbol(_ticker);
 
   @override
   void initState() {
@@ -497,6 +502,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
           return RefreshIndicator(
             onRefresh: () async {
               ref.invalidate(portfolioProvider);
+              if (_showsAllNews) ref.invalidate(marketsNewsProvider);
               final args = PriceChartArgs(
                 symbol: _quoteSymbol,
                 exchange: _exchange,
@@ -599,9 +605,16 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
                 _spacingIfHasInfo(widget.symbol),
                 SimilarStocks(symbol: widget.symbol),
                 const SizedBox(height: 16),
-                NewsSection(symbol: widget.symbol),
-                const SizedBox(height: 16),
+                if (!_showsAllNews) ...[
+                  NewsSection(symbol: widget.symbol),
+                  const SizedBox(height: 16),
+                ],
                 RecentlyViewedCarousel(excludeKey: _key, headerTopPadding: 0),
+                // All the news is a long list: last, as on the home tab.
+                if (_showsAllNews) ...[
+                  const SizedBox(height: 16),
+                  const NewsSection.forIndex(),
+                ],
               ],
             ),
           );
@@ -988,8 +1001,11 @@ class _ExtremesGrid extends StatelessWidget {
       items: [
         _StatItem('52w high', yearHigh),
         _StatItem('52w low', yearLow),
-        _StatItem('Upper circuit', upperCircuit),
-        _StatItem('Lower circuit', lowerCircuit),
+        // An index has no circuit limits.
+        if (upperCircuit != null || lowerCircuit != null) ...[
+          _StatItem('Upper circuit', upperCircuit),
+          _StatItem('Lower circuit', lowerCircuit),
+        ],
       ],
     );
   }
@@ -997,7 +1013,10 @@ class _ExtremesGrid extends StatelessWidget {
 
 class _StatItem {
   final String label;
+
+  /// A price. Null and 0 (the exchange's "none") both show as a dash.
   final double? value;
+
   /// Preformatted display (e.g. compact volume "1.2 Cr"); overrides the
   /// default INR formatting of [value] when set.
   final String? display;
@@ -1081,7 +1100,7 @@ class _StatCell extends StatelessWidget {
           const SizedBox(height: 3),
           Text(
             item.display ??
-                (item.value != null ? formatInr(item.value!) : '—'),
+                ((item.value ?? 0) > 0 ? formatInr(item.value!) : '—'),
             style: const TextStyle(
               fontWeight: FontWeight.w600,
               fontSize: 14,
