@@ -470,7 +470,7 @@ export class MarketService {
     const seen = new Set<string>();
     for (const { inst } of resolved) {
       const key = `${inst.exchange}:${inst.token}`;
-      // Two names can be one index ("BSE100" and "S&P BSE 100").
+      // Two names can be one index ("NIFTYIT" and "NIFTY IT").
       if (seen.has(key)) continue;
       seen.add(key);
       const live = dayQuote(this.fromFeed(inst.exchange, inst.token));

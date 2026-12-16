@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Exchange } from '../common/exchange';
+import { isFrozenIndex } from '../market/index-aliases';
 import { ScripMasterService } from '../market/scrip-master.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LivePricesService } from '../smartapi/live-prices.service';
@@ -188,6 +189,8 @@ export class WatchlistsService {
     const quoteIndex = new Map<string, WatchQuote>();
     const byExchange: Record<string, string[]> = {};
     for (const it of items) {
+      // Saved before the broker stopped pricing it: no price, not a stuck one.
+      if (isFrozenIndex(it.exchange, it.symboltoken)) continue;
       const live = this.live?.price(it.exchange, it.symboltoken);
       if (
         live &&

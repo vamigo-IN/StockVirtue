@@ -47,10 +47,9 @@ const broadIndices = <IndexEntry>[
       fullName: 'Nifty Smallcap 100'),
   IndexEntry(symbol: 'NIFTYSMLCAP250', exchange: 'NSE',
       fullName: 'Nifty Smallcap 250'),
-  IndexEntry(symbol: 'BSE100', exchange: 'BSE', fullName: 'BSE 100'),
-  IndexEntry(symbol: 'BSE500', exchange: 'BSE', fullName: 'BSE 500'),
-  IndexEntry(symbol: 'BSEMIDCAP', exchange: 'BSE', fullName: 'BSE Midcap'),
-  IndexEntry(symbol: 'BSESMLCAP', exchange: 'BSE', fullName: 'BSE Smallcap'),
+  // BSE 100, BSE 500, BSE Midcap and BSE Smallcap are left out: our data
+  // provider (Angel One) has stopped pricing them, and sends the same old
+  // price all day.
 ];
 
 const sectoralIndices = <IndexEntry>[
@@ -122,6 +121,11 @@ final Set<String> _indexSymbols = {
   'SENSEX50',
   'BANKEX',
   'INDIA VIX',
+  // No longer listed, but a watchlist or Recently viewed may still have one.
+  'BSE100',
+  'BSE500',
+  'BSEMIDCAP',
+  'BSESMLCAP',
 };
 
 bool isIndexSymbol(String symbol) =>

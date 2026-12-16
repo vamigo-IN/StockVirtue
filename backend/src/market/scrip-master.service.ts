@@ -9,7 +9,7 @@ import {
 import axios from 'axios';
 import { normalizedLotSize } from '../common/contract-specs';
 import { Exchange, isExchange } from '../common/exchange';
-import { INDEX_ALIASES } from './index-aliases';
+import { INDEX_ALIASES, isFrozenIndex } from './index-aliases';
 import { Instrument, RawScripMasterEntry } from './scrip-master.types';
 
 const SCRIP_MASTER_URL =
@@ -447,6 +447,7 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
     for (const r of raw) {
       if (!isExchange(r.exch_seg)) continue;
       const exchange = r.exch_seg;
+      if (isFrozenIndex(exchange, r.token)) continue;
       const isEquity =
         r.instrumenttype === '' && (exchange === 'NSE' || exchange === 'BSE');
       const isOption = r.instrumenttype.startsWith('OPT');

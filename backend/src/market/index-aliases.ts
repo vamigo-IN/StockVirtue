@@ -49,8 +49,8 @@ export const APP_INDICES: readonly AppIndex[] = [
   { symbol: 'NIFTYMIDCAP150', exchange: 'NSE', label: 'Nifty Midcap 150', angel: { name: 'NIFTY MIDCAP 150', token: '99926060' } },
   { symbol: 'NIFTYSMLCAP100', exchange: 'NSE', label: 'Nifty Smallcap 100', angel: { name: 'NIFTY SMLCAP 100', token: '99926032' } },
   { symbol: 'NIFTYSMLCAP250', exchange: 'NSE', label: 'Nifty Smallcap 250', angel: { name: 'NIFTY SMLCAP 250', token: '99926062' } },
-  // BSE100 and BSE500 are Angel's symbols too, but its name is "S&P BSE 100":
-  // the alias makes the answer carry the app's name.
+  // Frozen at Angel (FROZEN_INDEX_ROWS below), so these four find nothing.
+  // Installed apps still ask for them: the API says they aren't available.
   { symbol: 'BSE100', exchange: 'BSE', label: 'BSE 100', angel: { name: 'S&P BSE 100', token: '99919002' } },
   { symbol: 'BSE500', exchange: 'BSE', label: 'BSE 500', angel: { name: 'S&P BSE 500', token: '99919004' } },
   { symbol: 'BSEMIDCAP', exchange: 'BSE', label: 'BSE Midcap', angel: { name: 'S&P BSE MIDCAP', token: '99919016' } },
@@ -92,6 +92,26 @@ export const INDEX_ALIASES: readonly (AppIndex & {
     i.angel !== null,
 );
 
+/**
+ * Index rows Angel still lists but has stopped pricing: the price it sends
+ * doesn't move, even in market hours, and there is no open, high, low or
+ * chart. (On 16 Dec 2026 BSE Midcap stayed at 44,828.77, down 3.64%, from
+ * before the open on.) ScripMasterService leaves them out, so nothing finds
+ * them: lists, search, charts, watchlists. Take a row off this list if its
+ * price comes back.
+ */
+const FROZEN_INDEX_ROWS: ReadonlySet<string> = new Set([
+  'BSE:99919002', // S&P BSE 100
+  'BSE:99919004', // S&P BSE 500
+  'BSE:99919016', // S&P BSE MIDCAP
+  'BSE:99919017', // S&P BSE SMALLCAP
+]);
+
+/** Whether an exchange's token is an index Angel has stopped pricing. */
+export function isFrozenIndex(exchange: string, token: string): boolean {
+  return FROZEN_INDEX_ROWS.has(`${exchange}:${token}`);
+}
+
 /** Why an index the app lists has no price or chart. */
 export const INDEX_NOT_AVAILABLE = 'Not available from our data provider';
 
@@ -109,8 +129,9 @@ export function appIndex(symbol: string, exchange: string): AppIndex | null {
 
 /**
  * The answer for an index the app lists that the scrip master can't
- * resolve (Angel has no row for it): call it once getInstrument() came back
- * null. Null for every other name, which keeps its usual not-found answer.
+ * resolve (Angel has no row for it, or has stopped pricing it): call it once
+ * getInstrument() came back null. Null for every other name, which keeps its
+ * usual not-found answer.
  */
 export function unavailableIndex(
   symbol: string,

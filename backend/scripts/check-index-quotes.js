@@ -29,9 +29,10 @@
  *   when under a day old, else Angel's public file (which it saves there,
  *   as the API's daily refresh does).
  *
- * Exit code: 0 when the app gets a price for every index Angel lists (35 of
+ * Exit code: 0 when the app gets a price for every index Angel prices (31 of
  * the 38; Angel has no Nifty Healthcare, Nifty Consumer Durables or Nifty
- * Oil & Gas), 1 otherwise, 2 when it could not run (no build, no Redis, no
+ * Oil & Gas, and has stopped pricing BSE 100, BSE 500, BSE Midcap and BSE
+ * Smallcap), 1 otherwise, 2 when it could not run (no build, no Redis, no
  * session).
  */
 'use strict';
@@ -79,6 +80,9 @@ const APP = [
 ].map(([symbol, exchange, label]) => ({ symbol, exchange, label }));
 /** Angel's file has no row for these (6 Nov 2026). */
 const ANGEL_LACKS = new Set(['NIFTYHEALTHCARE', 'NIFTYCONSUMERDURABLES', 'NIFTYOILGAS']);
+/** Angel's price for these never moves, so the API leaves them out (16 Dec 2026). */
+const FROZEN = new Set(['BSE100', 'BSE500', 'BSEMIDCAP', 'BSESMLCAP']);
+const NOT_PRICED = new Set([...ANGEL_LACKS, ...FROZEN]);
 /** Two charts the app asks for that only resolve through the aliases. */
 const CHARTS = [
   ['NIFTYIT', 'NSE'],
@@ -333,10 +337,11 @@ async function main() {
       shown++;
       line += `${describe(inst)} -> the app shows ${price(q.ltp)} (previous close ${price(q.close)})`;
     } else if (!inst) {
-      line += ANGEL_LACKS.has(a.symbol)
-        ? `no row at Angel One -> ${reasons.get(key) || 'not found'} (expected)`
+      const why = FROZEN.has(a.symbol) ? 'frozen at Angel One' : 'no row at Angel One';
+      line += NOT_PRICED.has(a.symbol)
+        ? `${why} -> ${reasons.get(key) || 'not found'} (expected)`
         : 'not found in the scrip master -> the app shows a dash';
-      if (!ANGEL_LACKS.has(a.symbol)) dashes.push(a.symbol);
+      if (!NOT_PRICED.has(a.symbol)) dashes.push(a.symbol);
     } else {
       const back = inst.name.toUpperCase() !== a.symbol ? `, answered as "${inst.name}"` : '';
       line += `${describe(inst)}${back} -> the app shows a dash` + (back ? ' (name mismatch)' : ' (no quote)');
@@ -364,11 +369,12 @@ async function main() {
   out();
   out(`SmartAPI requests made: ${sent} of at most ${MAX_CALLS}.`);
 
-  const expected = APP.length - ANGEL_LACKS.size;
+  const expected = APP.length - NOT_PRICED.size;
   if (shown >= expected && !dashes.length) {
     out(
-      `Result: the app gets a price for all ${expected} indices Angel One lists ` +
-        `(${shown} of ${APP.length}; Nifty Healthcare, Consumer Durables and Oil & Gas have no Angel row).`,
+      `Result: the app gets a price for all ${expected} indices Angel One prices ` +
+        `(${shown} of ${APP.length}; Nifty Healthcare, Consumer Durables and Oil & Gas have no Angel row, ` +
+        'and BSE 100, 500, Midcap and Smallcap are frozen there).',
     );
   } else if (!shown && expired) {
     out(
