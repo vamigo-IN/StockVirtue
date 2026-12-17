@@ -17,7 +17,12 @@ type FeedKey = keyof typeof FEEDS;
 
 const RECENT_LISTING_DAYS = 60;
 const LISTING_SOON_DAYS = 20;
-/// A busy 60 days has about 50 listings (mainboard and SME together).
+/// Shares list within days of their issue closing: 3 to 6 now, up to 12 in
+/// 2023. NSE rewrites an old IPO's row when the company moves from SME to the
+/// mainboard or lists something else, so a listing date (and sometimes the
+/// price) can be from years after the issue closed.
+const MAX_DAYS_TO_LIST = 30;
+/// A busy 60 days has over 40 listings (mainboard and SME together).
 const MAX_RECENT = 100;
 /// Share issues in the past-issues feed: "Equity" (mainboard) and "SME", plus
 /// the series codes NSE's other feeds use. Its other types are DEBT, InvIT
@@ -138,6 +143,11 @@ function daysAgoIso(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 }
 
+/// Days from one YYYY-MM-DD to a later one.
+function daysBetween(from: string, to: string): number {
+  return (Date.parse(to) - Date.parse(from)) / 86_400_000;
+}
+
 /// IPO board for the app, sourced from NSE's public IPO feeds. Each upstream
 /// feed is cached in Redis (and kept in memory as last-good), so NSE sees at
 /// most a handful of requests per hour no matter how many users open the
@@ -235,9 +245,9 @@ export class IpoService {
       const symbol = str(r.symbol).toUpperCase();
       if (!symbol || seen.has(symbol)) continue;
       const listingDate = isoDate(r.listingDate);
+      const closeDate = isoDate(r.ipoEndDate);
       if (listingDate === null) {
         // Closed, awaiting allotment + listing.
-        const closeDate = isoDate(r.ipoEndDate);
         if (closeDate && closeDate >= soonCutoff) {
           const [low, high] = priceBand(r.priceRange);
           board.listingSoon.push({
@@ -256,6 +266,12 @@ export class IpoService {
         continue;
       }
       if (listingDate < listedCutoff) continue;
+      if (
+        closeDate !== null &&
+        daysBetween(closeDate, listingDate) > MAX_DAYS_TO_LIST
+      ) {
+        continue; // an old IPO with a new listing date
+      }
       if (this.isOtherSecurity(symbol)) continue;
       recent.push({ r, listingDate });
     }
