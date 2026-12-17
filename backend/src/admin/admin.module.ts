@@ -10,6 +10,7 @@ import { PnlModule } from '../pnl/pnl.module';
 import { PortfolioModule } from '../portfolio/portfolio.module';
 import { QueueModule, QUEUES } from '../queue/queue.module';
 import { RedisModule } from '../redis/redis.module';
+import { RoomsModule } from '../rooms/rooms.module';
 import { SiteModule } from '../site/site.module';
 import { SmartApiModule } from '../smartapi/smartapi.module';
 import { StaffModule } from '../staff/staff.module';
@@ -18,6 +19,7 @@ import { AdminAuditService } from './admin-audit.service';
 import { AdminAuthService } from './admin-auth.service';
 import { AdminGuard } from './admin-auth.guard';
 import { AdminHealthService } from './admin-health.service';
+import { AdminRoomsService } from './admin-rooms.service';
 import { AdminShieldService } from './admin-shield.service';
 import { AdminStatsService } from './admin-stats.service';
 import { AdminUsersService } from './admin-users.service';
@@ -26,6 +28,7 @@ import { AccountsAdminController } from './accounts-admin.controller';
 import { AdminController } from './admin.controller';
 import { AnnouncementsAdminController } from './announcements-admin.controller';
 import { OrganizersAdminController } from './organizers-admin.controller';
+import { RoomsAdminController } from './rooms-admin.controller';
 
 @Module({
   imports: [
@@ -46,6 +49,8 @@ import { OrganizersAdminController } from './organizers-admin.controller';
     StaffModule,
     // The Organizers and Hosted tournaments pages.
     TournamentsModule,
+    // The Rooms page: people's own rooms and room tournaments.
+    RoomsModule,
     // "Finish signing up" reminders: queued here, sent by the worker.
     QueueModule,
     BullModule.registerQueue({ name: QUEUES.signupReminders }),
@@ -59,12 +64,14 @@ import { OrganizersAdminController } from './organizers-admin.controller';
     AccountsAdminController,
     AnnouncementsAdminController,
     OrganizersAdminController,
+    RoomsAdminController,
   ],
   providers: [
     AdminAuditService,
     AdminAuthService,
     AdminGuard,
     AdminHealthService,
+    AdminRoomsService,
     // MailModule / RedisModule / MonitoringModule are all @Global — no import
     // needed for AdminShieldService to inject them.
     AdminShieldService,

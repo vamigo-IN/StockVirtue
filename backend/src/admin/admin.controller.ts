@@ -70,7 +70,6 @@ import {
   newsroomBody,
   notificationsBody,
   referralsBody,
-  roomsBody,
   settingsBody,
   tradingBody,
   userDetailBody,
@@ -658,21 +657,6 @@ export class AdminController {
         current: 'trading',
         adminEmail,
         body: tradingBody({ status, rows }),
-      }),
-    );
-  }
-
-  @Get('rooms')
-  @UseGuards(AdminGuard)
-  async rooms(@Req() req: Request, @Res() res: Response) {
-    const rows = await this.stats.listRooms();
-    const adminEmail = await this.currentAdminEmail(req);
-    res.type('html').send(
-      layout({
-        title: 'Trading rooms',
-        current: 'rooms',
-        adminEmail,
-        body: roomsBody(rows),
       }),
     );
   }

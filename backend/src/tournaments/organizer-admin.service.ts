@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Organizer, OrganizerStatus, Prisma } from '@prisma/client';
+import { LISTED } from '../common/listing';
 import { AppConfig } from '../config/configuration';
 import { escapeHtml, MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -16,6 +17,8 @@ export const ORGANIZER_LIMITS = {
   decisionNote: 500,
   /** The admins' own note. */
   adminNote: 1000,
+  /** Why a tournament was unpublished or deleted (the organizer is told). */
+  listingNote: 300,
 } as const;
 
 export const ORGANIZER_STATUSES: OrganizerStatus[] = [
@@ -43,7 +46,10 @@ export interface HostedTournamentRow {
   id: string;
   code: string;
   name: string;
+  /** The organizer's own choice. */
   isPublic: boolean;
+  /** Taken off the app's public list by an admin. */
+  unpublished: boolean;
   capitalP: bigint;
   startsAt: Date;
   endsAt: Date;
@@ -53,13 +59,36 @@ export interface HostedTournamentRow {
   organizer: { id: string; orgName: string };
 }
 
-export type TournamentFilter = TournamentPhase | 'all';
+/** A phase, or: nobody ever joined, unpublished by an admin, all of them. */
+export type TournamentFilter =
+  TournamentPhase | 'empty' | 'unpublished' | 'all';
+
+/** A tournament an admin's action changed, for the audit log. */
+export interface TournamentChanged {
+  id: string;
+  code: string;
+  name: string;
+  orgName: string;
+  /** People in it now. */
+  participants: number;
+}
+
+const CHANGED = {
+  id: true,
+  code: true,
+  name: true,
+  organizer: { select: { email: true, orgName: true, contactName: true } },
+  _count: { select: { entries: { where: { status: 'ACTIVE' } } } },
+} satisfies Prisma.TournamentSelect;
+
+type ChangedRow = Prisma.TournamentGetPayload<{ select: typeof CHANGED }>;
 
 /**
  * The admin console's side of organizers: reviewing applications
  * (approve with limits, or reject with a reason they're emailed),
- * suspending and restoring access, new password links, and calling off a
- * hosted tournament. The controller writes each to the audit log.
+ * suspending and restoring access, new password links, and the hosted
+ * tournaments: taking one off the public list, calling one off, and deleting
+ * one that has no results. The controller writes each to the audit log.
  */
 @Injectable()
 export class OrganizerAdminService {
@@ -336,27 +365,34 @@ export class OrganizerAdminService {
 
   async tournamentCounts(): Promise<Record<TournamentFilter, number>> {
     const now = new Date();
-    const [upcoming, live, ended, cancelled] = await Promise.all([
-      this.prisma.tournament.count({
-        where: { status: 'ACTIVE', startsAt: { gt: now } },
-      }),
-      this.prisma.tournament.count({
-        where: {
-          status: 'ACTIVE',
-          startsAt: { lte: now },
-          endsAt: { gt: now },
-        },
-      }),
-      this.prisma.tournament.count({
-        where: { status: 'ACTIVE', endsAt: { lte: now } },
-      }),
-      this.prisma.tournament.count({ where: { status: 'CANCELLED' } }),
-    ]);
+    const [upcoming, live, ended, cancelled, empty, unpublished] =
+      await Promise.all([
+        this.prisma.tournament.count({
+          where: { status: 'ACTIVE', startsAt: { gt: now } },
+        }),
+        this.prisma.tournament.count({
+          where: {
+            status: 'ACTIVE',
+            startsAt: { lte: now },
+            endsAt: { gt: now },
+          },
+        }),
+        this.prisma.tournament.count({
+          where: { status: 'ACTIVE', endsAt: { lte: now } },
+        }),
+        this.prisma.tournament.count({ where: { status: 'CANCELLED' } }),
+        this.prisma.tournament.count({ where: { entries: { none: {} } } }),
+        this.prisma.tournament.count({
+          where: { unpublishedAt: { not: null } },
+        }),
+      ]);
     return {
       upcoming,
       live,
       ended,
       cancelled,
+      empty,
+      unpublished,
       all: upcoming + live + ended + cancelled,
     };
   }
@@ -375,7 +411,11 @@ export class OrganizerAdminService {
             ? { status: 'ACTIVE', endsAt: { lte: now } }
             : filter === 'cancelled'
               ? { status: 'CANCELLED' }
-              : {};
+              : filter === 'empty'
+                ? { entries: { none: {} } }
+                : filter === 'unpublished'
+                  ? { unpublishedAt: { not: null } }
+                  : {};
     const text = q.trim();
     return this.tournamentRows(
       {
@@ -446,7 +486,178 @@ export class OrganizerAdminService {
     return t.name;
   }
 
+  /**
+   * Takes the public ones among these off the app's public list. Each then
+   * works like a private one: participants carry on, and people still join
+   * with its code. The organizer is emailed why; their own "List it in the
+   * app" switch can't undo it.
+   */
+  async unpublishTournaments(
+    ids: string[],
+    reason: string,
+    by: string,
+  ): Promise<TournamentChanged[]> {
+    const rows = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.tournament.updateManyAndReturn({
+        where: { id: { in: ids.filter(isUuid) }, ...LISTED },
+        data: {
+          unpublishedAt: new Date(),
+          unpublishedReason: reason || null,
+          unpublishedBy: by,
+        },
+        select: { id: true },
+      });
+      return tx.tournament.findMany({
+        where: { id: { in: changed.map((t) => t.id) } },
+        select: CHANGED,
+      });
+    });
+    this.tellOrganizers(rows, reason, (what, many) => ({
+      subject: `Off the public list: ${what}`,
+      heading: `Taken off the app’s public list`,
+      text: `StockVirtue took ${what} off the app’s public list. The people in ${many ? 'them keep them, and they' : 'it keep it, and it'} can still be joined with ${many ? 'their join codes' : 'its join code'} while joining is open.`,
+    }));
+    return rows.map(changedOf);
+  }
+
+  /** Lists tournaments again that an admin had taken off the public list. */
+  async publishTournaments(ids: string[]): Promise<TournamentChanged[]> {
+    const rows = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.tournament.updateManyAndReturn({
+        where: { id: { in: ids.filter(isUuid) }, unpublishedAt: { not: null } },
+        data: {
+          unpublishedAt: null,
+          unpublishedReason: null,
+          unpublishedBy: null,
+        },
+        select: { id: true },
+      });
+      return tx.tournament.findMany({
+        where: { id: { in: changed.map((t) => t.id) } },
+        select: CHANGED,
+      });
+    });
+    this.tellOrganizers(rows, '', (what, many) => ({
+      subject: `Back on the public list: ${what}`,
+      heading: 'Back on the app’s public list',
+      text: `StockVirtue put ${what} back on the app’s public list. Your own “List it in the app” switch decides again whether ${many ? 'they’re' : 'it’s'} shown.`,
+    }));
+    return rows.map(changedOf);
+  }
+
+  /**
+   * Deletes a tournament for good, with its participants' entries and
+   * accounts: before it starts, or when nobody ever joined. One that people
+   * have traded in keeps its record, so it can be cancelled or unpublished
+   * instead. Participants (in the app) and the organizer (by email) are
+   * told why.
+   */
+  async deleteTournament(
+    id: string,
+    reason: string,
+  ): Promise<TournamentChanged> {
+    const t = isUuid(id)
+      ? await this.prisma.tournament.findUnique({
+          where: { id },
+          select: CHANGED,
+        })
+      : null;
+    if (!t) throw new OrganizerActionError('That tournament doesn’t exist.');
+    const gone = await this.hosted.deleteTournament(
+      t,
+      `StockVirtue called it off: ${reason}`,
+    );
+    if (!gone) {
+      throw new OrganizerActionError(
+        'It has started with people in it, so its record stays. Cancel or unpublish it instead.',
+      );
+    }
+    this.tellDeleted([t], reason);
+    return changedOf(t);
+  }
+
+  /**
+   * Deletes those of these tournaments nobody ever joined. One with people
+   * in it is deleted from its own page, with a reason they're told.
+   */
+  async deleteEmptyTournaments(
+    ids: string[],
+    reason: string,
+  ): Promise<TournamentChanged[]> {
+    const rows = await this.prisma.tournament.findMany({
+      where: { id: { in: ids.filter(isUuid) }, entries: { none: {} } },
+      select: CHANGED,
+    });
+    const gone: ChangedRow[] = [];
+    for (const t of rows) {
+      // Someone who joined since the line above is told, if it goes.
+      const done = await this.hosted.deleteTournament(
+        t,
+        `StockVirtue called it off${reason ? `: ${reason}` : '.'}`,
+      );
+      if (done) gone.push(t);
+    }
+    this.tellDeleted(gone, reason);
+    return gone.map(changedOf);
+  }
+
   // ── Internals ───────────────────────────────────────────────────────
+
+  private tellDeleted(rows: ChangedRow[], reason: string): void {
+    this.tellOrganizers(rows, reason, (what, many) => ({
+      subject: `Deleted: ${what}`,
+      heading: many ? 'Tournaments deleted' : 'A tournament was deleted',
+      text: `StockVirtue deleted ${what}. ${many ? 'Their join codes no longer work' : 'Its join code no longer works'}.`,
+    }));
+  }
+
+  /** One email per organizer, however many of their tournaments changed. */
+  private tellOrganizers(
+    rows: ChangedRow[],
+    reason: string,
+    write: (
+      what: string,
+      many: boolean,
+    ) => { subject: string; heading: string; text: string },
+  ): void {
+    const byEmail = new Map<string, ChangedRow[]>();
+    for (const t of rows) {
+      const list = byEmail.get(t.organizer.email);
+      if (list) list.push(t);
+      else byEmail.set(t.organizer.email, [t]);
+    }
+    for (const [email, theirs] of byEmail) {
+      const many = theirs.length > 1;
+      const subject = write(
+        many ? `${theirs.length} tournaments` : theirs[0].name,
+        many,
+      ).subject;
+      const { heading, text } = write(
+        theirs.map((t) => `${t.name} (code ${t.code})`).join(', '),
+        many,
+      );
+      const why = reason ? `Why: ${reason}` : '';
+      void this.mail
+        .notify(
+          email,
+          subject,
+          heading,
+          [
+            this.mail.para(
+              `Hello ${escapeHtml(theirs[0].organizer.contactName)},`,
+            ),
+            this.mail.para(escapeHtml(text)),
+            why ? this.mail.para(escapeHtml(why)) : '',
+            this.mail.para('Reply to this email if you have questions.'),
+          ].join(''),
+          `Hello ${theirs[0].organizer.contactName}, ${text}${why ? ` ${why}` : ''} Reply to this email if you have questions.`,
+          { kind: 'organizer-application' },
+        )
+        .catch((err: Error) =>
+          this.logger.warn(`Tournament email failed: ${err.message}`),
+        );
+    }
+  }
 
   private async must(id: string): Promise<Organizer> {
     const o = isUuid(id)
@@ -532,6 +743,7 @@ export class OrganizerAdminService {
         code: true,
         name: true,
         isPublic: true,
+        unpublishedAt: true,
         capitalP: true,
         startsAt: true,
         endsAt: true,
@@ -547,6 +759,7 @@ export class OrganizerAdminService {
       code: t.code,
       name: t.name,
       isPublic: t.isPublic,
+      unpublished: t.unpublishedAt !== null,
       capitalP: t.capitalP,
       startsAt: t.startsAt,
       endsAt: t.endsAt,
@@ -556,6 +769,16 @@ export class OrganizerAdminService {
       organizer: t.organizer,
     }));
   }
+}
+
+function changedOf(t: ChangedRow): TournamentChanged {
+  return {
+    id: t.id,
+    code: t.code,
+    name: t.name,
+    orgName: t.organizer.orgName,
+    participants: t._count.entries,
+  };
 }
 
 function isUuid(id: string): boolean {

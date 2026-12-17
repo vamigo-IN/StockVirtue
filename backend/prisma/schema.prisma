@@ -833,6 +833,14 @@ model Room {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
+  /// Taken off the public list by an admin (admin console, Rooms): it then
+  /// works like a private room. Its members keep it, and its code still
+  /// lets people in. The host's own choice stays in [isPublic].
+  unpublishedAt     DateTime?
+  /// Why (the host was told), and which admin did it.
+  unpublishedReason String?   @db.VarChar(300)
+  unpublishedBy     String?
+
   owner   User         @relation("RoomOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   members RoomMember[]
 
@@ -2975,6 +2983,15 @@ model Tournament {
   finalizedAt     DateTime?
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
+
+  /// Taken off the public list by an admin (admin console, Hosted
+  /// tournaments): it then works like a private one, joined with its code.
+  /// The organizer's choice stays in [isPublic]; switching that on again
+  /// doesn't list it.
+  unpublishedAt     DateTime?
+  /// Why (the organizer was told), and which admin did it.
+  unpublishedReason String?   @db.VarChar(300)
+  unpublishedBy     String?
 
   organizer Organizer         @relation(fields: [organizerId], references: [id], onDelete: Restrict)
   entries   TournamentEntry[]

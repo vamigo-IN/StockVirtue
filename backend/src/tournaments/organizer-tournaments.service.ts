@@ -86,6 +86,7 @@ export class OrganizerTournamentsService {
         code: t.code,
         name: t.name,
         isPublic: t.isPublic,
+        unpublished: t.unpublishedAt !== null,
         phase: phaseOf(t, now),
         capital: paiseToRupees(t.capitalP),
         startsAt: t.startsAt.toISOString(),
@@ -212,38 +213,68 @@ export class OrganizerTournamentsService {
   }
 
   /**
-   * Deletes a tournament that hasn't started, with everyone's entry and
-   * account (nothing was traded). Once it has started it can only be
-   * cancelled, so the record stays.
+   * The organizer deletes a tournament that hasn't started. Once it has
+   * started they can only cancel it, so the record stays.
    */
   async remove(organizerId: string, id: string) {
     const t = await this.owned(organizerId, id);
-    if (new Date() >= t.startsAt) {
+    if (
+      new Date() >= t.startsAt ||
+      !(await this.deleteTournament(
+        t,
+        'Its organizer called it off before it started.',
+      ))
+    ) {
       throw new BadRequestException(
         'It has started, so it can’t be deleted. Cancel it instead.',
       );
     }
-    const entries = await this.prisma.tournamentEntry.findMany({
-      where: { tournamentId: id },
-      select: { userId: true, accountId: true, status: true },
-    });
-    await this.prisma.$transaction([
-      this.prisma.user.deleteMany({
-        where: {
-          id: { in: entries.map((e) => e.accountId) },
-          accountOfId: { not: null },
-        },
-      }),
-      this.prisma.tournament.delete({ where: { id } }),
-    ]);
-    this.tournaments.forget(id);
-    this.notices.tellAll(
-      id,
-      entries.filter((e) => e.status === 'ACTIVE').map((e) => e.userId),
-      `${t.name} was called off`,
-      'Its organizer called it off before it started.',
-    );
     return { ok: true };
+  }
+
+  /**
+   * Deletes a tournament with everyone's entry and account, and tells the
+   * people in it (organizer or admin). Only while there is no result to
+   * lose: before it starts, when nobody has traded in it yet, or when
+   * nobody ever joined. Otherwise nothing changes and the answer is false.
+   */
+  async deleteTournament(
+    t: Pick<Tournament, 'id' | 'name'>,
+    told: string,
+  ): Promise<boolean> {
+    const people = await this.prisma.$transaction(
+      async (tx) => {
+        // Joining takes the same lock, so nobody's account is left behind.
+        await tx.$executeRaw`SELECT 1 FROM "tournaments" WHERE id = ${t.id}::uuid FOR UPDATE`;
+        const now = await tx.tournament.findUnique({
+          where: { id: t.id },
+          select: {
+            startsAt: true,
+            entries: {
+              select: { userId: true, accountId: true, status: true },
+            },
+          },
+        });
+        if (!now) return null;
+        if (now.entries.length > 0 && new Date() >= now.startsAt) return null;
+        await tx.user.deleteMany({
+          where: {
+            id: { in: now.entries.map((e) => e.accountId) },
+            accountOfId: { not: null },
+          },
+        });
+        await tx.tournament.delete({ where: { id: t.id } });
+        return now.entries
+          .filter((e) => e.status === 'ACTIVE')
+          .map((e) => e.userId);
+      },
+      // Thousands of accounts, each with its own rows.
+      { timeout: 60_000 },
+    );
+    if (!people) return false;
+    this.tournaments.forget(t.id);
+    this.notices.tellAll(t.id, people, `${t.name} was called off`, told);
+    return true;
   }
 
   /** The organizer calls off their live tournament. */
@@ -504,6 +535,9 @@ export class OrganizerTournamentsService {
         rules: t.rules,
         prizes: t.prizes,
         isPublic: t.isPublic,
+        // Taken off the public list by StockVirtue, and why.
+        unpublishedAt: t.unpublishedAt?.toISOString() ?? null,
+        unpublishedReason: t.unpublishedReason,
         capital: paiseToRupees(t.capitalP),
         startsAt: t.startsAt.toISOString(),
         endsAt: t.endsAt.toISOString(),

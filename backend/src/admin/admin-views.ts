@@ -649,10 +649,13 @@ function istShort(iso: string): string {
   return `${istIso(iso).slice(0, 16).replace('T', ' ')} IST`;
 }
 
-/** Ticks, the select-all box, the "N ticked" count and each button's confirm. */
-const USERS_BULK_SCRIPT = `<script>
+/**
+ * A bulk form's ticks: the select-all box, the "N ticked" count and each
+ * button's confirm. `formId` is the form's id on the page.
+ */
+export const bulkScript = (formId: string) => `<script>
 (function () {
-  var form = document.getElementById('users-bulk');
+  var form = document.getElementById('${formId}');
   if (!form) return;
   var all = form.querySelector('[data-select-page]');
   var count = form.querySelector('[data-ticked]');
@@ -867,7 +870,7 @@ export function usersBody(list: {
         </div>
         ${table}
       </form>
-      ${USERS_BULK_SCRIPT}`
+      ${bulkScript('users-bulk')}`
     : table;
 
   const sends = list.sends.length
@@ -925,7 +928,7 @@ export function usersBody(list: {
   `;
 }
 
-function renderPager(
+export function renderPager(
   page: number,
   pages: number,
   href: (p: number) => string,
@@ -1158,63 +1161,6 @@ export function tradingBody(opts: {
           <th class="px-3 py-3 text-left">Placed</th>
         </tr></thead>
         <tbody>${rows || `<tr><td colspan="8" class="px-3 py-12 text-center text-zinc-500">No orders match this filter.</td></tr>`}</tbody>
-      </table>
-    </div>
-  `;
-}
-
-// ─── Rooms ─────────────────────────────────────────────────────────────
-
-export function roomsBody(
-  rows: Array<{
-    id: string;
-    code: string;
-    name: string;
-    isPublic: boolean;
-    isTournament: boolean;
-    memberCount: number;
-    maxMembers: number;
-    ownerName: string;
-    startsAt: string | null;
-    endsAt: string | null;
-    createdAt: string;
-  }>,
-): string {
-  const body = rows
-    .map((r) => {
-      const visibility = r.isPublic
-        ? `<span class="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 font-bold tracking-wider">PUBLIC</span>`
-        : `<span class="text-[10px] px-2 py-0.5 rounded-md bg-zinc-700/30 text-zinc-300 font-bold tracking-wider">PRIVATE</span>`;
-      const tourney = r.isTournament
-        ? `<span class="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 font-bold tracking-wider">TOURNEY</span>`
-        : '';
-      const window =
-        r.isTournament && r.startsAt && r.endsAt
-          ? `${esc(istIso(r.startsAt).slice(0, 10))} → ${esc(istIso(r.endsAt).slice(0, 10))}`
-          : '—';
-      const limit = r.maxMembers === 0 ? '∞' : r.maxMembers;
-      return `<tr class="border-b border-zinc-800">
-        <td class="px-3 py-3"><div class="font-medium">${esc(r.name)}</div><div class="text-[11px] font-mono text-zinc-500">${esc(r.code)}</div></td>
-        <td class="px-3 py-3">${visibility} ${tourney}</td>
-        <td class="px-3 py-3 text-right font-bold">${r.memberCount} / ${limit}</td>
-        <td class="px-3 py-3 text-zinc-300">${esc(r.ownerName)}</td>
-        <td class="px-3 py-3 text-[11px] text-zinc-500">${esc(window)}</td>
-        <td class="px-3 py-3 text-[11px] text-zinc-500">${esc(istIso(r.createdAt).slice(0, 10))}</td>
-      </tr>`;
-    })
-    .join('');
-  return `
-    <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden">
-      <table class="w-full text-sm">
-        <thead class="text-[11px] uppercase tracking-wider text-zinc-500 border-b border-zinc-800"><tr>
-          <th class="px-3 py-3 text-left">Room</th>
-          <th class="px-3 py-3 text-left">Flags</th>
-          <th class="px-3 py-3 text-right">Members</th>
-          <th class="px-3 py-3 text-left">Host</th>
-          <th class="px-3 py-3 text-left">Tournament window</th>
-          <th class="px-3 py-3 text-left">Created</th>
-        </tr></thead>
-        <tbody>${body || `<tr><td colspan="6" class="px-3 py-12 text-center text-zinc-500">No rooms have been created yet.</td></tr>`}</tbody>
       </table>
     </div>
   `;
@@ -1725,6 +1671,52 @@ export function auditBody(
   `;
 }
 
+/** How a page's history names what was done to a room or a tournament. */
+const ACTION_LABELS: Record<string, [string, Tone]> = {
+  'room.unpublish': ['UNPUBLISHED', 'warn'],
+  'room.publish': ['PUBLISHED AGAIN', 'good'],
+  'room.delete': ['DELETED', 'bad'],
+  'tournament.unpublish': ['UNPUBLISHED', 'warn'],
+  'tournament.publish': ['PUBLISHED AGAIN', 'good'],
+  'tournament.delete': ['DELETED', 'bad'],
+  'tournament.cancel': ['CANCELLED', 'bad'],
+};
+
+/// The audit log's entries about a page's own subject: who did what, when
+/// and why (AdminAuditService.recent).
+export function actionHistory(
+  rows: Array<{
+    adminEmail: string;
+    action: string;
+    target: string | null;
+    detail: string | null;
+    createdAt: Date;
+  }>,
+  text: { title: string; empty: string },
+): string {
+  const body = rows
+    .map((r) => {
+      const [label, tone] = ACTION_LABELS[r.action] ?? [r.action, 'idle'];
+      return `<tr class="border-t border-zinc-800">
+        <td class="px-4 py-2 text-[11px] text-zinc-400 whitespace-nowrap align-top">${esc(istIso(r.createdAt).slice(0, 16).replace('T', ' '))}</td>
+        <td class="px-4 py-2 align-top whitespace-nowrap">${pill(label, tone)}</td>
+        <td class="px-4 py-2 text-xs text-zinc-300 align-top break-words">${esc(r.detail ?? r.target ?? '')}</td>
+        <td class="px-4 py-2 text-[11px] text-zinc-500 align-top">${esc(r.adminEmail)}</td>
+      </tr>`;
+    })
+    .join('');
+  return `<section class="mt-8 bg-zinc-900/60 border border-zinc-800 rounded-2xl overflow-hidden">
+    <div class="px-5 py-3 border-b border-zinc-800 flex items-center justify-between gap-4">
+      <h3 class="font-bold">${esc(text.title)}</h3>
+      <span class="text-xs text-zinc-500">Also in the <a href="/admin/audit" class="text-indigo-300 hover:underline">Audit log</a></span>
+    </div>
+    <table class="w-full text-sm"><tbody>${
+      body ||
+      `<tr><td class="px-4 py-6 text-center text-zinc-500">${esc(text.empty)}</td></tr>`
+    }</tbody></table>
+  </section>`;
+}
+
 // ─── Learning & achievements (read-only stats) ──────────────────────────
 
 export function learningBody(opts: {
@@ -2150,14 +2142,16 @@ const RATING_LABELS: Record<MaxRating, string> = {
 const INPUT =
   'w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500';
 
-function pill(text: string, tone: 'good' | 'warn' | 'bad' | 'idle'): string {
+export type Tone = 'good' | 'warn' | 'bad' | 'idle';
+
+export function pill(text: string, tone: Tone): string {
   const cls = {
     good: 'bg-emerald-500/15 text-emerald-300',
     warn: 'bg-amber-500/15 text-amber-300',
     bad: 'bg-rose-500/15 text-rose-300',
     idle: 'bg-zinc-700/30 text-zinc-400',
   }[tone];
-  return `<span class="text-[10px] px-2 py-0.5 rounded-md font-bold tracking-wider ${cls}">${esc(text)}</span>`;
+  return `<span class="text-[10px] px-2 py-0.5 rounded-md font-bold tracking-wider whitespace-nowrap ${cls}">${esc(text)}</span>`;
 }
 
 function check(name: string, on: boolean, label: string, help: string): string {

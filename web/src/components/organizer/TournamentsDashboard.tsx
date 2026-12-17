@@ -107,7 +107,12 @@ export function TournamentsDashboard() {
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5 font-mono text-foreground">
-                      {!t.isPublic && <Lock className="size-3.5" aria-label="Private" />}
+                      {(!t.isPublic || t.unpublished) && (
+                        <Lock
+                          className="size-3.5"
+                          aria-label={t.unpublished ? 'Off the public list' : 'Private'}
+                        />
+                      )}
                       {t.code}
                     </span>
                     <span className="inline-flex items-center gap-1.5">

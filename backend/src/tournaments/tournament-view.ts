@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { isListed } from '../common/listing';
 import { paiseToRupees } from '../common/money';
 import {
   joinOpen,
@@ -18,6 +19,7 @@ export const TOURNAMENT_SELECT = {
   rules: true,
   prizes: true,
   isPublic: true,
+  unpublishedAt: true,
   capitalP: true,
   startsAt: true,
   endsAt: true,
@@ -84,7 +86,7 @@ export function summaryView(
       city: t.organizer.city,
       website: t.organizer.website,
     },
-    isPublic: t.isPublic,
+    isPublic: isListed(t),
     capital: paiseToRupees(t.capitalP),
     startsAt: t.startsAt.toISOString(),
     endsAt: t.endsAt.toISOString(),

@@ -8,6 +8,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { uniqueViolationTargets } from '../common/prisma-errors';
 import { AchievementsService } from '../achievements/achievements.service';
+import { isListed, LISTED } from '../common/listing';
 import { paiseToRupees } from '../common/money';
 import { PortfolioService } from '../portfolio/portfolio.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -26,6 +27,38 @@ interface RoomValuation {
   key: string;
   totals: Map<string, { totalEquityP: bigint }>;
   credits: Map<string, { amountP: bigint; createdAt: Date }[]>;
+}
+
+/** A room as the standings need it: its window, host and members. */
+export interface RoomForStandings {
+  id: string;
+  ownerId: string;
+  isTournament: boolean;
+  startsAt: Date | null;
+  endsAt: Date | null;
+  finalizedAt: Date | null;
+  members: {
+    userId: string;
+    baselineEquityP: bigint;
+    baselineAt: Date;
+    finalEquityP: bigint | null;
+    finalCreditsP: bigint | null;
+    joinedAt: Date;
+    user: { displayName: string | null };
+  }[];
+}
+
+/** An evergreen room is 'open'; a tournament room is before, in or past its window. */
+export type RoomPhase = 'open' | 'upcoming' | 'live' | 'ended';
+
+export function roomPhase(
+  room: { isTournament: boolean; startsAt: Date | null; endsAt: Date | null },
+  now: Date,
+): RoomPhase {
+  if (!room.isTournament) return 'open';
+  if (room.startsAt && now < room.startsAt) return 'upcoming';
+  if (room.endsAt && now >= room.endsAt) return 'ended';
+  return 'live';
 }
 
 interface CreateRoomInput {
@@ -143,14 +176,14 @@ export class RoomsService {
   }
 
   /// Joins a public room by id. Mirrors [joinByCode] but only succeeds
-  /// when the room is publicly listed.
+  /// when the room is publicly listed (an admin may have unpublished it).
   async joinPublic(userId: string, roomId: string) {
     const room = await this.prisma.room.findUnique({
       where: { id: roomId },
       include: { _count: { select: { members: true } } },
     });
     if (!room) throw new NotFoundException('Room not found');
-    if (!room.isPublic) {
+    if (!isListed(room)) {
       throw new ForbiddenException(
         'This room is private — ask the owner for the invite code',
       );
@@ -341,7 +374,7 @@ export class RoomsService {
         return {
           ...this.toListItem(m.room, m.baselineEquityP, true),
           joinedAt: m.joinedAt.toISOString(),
-          phase: this.phaseOf(m.room, now),
+          phase: roomPhase(m.room, now),
           returnPct: standing.returnPct,
           bonusExcluded: paiseToRupees(standing.creditsP),
         };
@@ -371,16 +404,6 @@ export class RoomsService {
     return out;
   }
 
-  private phaseOf(
-    room: { isTournament: boolean; startsAt: Date | null; endsAt: Date | null },
-    now: Date,
-  ): 'open' | 'upcoming' | 'live' | 'ended' {
-    if (!room.isTournament) return 'open';
-    if (room.startsAt && now < room.startsAt) return 'upcoming';
-    if (room.endsAt && now >= room.endsAt) return 'ended';
-    return 'live';
-  }
-
   /// A member's standing in a room, measured on trading performance only:
   ///
   ///   change = equity − baseline − credits received since the baseline
@@ -402,7 +425,7 @@ export class RoomsService {
     now: Date,
   ): { equityP: bigint; creditsP: bigint; changeP: bigint; returnPct: number } {
     const baselineP = member.baselineEquityP;
-    const phase = this.phaseOf(room, now);
+    const phase = roomPhase(room, now);
     if (phase === 'upcoming') {
       return { equityP: liveEquityP, creditsP: 0n, changeP: 0n, returnPct: 0 };
     }
@@ -428,7 +451,7 @@ export class RoomsService {
 
   /// Browseable public rooms. Tournaments are surfaced first, then
   /// evergreen public rooms, both newest-first. Closed tournaments
-  /// (endsAt in the past) drop off the list.
+  /// (endsAt in the past) and rooms an admin unpublished drop off the list.
   async listPublic(opts: {
     tournament?: boolean;
     search?: string;
@@ -436,7 +459,7 @@ export class RoomsService {
   }) {
     const now = new Date();
     const where: Prisma.RoomWhereInput = {
-      isPublic: true,
+      ...LISTED,
       OR: [
         { isTournament: false },
         { isTournament: true, endsAt: { gt: now } },
@@ -486,10 +509,8 @@ export class RoomsService {
     };
   }
 
-  /// Room detail + sorted leaderboard. The leaderboard call is the
-  /// expensive bit — we walk every member's current portfolio totals via
-  /// [PortfolioService.computeTotalsP] so we can rank by % return since
-  /// each member's baseline. Membership is enforced for private rooms.
+  /// Room detail + sorted leaderboard (see [standings]). Membership is
+  /// enforced for private rooms.
   async getDetail(roomId: string, callerId: string) {
     const room = await this.prisma.room.findUnique({
       where: { id: roomId },
@@ -506,13 +527,41 @@ export class RoomsService {
     if (!room) throw new NotFoundException('Room not found');
 
     const isMember = room.members.some((m) => m.userId === callerId);
-    if (!room.isPublic && !isMember) {
+    if (!isListed(room) && !isMember) {
       throw new ForbiddenException(
         'This room is private. Ask the owner for the invite code.',
       );
     }
+    const { phase, frozen, leaderboard } = await this.standings(room, callerId);
+
+    return {
+      id: room.id,
+      code: room.code,
+      name: room.name,
+      description: room.description,
+      ownerId: room.ownerId,
+      ownerName: room.owner.displayName ?? 'Trader',
+      isPublic: isListed(room),
+      isTournament: room.isTournament,
+      startsAt: room.startsAt?.toISOString() ?? null,
+      endsAt: room.endsAt?.toISOString() ?? null,
+      maxMembers: room.maxMembers,
+      memberCount: room.members.length,
+      createdAt: room.createdAt.toISOString(),
+      phase,
+      frozen,
+      iAmMember: isMember,
+      leaderboard,
+    };
+  }
+
+  /// Everyone's place in a room, best return first, for its members and for
+  /// the admin console ([callerId] null). This is the expensive bit: it
+  /// prices every member's holdings, to rank by % return since each one's
+  /// baseline.
+  async standings(room: RoomForStandings, callerId: string | null) {
     const now = new Date();
-    const phase = this.phaseOf(room, now);
+    const phase = roomPhase(room, now);
     // Tournament freeze: once finalized, every member's equity at the final
     // bell is stored and the ranking can no longer move. Between the bell
     // and the capture (seconds; minutes if the broker's quote is failing)
@@ -559,25 +608,7 @@ export class RoomsService {
       .sort((a, b) => b.returnPct - a.returnPct)
       .map((row, index) => ({ ...row, rank: index + 1 }));
 
-    return {
-      id: room.id,
-      code: room.code,
-      name: room.name,
-      description: room.description,
-      ownerId: room.ownerId,
-      ownerName: room.owner.displayName ?? 'Trader',
-      isPublic: room.isPublic,
-      isTournament: room.isTournament,
-      startsAt: room.startsAt?.toISOString() ?? null,
-      endsAt: room.endsAt?.toISOString() ?? null,
-      maxMembers: room.maxMembers,
-      memberCount: room.members.length,
-      createdAt: room.createdAt.toISOString(),
-      phase,
-      frozen,
-      iAmMember: isMember,
-      leaderboard,
-    };
+    return { phase, frozen, leaderboard };
   }
 
   /// The room's member equities and bonus credits: the room's last valuation
@@ -673,7 +704,7 @@ export class RoomsService {
       name: room.name,
       description: room.description,
       ownerId: room.ownerId,
-      isPublic: room.isPublic,
+      isPublic: isListed(room),
       isTournament: room.isTournament,
       startsAt: room.startsAt?.toISOString() ?? null,
       endsAt: room.endsAt?.toISOString() ?? null,

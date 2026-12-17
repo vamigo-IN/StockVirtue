@@ -18,12 +18,14 @@ import {
   OrganizerActionError,
   OrganizerAdminService,
   type OrganizerLimitsInput,
+  type TournamentChanged,
   type TournamentFilter,
 } from '../tournaments/organizer-admin.service';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminAuthService } from './admin-auth.service';
 import { AdminGuard } from './admin-auth.guard';
 import { ADMIN_COOKIE_NAME, readCookie } from './admin-session';
+import { MAX_CHOSEN } from './admin-users.service';
 import { type LayoutOpts, layout } from './admin-views';
 import {
   type HostedDetail,
@@ -34,6 +36,7 @@ import {
   organizerBody,
   organizersListBody,
 } from './organizers-views';
+import { chosenIds, plural } from './user-filters';
 
 type Form = Record<string, unknown>;
 
@@ -53,6 +56,8 @@ const DONE = new Map<string, string>([
   ['link', 'A new password link is on its way (valid 7 days).'],
   ['settings', 'Saved.'],
   ['cancelled', 'Cancelled. Participants and the organizer are told.'],
+  ['unpublished', 'Taken off the public list. The organizer is emailed why.'],
+  ['published', 'Back on the public list. The organizer is emailed.'],
 ]);
 
 const TOURNAMENT_FILTERS: TournamentFilter[] = [
@@ -60,11 +65,27 @@ const TOURNAMENT_FILTERS: TournamentFilter[] = [
   'upcoming',
   'ended',
   'cancelled',
+  'empty',
+  'unpublished',
   'all',
 ];
 
+/** What the Hosted tournaments page's history lists from the audit log. */
+const TOURNAMENT_ACTIONS = [
+  'tournament.unpublish',
+  'tournament.publish',
+  'tournament.delete',
+  'tournament.cancel',
+] as const;
+
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';
+}
+
+function filterOf(raw: unknown): TournamentFilter {
+  return TOURNAMENT_FILTERS.includes(raw as TournamentFilter)
+    ? (raw as TournamentFilter)
+    : 'live';
 }
 
 /** A whole number in [min, max], or null. */
@@ -297,19 +318,92 @@ export class OrganizersAdminController {
     @Res() res: Response,
     @Query('status') rawStatus?: string,
     @Query('q') rawQ?: string,
+    @Query('msg') rawMsg?: string,
+    @Query('ok') ok?: string,
   ) {
-    const filter = TOURNAMENT_FILTERS.includes(rawStatus as TournamentFilter)
-      ? (rawStatus as TournamentFilter)
-      : 'live';
+    const filter = filterOf(rawStatus);
     const q = str(rawQ).slice(0, 100);
-    const [rows, counts] = await Promise.all([
+    const [rows, counts, history] = await Promise.all([
       this.organizers.tournaments(filter, q),
       this.organizers.tournamentCounts(),
+      this.audit.recent([...TOURNAMENT_ACTIONS], 15),
     ]);
+    // Echoed from a bulk action's redirect; the view escapes it.
+    const text = str(rawMsg).slice(0, 400);
     await this.send(req, res, 'hosted-tournaments', {
       title: 'Hosted tournaments',
-      body: hostedListBody({ rows, counts, filter, q, notice: null }),
+      body: hostedListBody({
+        rows,
+        counts,
+        filter,
+        q,
+        history,
+        notice: text ? { tone: ok === '1' ? 'good' : 'bad', text } : null,
+      }),
     });
+  }
+
+  /** The list's buttons, for the ticked tournaments. */
+  @Post('hosted-tournaments/bulk')
+  async tournamentsBulk(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: Form,
+  ) {
+    const form = body ?? {};
+    const back = (text: string, ok: boolean) => {
+      const qs = new URLSearchParams({
+        status: filterOf(form.status),
+        q: str(form.q).slice(0, 100),
+        msg: text,
+        ok: ok ? '1' : '0',
+      });
+      res.redirect(303, `/admin/hosted-tournaments?${qs.toString()}`);
+    };
+    const action = str(form.do);
+    const ids = chosenIds(form.ids);
+    const reason = str(form.reason)
+      .trim()
+      .slice(0, ORGANIZER_LIMITS.listingNote);
+    if (ids.length === 0) return back('Tick at least one tournament.', false);
+    if (ids.length > MAX_CHOSEN) {
+      return back(`Tick at most ${MAX_CHOSEN} tournaments at a time.`, false);
+    }
+    let done: TournamentChanged[];
+    let said: string;
+    if (action === 'unpublish') {
+      done = await this.organizers.unpublishTournaments(
+        ids,
+        reason,
+        await this.adminEmail(req),
+      );
+      said = 'taken off the public list';
+    } else if (action === 'publish') {
+      done = await this.organizers.publishTournaments(ids);
+      said = 'back on the public list';
+    } else if (action === 'delete') {
+      done = await this.organizers.deleteEmptyTournaments(ids, reason);
+      said = 'deleted';
+    } else {
+      return back('Choose an action.', false);
+    }
+    await this.logTournaments(
+      req,
+      `tournament.${action}`,
+      done,
+      action === 'publish' ? '' : reason,
+    );
+    const left = ids.length - done.length;
+    const why =
+      action === 'unpublish'
+        ? 'private, or unpublished already'
+        : action === 'publish'
+          ? 'not unpublished here'
+          : 'people have joined, so it needs a reason on its own page';
+    back(
+      `${done.length ? `${plural(done.length, 'tournament')} ${said}. The organizers are emailed.` : 'Nothing changed.'}${left ? ` ${plural(left, 'tournament')} left as ${left === 1 ? 'it is' : 'they are'} (${why}).` : ''}`,
+      done.length > 0,
+    );
   }
 
   @Get('hosted-tournaments/:id')
@@ -355,6 +449,84 @@ export class OrganizersAdminController {
       throw err;
     }
     res.redirect(303, `/admin/hosted-tournaments/${id}?done=cancelled`);
+  }
+
+  @Post('hosted-tournaments/:id/unpublish')
+  async unpublishTournament(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Param('id') id: string,
+    @Body() body: Form,
+  ) {
+    const reason = this.reasonOf(body ?? {}, ORGANIZER_LIMITS.listingNote);
+    if (typeof reason !== 'string') {
+      return this.sendTournament(req, res, id, reason, HttpStatus.BAD_REQUEST);
+    }
+    const done = await this.organizers.unpublishTournaments(
+      [id],
+      reason,
+      await this.adminEmail(req),
+    );
+    await this.logTournaments(req, 'tournament.unpublish', done, reason);
+    if (done.length === 0) {
+      return this.sendTournament(req, res, id, {
+        tone: 'bad',
+        text: 'Nothing changed: it wasn’t on the public list.',
+      });
+    }
+    res.redirect(303, `/admin/hosted-tournaments/${id}?done=unpublished`);
+  }
+
+  @Post('hosted-tournaments/:id/publish')
+  async publishTournament(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Param('id') id: string,
+  ) {
+    const done = await this.organizers.publishTournaments([id]);
+    await this.logTournaments(req, 'tournament.publish', done);
+    if (done.length === 0) {
+      return this.sendTournament(req, res, id, {
+        tone: 'bad',
+        text: 'Nothing changed: it hadn’t been unpublished here.',
+      });
+    }
+    res.redirect(303, `/admin/hosted-tournaments/${id}?done=published`);
+  }
+
+  @Post('hosted-tournaments/:id/delete')
+  async deleteTournament(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Param('id') id: string,
+    @Body() body: Form,
+  ) {
+    const reason = this.reasonOf(body ?? {}, ORGANIZER_LIMITS.listingNote);
+    if (typeof reason !== 'string') {
+      return this.sendTournament(req, res, id, reason, HttpStatus.BAD_REQUEST);
+    }
+    let gone: TournamentChanged;
+    try {
+      gone = await this.organizers.deleteTournament(id, reason);
+    } catch (err) {
+      if (err instanceof OrganizerActionError) {
+        return this.sendTournament(
+          req,
+          res,
+          id,
+          { tone: 'bad', text: err.message },
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      throw err;
+    }
+    await this.logTournaments(req, 'tournament.delete', [gone], reason);
+    const qs = new URLSearchParams({
+      status: 'all',
+      msg: `“${gone.name}” is deleted. ${gone.participants ? 'Its participants and organizer' : 'Its organizer'} ${gone.participants ? 'are' : 'is'} told why.`,
+      ok: '1',
+    });
+    res.redirect(303, `/admin/hosted-tournaments?${qs.toString()}`);
   }
 
   // ─── Pages ───────────────────────────────────────────────────────
@@ -408,15 +580,18 @@ export class OrganizersAdminController {
     return { maxActiveTournaments, maxParticipants };
   }
 
-  private reasonOf(form: Form): string | Notice {
+  private reasonOf(
+    form: Form,
+    max: number = ORGANIZER_LIMITS.decisionNote,
+  ): string | Notice {
     const reason = str(form.reason).trim();
     if (reason.length < 5) {
       return { tone: 'bad', text: 'Nothing was done: say why (they’re told).' };
     }
-    if (reason.length > ORGANIZER_LIMITS.decisionNote) {
+    if (reason.length > max) {
       return {
         tone: 'bad',
-        text: `Nothing was done: keep the reason under ${ORGANIZER_LIMITS.decisionNote} characters.`,
+        text: `Nothing was done: keep the reason under ${max} characters.`,
       };
     }
     return reason;
@@ -449,9 +624,12 @@ export class OrganizersAdminController {
       id,
     )) as HostedDetail | null;
     if (!detail) return this.sendMissing(req, res, 'hosted-tournaments');
+    const history = await this.audit.recent([...TOURNAMENT_ACTIONS], 20, {
+      target: id,
+    });
     await this.send(req, res, 'hosted-tournaments', {
       title: `Tournament: ${detail.tournament.name}`,
-      body: hostedBody({ detail, notice }),
+      body: hostedBody({ detail, history, notice }),
       status,
     });
   }
@@ -494,6 +672,23 @@ export class OrganizersAdminController {
     if (!payload) return 'unknown';
     const admin = await this.auth.findAdmin(payload.aid);
     return admin?.email ?? 'unknown';
+  }
+
+  /** One audit-log entry per tournament: who did what, and why. */
+  private async logTournaments(
+    req: Request,
+    action: string,
+    tournaments: TournamentChanged[],
+    reason = '',
+  ): Promise<void> {
+    for (const t of tournaments) {
+      await this.log(
+        req,
+        action,
+        t.id,
+        `${t.name} (${t.code}, by ${t.orgName}, ${t.participants} in it)${reason ? `. Why: ${reason}` : ''}`,
+      );
+    }
   }
 
   private async log(

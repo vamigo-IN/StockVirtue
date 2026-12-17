@@ -366,9 +366,11 @@ export function TournamentForm({
             <div>
               <Label htmlFor="isPublic">List it in the app</Label>
               <p className="mt-1 text-sm text-muted-foreground">
-                {v.isPublic
-                  ? 'Public: anyone can find it under Tournaments and join.'
-                  : 'Private: only people with the join code can join.'}
+                {saved?.unpublishedAt
+                  ? 'StockVirtue took it off the public list: for now, only people with the join code can join.'
+                  : v.isPublic
+                    ? 'Public: anyone can find it under Tournaments and join.'
+                    : 'Private: only people with the join code can join.'}
               </p>
             </div>
             <Switch

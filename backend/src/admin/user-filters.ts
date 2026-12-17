@@ -69,7 +69,7 @@ export function plural(n: number, word: string): string {
 }
 
 /** `%`, `_` and `\` match themselves in a LIKE pattern. */
-function likeEscape(s: string): string {
+export function likeEscape(s: string): string {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 

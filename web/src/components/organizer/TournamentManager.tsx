@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Download,
+  EyeOff,
   Loader2,
   Lock,
   Globe,
@@ -114,12 +115,12 @@ export function TournamentManager({ id }: { id: string }) {
             <h1 className="text-2xl font-semibold">{t.name}</h1>
             <PhaseBadge phase={t.phase} />
             <Badge variant="outline" className="gap-1">
-              {t.isPublic ? (
+              {isListed(t) ? (
                 <Globe className="size-3" aria-hidden />
               ) : (
                 <Lock className="size-3" aria-hidden />
               )}
-              {t.isPublic ? 'Public' : 'Private'}
+              {t.unpublishedAt ? 'Unpublished' : t.isPublic ? 'Public' : 'Private'}
             </Badge>
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -134,6 +135,24 @@ export function TournamentManager({ id }: { id: string }) {
           <Ban />
           <AlertTitle>Cancelled {istDateTime(t.cancelledAt)}</AlertTitle>
           <AlertDescription>{t.cancelReason}</AlertDescription>
+        </Alert>
+      )}
+
+      {t.unpublishedAt && (t.phase === 'upcoming' || t.phase === 'live') && (
+        <Alert>
+          <EyeOff />
+          <AlertTitle>Taken off the public list</AlertTitle>
+          <AlertDescription>
+            <p>
+              StockVirtue did this on {istDateTime(t.unpublishedAt)} IST
+              {t.unpublishedReason ? `: ${t.unpublishedReason}` : '.'}
+            </p>
+            <p>
+              Everyone in it carries on as before, and people can still join
+              with the code while joining is open. Reply to our email if you
+              have questions.
+            </p>
+          </AlertDescription>
         </Alert>
       )}
 
@@ -227,6 +246,11 @@ export function TournamentManager({ id }: { id: string }) {
   );
 }
 
+/** On the app's public Tournaments list. */
+function isListed(t: TournamentDetail['tournament']): boolean {
+  return t.isPublic && !t.unpublishedAt;
+}
+
 function BackLink() {
   return (
     <Link
@@ -291,7 +315,7 @@ function ShareBox({ detail }: { detail: TournamentDetail }) {
         <CardTitle>Invite participants</CardTitle>
         <CardDescription>
           They join in the StockVirtue app (Android) with this code
-          {t.isPublic ? ', or find it under Tournaments.' : '.'}
+          {isListed(t) ? ', or find it under Tournaments.' : '.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4 md:grid-cols-[auto_1fr]">

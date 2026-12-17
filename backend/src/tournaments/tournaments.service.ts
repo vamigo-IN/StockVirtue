@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { isListed, LISTED } from '../common/listing';
 import { paiseToRupees } from '../common/money';
 import { OrdersService } from '../orders/orders.service';
 import { PortfolioService } from '../portfolio/portfolio.service';
@@ -76,12 +77,15 @@ export class TournamentsService {
 
   // ─── The app ──────────────────────────────────────────────────────
 
-  /** Public tournaments: live first, then upcoming, then recently ended. */
+  /**
+   * Public tournaments: live first, then upcoming, then recently ended.
+   * One an admin unpublished isn't listed: to the app it's a private one.
+   */
   async listPublic(userId: string) {
     const now = new Date();
     const rows = await this.prisma.tournament.findMany({
       where: {
-        isPublic: true,
+        ...LISTED,
         status: 'ACTIVE',
         endsAt: { gt: new Date(now.getTime() - ENDED_LISTED_MS) },
       },
@@ -156,7 +160,7 @@ export class TournamentsService {
       where: { tournamentId_userId: { tournamentId: t.id, userId } },
       select: { status: true, removedReason: true },
     });
-    if (!t.isPublic && !entry) {
+    if (!isListed(t) && !entry) {
       throw new ForbiddenException(
         'This tournament is private. Join it with the code from its organizer.',
       );
@@ -172,7 +176,7 @@ export class TournamentsService {
       leaderboard.push(leaderboardRow(mine, userId));
     }
     return {
-      ...summaryView(t, { joined: !!entry, showCode: !!entry || t.isPublic }),
+      ...summaryView(t, { joined: !!entry, showCode: !!entry || isListed(t) }),
       rules: t.rules,
       joinQuestion: t.joinQuestion,
       frozen: standings.frozen,
@@ -203,7 +207,7 @@ export class TournamentsService {
       throw new ForbiddenException('This account can’t join tournaments.');
     }
     const t = await this.find(id);
-    if (!t.isPublic && normalizeCode(body.code) !== t.code) {
+    if (!isListed(t) && normalizeCode(body.code) !== t.code) {
       throw new ForbiddenException(
         'This tournament is private. Join it with the code from its organizer.',
       );

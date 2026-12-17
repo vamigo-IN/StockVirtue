@@ -264,30 +264,6 @@ export class AdminStatsService {
     return updated;
   }
 
-  /// All rooms with member counts — /admin/rooms.
-  async listRooms() {
-    const rooms = await this.prisma.room.findMany({
-      orderBy: [{ isTournament: 'desc' }, { createdAt: 'desc' }],
-      include: {
-        owner: { select: { displayName: true, phone: true } },
-        _count: { select: { members: true } },
-      },
-    });
-    return rooms.map((r) => ({
-      id: r.id,
-      code: r.code,
-      name: r.name,
-      isPublic: r.isPublic,
-      isTournament: r.isTournament,
-      memberCount: r._count.members,
-      maxMembers: r.maxMembers,
-      ownerName: r.owner.displayName ?? r.owner.phone ?? 'Unknown',
-      startsAt: r.startsAt?.toISOString() ?? null,
-      endsAt: r.endsAt?.toISOString() ?? null,
-      createdAt: r.createdAt.toISOString(),
-    }));
-  }
-
   /// Top referrers — /admin/referrals. Aggregates by referredById and
   /// joins back to the User row for the display name.
   async topReferrers(limit = 50) {

@@ -33,6 +33,8 @@ export interface TournamentListItem {
   code: string;
   name: string;
   isPublic: boolean;
+  /** StockVirtue took it off the public list. An older API doesn't send it. */
+  unpublished?: boolean;
   phase: Phase;
   capital: number;
   startsAt: string;
@@ -75,6 +77,10 @@ export interface TournamentDetail {
     rules: string;
     prizes: string | null;
     isPublic: boolean;
+    /** When StockVirtue took it off the public list, and why. An older API
+     *  doesn't send them. */
+    unpublishedAt?: string | null;
+    unpublishedReason?: string | null;
     capital: number;
     startsAt: string;
     endsAt: string;

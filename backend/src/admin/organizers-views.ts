@@ -1,4 +1,4 @@
-import type { Organizer, OrganizerStatus } from '@prisma/client';
+import type { AdminAuditLog, Organizer, OrganizerStatus } from '@prisma/client';
 import { paiseToRupees } from '../common/money';
 import type {
   HostedTournamentRow,
@@ -12,7 +12,7 @@ import {
   isSegment,
   type TournamentPhase,
 } from '../tournaments/tournament-rules';
-import { esc, inr, istIso } from './admin-views';
+import { actionHistory, bulkScript, esc, inr, istIso } from './admin-views';
 
 /// The admin console's Organizers and Hosted tournaments pages (owner,
 /// 9 Dec 2026): colleges, clubs and companies apply on the website
@@ -31,6 +31,11 @@ const BTN_QUIET =
   'inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition';
 const BTN_DANGER =
   'inline-flex items-center gap-1 px-4 py-2 rounded-lg text-sm font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 transition';
+const BTN_WARN =
+  'inline-flex items-center gap-1 px-4 py-2 rounded-lg text-sm font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 transition';
+/** The list's buttons for the ticked rows. */
+const BTN_ROW =
+  'text-xs px-3 py-1.5 rounded-lg border font-bold transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed';
 const LINK = 'text-indigo-300 hover:underline';
 
 /** What the last action did, shown at the top. */
@@ -224,9 +229,14 @@ function limitsFields(o: {
   </div>`;
 }
 
-function reasonField(name: string, label: string, hint: string): string {
+function reasonField(
+  name: string,
+  label: string,
+  hint: string,
+  max: number = ORGANIZER_LIMITS.decisionNote,
+): string {
   return `<label class="block"><span class="${LABEL}">${esc(label)}</span>
-    <textarea name="${esc(name)}" rows="3" minlength="5" maxlength="${ORGANIZER_LIMITS.decisionNote}" required class="${INPUT}" placeholder="${esc(hint)}"></textarea>
+    <textarea name="${esc(name)}" rows="3" minlength="5" maxlength="${max}" required class="${INPUT}" placeholder="${esc(hint)}"></textarea>
     <span class="text-xs text-zinc-500">They’re emailed this.</span>
   </label>`;
 }
@@ -350,6 +360,8 @@ export function organizerBody(o: {
 
 // ─── Hosted tournaments ───────────────────────────────────────────────
 
+/** `showOrganizer`: every organizer's tournaments, with their names and a
+ *  tick box each; otherwise one organizer's own, on their page. */
 function tournamentsTable(
   rows: HostedTournamentRow[],
   showOrganizer: boolean,
@@ -360,9 +372,10 @@ function tournamentsTable(
   const body = rows
     .map(
       (t) => `<tr class="border-t border-zinc-800 hover:bg-zinc-900/60">
+      ${showOrganizer ? `<td class="px-4 py-3 align-top"><input type="checkbox" name="ids" value="${esc(t.id)}" aria-label="Tick ${esc(t.name)}" class="accent-indigo-500 w-4 h-4" /></td>` : ''}
       <td class="px-4 py-3">
         <a href="/admin/hosted-tournaments/${esc(t.id)}" class="font-semibold ${LINK}">${esc(t.name)}</a>
-        <div class="text-xs text-zinc-500 font-mono">${esc(t.code)} · ${t.isPublic ? 'Public' : 'Private'}</div>
+        <div class="text-xs text-zinc-500 font-mono">${esc(t.code)} · ${t.unpublished ? '<span class="text-amber-300">Unpublished</span>' : t.isPublic ? 'Public' : 'Private'}</div>
       </td>
       ${showOrganizer ? `<td class="px-4 py-3 text-sm"><a href="/admin/organizers/${esc(t.organizer.id)}" class="${LINK}">${esc(t.organizer.orgName)}</a></td>` : ''}
       <td class="px-4 py-3 text-sm whitespace-nowrap">${esc(rupees(paiseToRupees(t.capitalP)))}</td>
@@ -374,10 +387,20 @@ function tournamentsTable(
     .join('');
   return `<table class="w-full text-sm">
     <thead class="text-left text-xs uppercase tracking-wider text-zinc-500">
-      <tr><th class="px-4 py-3">Tournament</th>${showOrganizer ? '<th class="px-4 py-3">Organizer</th>' : ''}<th class="px-4 py-3">Capital</th><th class="px-4 py-3">When (IST)</th><th class="px-4 py-3">In it</th><th class="px-4 py-3">Status</th></tr>
+      <tr>${showOrganizer ? '<th class="px-4 py-3 w-8"><input type="checkbox" data-select-page aria-label="Tick every tournament on this page" class="accent-indigo-500 w-4 h-4" /></th>' : ''}<th class="px-4 py-3">Tournament</th>${showOrganizer ? '<th class="px-4 py-3">Organizer</th>' : ''}<th class="px-4 py-3">Capital</th><th class="px-4 py-3">When (IST)</th><th class="px-4 py-3">In it</th><th class="px-4 py-3">Status</th></tr>
     </thead>
     <tbody>${body}</tbody>
   </table>`;
+}
+
+/** The list's buttons: what can change depends on the tab. */
+function hostedButtons(filter: TournamentFilter): string {
+  const listing =
+    filter === 'unpublished'
+      ? `<button type="submit" name="do" value="publish" data-needs-ticks data-confirm="Put the {n} ticked tournament(s) back on the app's public list? Their organizers are emailed." class="${BTN_ROW} bg-emerald-500/15 text-emerald-200 border-emerald-500/40 hover:bg-emerald-500/25">↑ Publish ticked again</button>`
+      : `<button type="submit" name="do" value="unpublish" data-needs-ticks data-confirm="Take the {n} ticked tournament(s) off the app's public list? They carry on, and their join codes still work. The organizers are emailed." class="${BTN_ROW} bg-amber-500/15 text-amber-200 border-amber-500/40 hover:bg-amber-500/25">↓ Unpublish ticked</button>`;
+  return `${listing}
+    <button type="submit" name="do" value="delete" data-needs-ticks data-confirm="Delete the {n} ticked tournament(s) for good? Only those nobody joined are deleted, and the organizers are emailed." class="${BTN_ROW} bg-rose-500/20 text-rose-200 border-rose-500/40 hover:bg-rose-500/30">✕ Delete ticked</button>`;
 }
 
 export function hostedListBody(o: {
@@ -385,6 +408,7 @@ export function hostedListBody(o: {
   counts: Record<TournamentFilter, number>;
   filter: TournamentFilter;
   q: string;
+  history: AdminAuditLog[];
   notice: Notice | null;
 }): string {
   return `${notices(o.notice)}
@@ -396,13 +420,33 @@ export function hostedListBody(o: {
       { key: 'upcoming', label: 'Upcoming', count: o.counts.upcoming },
       { key: 'ended', label: 'Ended', count: o.counts.ended },
       { key: 'cancelled', label: 'Cancelled', count: o.counts.cancelled },
+      { key: 'empty', label: 'Nobody joined', count: o.counts.empty },
+      { key: 'unpublished', label: 'Unpublished', count: o.counts.unpublished },
       { key: 'all', label: 'All', count: o.counts.all },
     ],
     o.filter,
     o.q,
   )}
   ${searchBox('/admin/hosted-tournaments', o.filter, o.q, 'Search by name, join code or organizer')}
-  <div class="${CARD} overflow-hidden">${tournamentsTable(o.rows, true)}</div>`;
+  <form method="post" action="/admin/hosted-tournaments/bulk" id="hosted-bulk">
+    <input type="hidden" name="status" value="${esc(o.filter)}" />
+    <input type="hidden" name="q" value="${esc(o.q)}" />
+    ${
+      o.rows.length
+        ? `<div class="flex flex-wrap items-center gap-2 mb-3">
+      <span data-ticked class="text-xs text-zinc-400 mr-2">None ticked</span>
+      ${hostedButtons(o.filter)}
+      <input type="text" name="reason" maxlength="${ORGANIZER_LIMITS.listingNote}" placeholder="Why (optional, the organizers are told)" class="flex-1 min-w-[14rem] bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-indigo-500" />
+    </div>`
+        : ''
+    }
+    <div class="${CARD} overflow-hidden">${tournamentsTable(o.rows, true)}</div>
+  </form>
+  ${bulkScript('hosted-bulk')}
+  ${actionHistory(o.history, {
+    title: 'Recent actions on tournaments',
+    empty: 'Nothing has been unpublished, deleted or cancelled yet.',
+  })}`;
 }
 
 /** What OrganizerTournamentsService.adminDetail returns. */
@@ -421,6 +465,8 @@ export interface HostedDetail {
     rules: string;
     prizes: string | null;
     isPublic: boolean;
+    unpublishedAt: string | null;
+    unpublishedReason: string | null;
     capital: number;
     startsAt: string;
     endsAt: string;
@@ -463,6 +509,7 @@ function signedPct(n: number): string {
 
 export function hostedBody(o: {
   detail: HostedDetail;
+  history: AdminAuditLog[];
   notice: Notice | null;
 }): string {
   const { organizer: g, tournament: t, standings, counts } = o.detail;
@@ -480,6 +527,36 @@ export function hostedBody(o: {
       <button class="${BTN_DANGER}" type="submit">Cancel the tournament</button>
     </form>`
       : '';
+  const max = ORGANIZER_LIMITS.listingNote;
+  const listing = t.unpublishedAt
+    ? `<form method="post" action="${base}/publish" class="${CARD} p-5 space-y-3" data-confirm="Put this tournament back on the app's public list? The organizer is emailed.">
+      <div class="font-bold">Publish again</div>
+      <p class="text-sm text-zinc-400">The organizer’s own choice applies again: ${t.isPublic ? 'anyone can find it on the app’s public list.' : 'they’ve made it private, so it stays off the public list.'}</p>
+      <button class="${BTN_GOOD}" type="submit">↑ Publish again</button>
+    </form>`
+    : t.isPublic && t.phase !== 'cancelled'
+      ? `<form method="post" action="${base}/unpublish" class="${CARD} p-5 space-y-4" data-confirm="Take this tournament off the app's public list? The organizer is emailed why.">
+      <div class="font-bold">Unpublish</div>
+      <p class="text-sm text-zinc-400">It leaves the app’s public list and carries on for the people in it. Others can still join with its code. The organizer can’t list it again; you can.</p>
+      ${reasonField('reason', 'Why', 'e.g. The prizes need checking before it’s shown to everyone.', max)}
+      <button class="${BTN_WARN}" type="submit">↓ Unpublish</button>
+    </form>`
+      : '';
+  const joined = counts.active + counts.left + counts.removed;
+  const inIt =
+    counts.active === 1 ? '1 person has' : `${counts.active} people have`;
+  const remove =
+    t.phase === 'upcoming' || joined === 0
+      ? `<form method="post" action="${base}/delete" class="${CARD} p-5 space-y-4" data-confirm="Delete this tournament for good?${counts.active ? ` ${inIt} joined, and they're told why.` : ''} The organizer is emailed why. This can't be undone.">
+      <div class="font-bold">Delete</div>
+      <p class="text-sm text-zinc-400">${joined ? 'It hasn’t started, so nothing has been traded: it goes with everyone’s place in it.' : 'Nobody has joined it.'} This can’t be undone.</p>
+      ${reasonField('reason', 'Why', 'e.g. A test entry: nobody was ever meant to join.', max)}
+      <button class="${BTN_DANGER}" type="submit">✕ Delete the tournament</button>
+    </form>`
+      : '';
+  const unpublished = t.unpublishedAt
+    ? `<div class="text-sm px-4 py-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200 mt-4">Taken off the public list on ${esc(when(t.unpublishedAt))} IST${t.unpublishedReason ? `: ${esc(t.unpublishedReason)}` : '.'}</div>`
+    : '';
   const cancelled =
     t.phase === 'cancelled'
       ? `<div class="text-sm px-4 py-3 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-200 mt-4">Cancelled ${esc(when(t.cancelledAt))} IST: ${esc(t.cancelReason ?? '')}</div>`
@@ -522,10 +599,10 @@ export function hostedBody(o: {
           </div>
           ${phasePill(t.phase)}
         </div>
-        ${cancelled}
+        ${cancelled}${unpublished}
         <div class="grid sm:grid-cols-3 gap-5 mt-6">
           ${fact('Join code', `<span class="font-mono">${esc(t.code)}</span>`)}
-          ${fact('Listed', t.isPublic ? 'Public (anyone can join)' : 'Private (code only)')}
+          ${fact('Listed', t.unpublishedAt ? 'Unpublished (code only)' : t.isPublic ? 'Public (anyone can join)' : 'Private (code only)')}
           ${fact('Capital each', esc(rupees(t.capital)))}
           ${fact('Starts', `${esc(when(t.startsAt))} IST`)}
           ${fact('Ends', `${esc(when(t.endsAt))} IST`)}
@@ -554,7 +631,9 @@ export function hostedBody(o: {
       </div>
     </div>
     <div class="space-y-6">
+      ${listing}
       ${cancel}
+      ${remove}
       <div class="${CARD} p-5 text-sm text-zinc-400 space-y-2">
         <div class="font-bold text-zinc-200">Organizer</div>
         <div>${esc(g.orgName)}</div>
@@ -562,5 +641,9 @@ export function hostedBody(o: {
       </div>
     </div>
   </div>
+  ${actionHistory(o.history, {
+    title: 'What admins did to this tournament',
+    empty: 'Nothing yet.',
+  })}
   ${PAGE_SCRIPT}`;
 }
