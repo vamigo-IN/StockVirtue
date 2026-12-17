@@ -17,8 +17,12 @@ type FeedKey = keyof typeof FEEDS;
 
 const RECENT_LISTING_DAYS = 60;
 const LISTING_SOON_DAYS = 20;
-const MAX_RECENT = 40;
-const EQUITY_TYPES = new Set(['EQ', 'BE', 'SME']);
+/// A busy 60 days has about 50 listings (mainboard and SME together).
+const MAX_RECENT = 100;
+/// Share issues in the past-issues feed: "Equity" (mainboard) and "SME", plus
+/// the series codes NSE's other feeds use. Its other types are DEBT, InvIT
+/// and REIT.
+const SHARE_TYPES = new Set(['EQUITY', 'EQ', 'BE', 'SME']);
 
 export type IpoSegment = 'MAINBOARD' | 'SME';
 
@@ -117,6 +121,11 @@ function str(raw: unknown): string {
   return typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '';
 }
 
+/// An open or upcoming issue of bonds (NCDs), not of shares.
+function isDebtIssue(r: Record<string, unknown>): boolean {
+  return [r.series, r.segment].some((v) => str(v).toUpperCase() === 'DEBT');
+}
+
 /// "Kotak Mahindra Bank Limited" → "Kotak Mahindra Bank".
 function cleanName(raw: unknown): string {
   return str(raw)
@@ -193,7 +202,7 @@ export class IpoService {
     for (const row of [...(upcoming ?? []), ...(current ?? [])]) {
       const r = row as Record<string, unknown>;
       const symbol = str(r.symbol).toUpperCase();
-      if (!symbol || seen.has(symbol)) continue;
+      if (!symbol || seen.has(symbol) || isDebtIssue(r)) continue;
       seen.add(symbol);
       const [low, high] = priceBand(r.issuePrice);
       const issue: IpoIssue = {
@@ -222,7 +231,7 @@ export class IpoService {
     for (const row of past ?? []) {
       const r = row as Record<string, unknown>;
       const type = str(r.securityType).toUpperCase();
-      if (!EQUITY_TYPES.has(type)) continue; // skip debt / NCD issues
+      if (!SHARE_TYPES.has(type)) continue; // skip debt / NCD issues
       const symbol = str(r.symbol).toUpperCase();
       if (!symbol || seen.has(symbol)) continue;
       const listingDate = isoDate(r.listingDate);
@@ -246,11 +255,31 @@ export class IpoService {
         }
         continue;
       }
-      if (listingDate >= listedCutoff) recent.push({ r, listingDate });
+      if (listingDate < listedCutoff) continue;
+      if (this.isOtherSecurity(symbol)) continue;
+      recent.push({ r, listingDate });
     }
     recent.sort((a, b) => b.listingDate.localeCompare(a.listingDate));
     board.recentlyListed = await this.enrichListed(recent.slice(0, MAX_RECENT));
     return board;
+  }
+
+  /// The shares listed under an issue's symbol (EQ, BE, BZ, SM or ST), never
+  /// a bond or partly paid shares.
+  private sharesFor(symbol: string): Instrument | null {
+    return this.scripMaster.sharesOf('NSE', symbol)[0] ?? null;
+  }
+
+  /// True when the symbol is listed, but not as ordinary shares. NSE rewrites
+  /// a company's old share issue when it lists something new: in Nov 2026
+  /// Mangalam Global's 2019 IPO (MGEL) took the symbol and listing date of
+  /// its bond 11MGEL29, still typed "SME", so the type can't tell them apart.
+  /// A symbol that isn't in the list yet is a listing still to load, not this.
+  private isOtherSecurity(symbol: string): boolean {
+    return (
+      this.sharesFor(symbol) === null &&
+      this.scripMaster.getEquity(symbol, 'NSE') !== null
+    );
   }
 
   private async enrichListed(
@@ -258,10 +287,7 @@ export class IpoService {
   ): Promise<ListedIpo[]> {
     const resolved = rows.map(({ r, listingDate }) => {
       const symbol = str(r.symbol).toUpperCase();
-      const inst: Instrument | null = this.scripMaster.isReady()
-        ? this.scripMaster.getEquity(symbol, 'NSE')
-        : null;
-      return { r, listingDate, symbol, inst };
+      return { r, listingDate, symbol, inst: this.sharesFor(symbol) };
     });
     const tokens = resolved
       .map((x) => x.inst?.token)
