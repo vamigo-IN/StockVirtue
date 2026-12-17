@@ -692,6 +692,23 @@ export const bulkScript = (formId: string) => `<script>
 })();
 </script>`;
 
+/**
+ * A page's small behaviours (main.ts stamps the nonce on it): a form's
+ * data-confirm asks before it's sent, and a click in a data-select-on-click
+ * box selects all of it. No inline handlers (onsubmit=, onclick=): the admin
+ * pages' CSP ignores them. Once per page, or a form asks twice.
+ */
+const PAGE_SCRIPT = `<script>
+(function(){
+  document.querySelectorAll('form[data-confirm]').forEach(function(f){
+    f.addEventListener('submit',function(e){ if(!confirm(f.getAttribute('data-confirm'))) e.preventDefault(); });
+  });
+  document.querySelectorAll('input[data-select-on-click]').forEach(function(i){
+    i.addEventListener('click',function(){ i.select(); });
+  });
+})();
+</script>`;
+
 export function usersBody(list: {
   stage: StageFilter;
   q: string;
@@ -982,7 +999,7 @@ export function userDetailBody(u: NonNullable<UserDetailLike>): string {
     ? `<form method="post" action="/admin/users/${esc(u.id)}/unblock" class="inline">
         <button class="text-xs px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 font-bold">↑ Unblock</button>
       </form>`
-    : `<form method="post" action="/admin/users/${esc(u.id)}/block" class="inline" onsubmit="return confirm('Block this user? They will be signed out and unable to log back in until you unblock them.');">
+    : `<form method="post" action="/admin/users/${esc(u.id)}/block" class="inline" data-confirm="Block this user? They will be signed out and unable to log back in until you unblock them.">
         <button class="text-xs px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 font-bold">↓ Block account</button>
       </form>`;
   return `
@@ -1044,6 +1061,7 @@ export function userDetailBody(u: NonNullable<UserDetailLike>): string {
         <tbody>${orderRows || `<tr><td colspan="6" class="px-3 py-8 text-center text-zinc-500">No orders.</td></tr>`}</tbody>
       </table>
     </section>
+    ${PAGE_SCRIPT}
   `;
 }
 
@@ -1248,6 +1266,7 @@ export function settingsBody(opts: {
         ${killSwitchRow(opts.tradingHalted)}
       </div>
     </div>
+    ${PAGE_SCRIPT}
   `;
 }
 
@@ -1260,7 +1279,7 @@ function killSwitchRow(flag: { key: string; enabled: boolean }): string {
     : `<span class="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 font-bold tracking-wider">LIVE</span>`;
   const confirm = halted
     ? ''
-    : `onsubmit="return confirm('Halt ALL order placement across the app right now?');"`;
+    : `data-confirm="Halt ALL order placement across the app right now?"`;
   return `<div class="flex items-center gap-3 py-3.5">
     <div class="min-w-0">
       <div class="font-medium text-sm flex items-center gap-2">Order placement ${badge}</div>
@@ -1325,7 +1344,7 @@ export function notificationsBody(opts: {
       <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
         <h2 class="font-bold mb-1">Send a push notification</h2>
         <p class="text-xs text-zinc-500 mb-5">Delivers instantly to open apps over the realtime socket, stores a copy in each recipient's in-app inbox, and pushes via FCM for background delivery.</p>
-        <form method="post" action="/admin/notifications/send" class="space-y-4" onsubmit="return confirm('Send this notification now?');">
+        <form method="post" action="/admin/notifications/send" class="space-y-4" data-confirm="Send this notification now?">
           <div>
             <label class="${label}">Audience</label>
             <select name="audience" class="${input}">
@@ -1349,6 +1368,7 @@ export function notificationsBody(opts: {
         </form>
       </div>
     </div>
+    ${PAGE_SCRIPT}
   `;
 }
 
@@ -2338,7 +2358,7 @@ export function adsBody(o: AdsPageOpts): string {
       </div>
       <div class="mt-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
         <div class="text-[11px] uppercase tracking-widest text-zinc-500 font-semibold mb-1">Server-side verification callback URL</div>
-        <input readonly value="${esc(o.ssvUrl)}" onclick="this.select()" class="${INPUT} font-mono text-xs" />
+        <input readonly value="${esc(o.ssvUrl)}" data-select-on-click class="${INPUT} font-mono text-xs" />
         <p class="text-xs text-zinc-500 mt-2">In AdMob: Apps › StockVirtue › Ad units › your rewarded unit › Advanced settings › Server-side verification. Paste the URL, verify it, save, then pick “AdMob server-side verification” above.</p>
         <div class="mt-3">Last callback: ${lastLine}</div>
         <div class="text-xs text-zinc-500 mt-2">Last 24 hours: ${o.tickets.issued} ads started · ${o.tickets.verified} confirmed by AdMob · ${o.tickets.paid} rewards paid.</div>
@@ -2360,5 +2380,6 @@ export function adsBody(o: AdsPageOpts): string {
       <button type="submit" class="bg-indigo-500 hover:bg-indigo-400 transition text-white font-bold text-sm px-5 py-2.5 rounded-lg">Save ad settings</button>
       <span class="text-xs text-zinc-500">Saved settings reach phones within a few minutes.</span>
     </div>
-  </form>`;
+  </form>
+  ${PAGE_SCRIPT}`;
 }
