@@ -1,8 +1,19 @@
 package com.vamigo.stockvirtue
 
+import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import androidx.activity.enableEdgeToEdge
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.UpdateAvailability
 import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
 
 // Edge to edge on every Android version. From Android 15 an app targeting
 // SDK 35+ is drawn edge to edge anyway; enableEdgeToEdge() (what Play asks
@@ -15,8 +26,99 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 // (a FragmentActivity) rather than FlutterActivity. proguard-rules.pro keeps
 // the call from being inlined by R8: Play looks for it in the release build.
 class MainActivity : FlutterFragmentActivity() {
+    private val updates by lazy { AppUpdateManagerFactory.create(applicationContext) }
+
+    private var exiting = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        alive++
+    }
+
+    // After Exit the process goes too. Android keeps it otherwise, for a
+    // quick return, with the ads SDK's work going on inside. Not when the app
+    // was opened again meanwhile: that screen runs in the same process.
+    override fun onDestroy() {
+        super.onDestroy()
+        alive--
+        if (!exiting) return
+        Handler(Looper.getMainLooper()).post {
+            if (alive == 0) Process.killProcess(Process.myPid())
+        }
+    }
+
+    private companion object {
+        // How many of this screen the process holds.
+        var alive = 0
+    }
+
+    // What lib/core/app_native.dart asks for.
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stockvirtue/app")
+            .setMethodCallHandler(::onAppCall)
+    }
+
+    private fun onAppCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "close" -> {
+                exiting = true
+                result.success(true)
+                finishAndRemoveTask()
+            }
+            "version" -> result.success(
+                packageManager.getPackageInfo(packageName, 0).versionName
+            )
+            "findUpdate" -> findUpdate(result)
+            "startUpdate" -> startUpdate(result)
+            else -> result.notImplemented()
+        }
+    }
+
+    // Google Play's own answer for this phone and account, so staged
+    // rollouts and phones a version doesn't support come out right.
+    private fun findUpdate(result: MethodChannel.Result) {
+        updates.appUpdateInfo
+            .addOnSuccessListener { info ->
+                val state = info.updateAvailability()
+                val started =
+                    state == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
+                val found = started || state == UpdateAvailability.UPDATE_AVAILABLE
+                result.success(
+                    if (found) {
+                        mapOf("build" to info.availableVersionCode(), "started" to started)
+                    } else {
+                        null
+                    }
+                )
+            }
+            // Not installed from Play, no Play Store, or no network.
+            .addOnFailureListener { result.success(null) }
+    }
+
+    // Play's full-screen update. An answer is asked for again: each one can
+    // start an update only once.
+    private fun startUpdate(result: MethodChannel.Result) {
+        updates.appUpdateInfo
+            .addOnSuccessListener { info ->
+                if (!info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE)) {
+                    result.success(false)
+                    return@addOnSuccessListener
+                }
+                updates.startUpdateFlow(
+                    info,
+                    this,
+                    AppUpdateOptions.defaultOptions(AppUpdateType.IMMEDIATE),
+                )
+                    // "No thanks" (cancelled) is an answer, not a failure.
+                    .addOnSuccessListener { code ->
+                        result.success(
+                            code == Activity.RESULT_OK || code == Activity.RESULT_CANCELED
+                        )
+                    }
+                    .addOnFailureListener { result.success(false) }
+            }
+            .addOnFailureListener { result.success(false) }
     }
 }

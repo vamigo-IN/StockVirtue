@@ -355,7 +355,11 @@ class _TournamentsTab extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: [
-          HostedTournamentsSection(onJoinWithCode: onJoinWithCode),
+          // The notifier has the rooms' boxes painted where this pushes
+          // them when it arrives after them.
+          SizeChangedLayoutNotifier(
+            child: HostedTournamentsSection(onJoinWithCode: onJoinWithCode),
+          ),
           const SizedBox(height: 28),
           const Text(
             'Room tournaments',

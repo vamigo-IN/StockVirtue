@@ -57,15 +57,20 @@ class RecentlyViewedCarousel extends ConsumerWidget {
             ),
             SizedBox(
               height: 118,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                scrollDirection: Axis.horizontal,
-                itemCount: entries.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 10),
-                itemBuilder: (_, i) => _RecentCard(
-                  key: ValueKey(entries[i].key),
-                  entry: entries[i],
-                  quote: quotes[entries[i].key],
+              // The cards are drawn (Ink) on this, not on the page, where
+              // their boxes stayed behind when a section above arrived.
+              child: Material(
+                type: MaterialType.transparency,
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: entries.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 10),
+                  itemBuilder: (_, i) => _RecentCard(
+                    key: ValueKey(entries[i].key),
+                    entry: entries[i],
+                    quote: quotes[entries[i].key],
+                  ),
                 ),
               ),
             ),

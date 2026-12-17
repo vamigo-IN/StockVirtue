@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../data/models/portfolio.dart';
 import '../../../data/models/user.dart';
 import '../../../core/design/tokens.dart';
+import '../../../widgets/page_slivers.dart';
 import '../../../widgets/ui/market_widgets.dart';
 import '../../academy/learn_repository.dart';
 import '../../academy/screens/academy_screen.dart';
@@ -22,6 +23,7 @@ import '../../portfolio/portfolio_providers.dart';
 import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
 import '../../tournaments/tournaments_repository.dart';
+import '../../update/widgets/update_widgets.dart';
 import '../home_providers.dart';
 import '../recently_viewed_storage.dart';
 import '../widgets/home_app_bar.dart';
@@ -143,14 +145,20 @@ class _HomeTabState extends ConsumerState<HomeTab> {
         child: ListView(
           padding: const EdgeInsets.only(bottom: AppSpace.xxl),
           physics: const AlwaysScrollableScrollPhysics(),
+          // Kept sections stay built when they scroll off. Built anew on the
+          // way back, the banners came in with no height and grew (a jump),
+          // the movers forgot the tab picked, and the news was asked for
+          // again without the pages loaded since.
           children: [
             // Markets at a glance, right under the search bar.
             HomeAppBar(user: widget.user, bottom: const IndicesStrip()),
+            // The Update button, while Google Play has a newer version.
+            const UpdateCard(),
             // Public announcements and the current bonus quiz, under the
             // indices (nothing when there are none).
-            const HomeBanners(),
+            const KeptSection(child: HomeBanners()),
             const SizedBox(height: AppSpace.md),
-            const PortfolioHeroCard(),
+            const KeptSection(child: PortfolioHeroCard()),
             const SizedBox(height: AppSpace.xs),
             const MarketStatusCard(),
             const SizedBox(height: AppSpace.md),
@@ -168,11 +176,11 @@ class _HomeTabState extends ConsumerState<HomeTab> {
               title: 'Top movers',
               subtitle: 'Biggest moves on NSE today',
             ),
-            const TopMoversSection(),
+            const KeptSection(child: TopMoversSection()),
             const IpoHomeSection(),
             const BookmarksRail(),
             const RecentlyViewedCarousel(),
-            const NewsSection(),
+            const KeptSection(child: NewsSection()),
             const SizedBox(height: AppSpace.lg),
             const _LearnCard(),
           ],

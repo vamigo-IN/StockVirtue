@@ -105,4 +105,9 @@ flutter {
 dependencies {
     // Backports java.time etc. for flutter_local_notifications on older APIs.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Google Play's in-app updates: the Update button (MainActivity.kt).
+    implementation("com.google.android.play:app-update:2.1.0")
+    // The ads SDK brings this version already. Named here because
+    // MainApplication.kt is built on it: without it the app can't start.
+    implementation("androidx.work:work-runtime:2.7.0")
 }

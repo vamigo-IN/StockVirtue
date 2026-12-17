@@ -9,6 +9,15 @@ import '../screens/symbol_detail_screen.dart';
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
 
+/// The peers shown for [symbol].
+List<String> _peersOf(String symbol) =>
+    similarStocksFor(symbol).take(8).toList();
+
+/// Asks again for the prices of [symbol]'s peers (pull to refresh); nothing
+/// when they haven't been shown.
+void refreshSimilarStocks(WidgetRef ref, String symbol) =>
+    ref.invalidate(_similarStocksProvider(_PeersArgs(_peersOf(symbol))));
+
 /// "Similar stocks" section — peers in the same sector. Hidden when no peer
 /// data is available. Fetches batched quotes once so each card can show the
 /// current LTP + day %.
@@ -20,7 +29,7 @@ class SimilarStocks extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final info = companyInfoFor(symbol);
     if (info == null) return const SizedBox.shrink();
-    final peers = similarStocksFor(symbol).take(8).toList();
+    final peers = _peersOf(symbol);
     if (peers.isEmpty) return const SizedBox.shrink();
 
     final quotesAsync = ref.watch(_similarStocksProvider(_PeersArgs(peers)));

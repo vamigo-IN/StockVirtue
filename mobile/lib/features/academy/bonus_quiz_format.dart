@@ -1,7 +1,6 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/app_front.dart';
 import '../../core/money_format.dart';
 
 /// ₹1,00,000
@@ -89,7 +88,7 @@ class ServerCountdown extends StatefulWidget {
 }
 
 class _ServerCountdownState extends State<ServerCountdown> {
-  Timer? _timer;
+  FrontTimer? _timer;
   bool _done = false;
 
   Duration get _left =>
@@ -98,7 +97,7 @@ class _ServerCountdownState extends State<ServerCountdown> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _timer = FrontTimer(const Duration(seconds: 1), _tick);
     WidgetsBinding.instance.addPostFrameCallback((_) => _check());
   }
 

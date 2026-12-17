@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/app_front.dart';
 import '../../../core/design/tokens.dart';
 import '../../../core/money_format.dart';
 import '../../../data/models/tournament.dart';
@@ -234,8 +235,8 @@ class BannerSlide {
 /// dots show where you are, and every [interval] the next slides in by
 /// itself; not while a finger is on them, not while they're scrolled out of
 /// view (so what you're reading lower down never moves), not while Home is
-/// out of sight, and never for people who turn animations off. When one
-/// goes (closed), the next takes its place.
+/// out of sight or the app is, and never for people who turn animations
+/// off. When one goes (closed), the next takes its place.
 class BannerCarousel extends StatefulWidget {
   const BannerCarousel({
     super.key,
@@ -262,6 +263,14 @@ class _BannerCarouselState extends State<BannerCarousel> {
 
   /// Each banner's own height, by id, as last laid out.
   final _heights = <String, double>{};
+
+  late final AppLifecycleListener _front;
+
+  @override
+  void initState() {
+    super.initState();
+    _front = watchAppFront((_) => _schedule());
+  }
 
   @override
   void didChangeDependencies() {
@@ -292,6 +301,7 @@ class _BannerCarouselState extends State<BannerCarousel> {
 
   @override
   void dispose() {
+    _front.dispose();
     _timer?.cancel();
     _controller.dispose();
     super.dispose();
@@ -300,7 +310,7 @@ class _BannerCarouselState extends State<BannerCarousel> {
   void _schedule() {
     _timer?.cancel();
     _timer = null;
-    if (widget.slides.length < 2 || _held) return;
+    if (widget.slides.length < 2 || _held || !appInFront) return;
     if (MediaQuery.disableAnimationsOf(context)) return;
     _timer = Timer(widget.interval, _advance);
   }

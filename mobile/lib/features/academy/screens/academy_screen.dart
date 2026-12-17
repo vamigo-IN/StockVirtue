@@ -149,7 +149,9 @@ class _AcademyScreenState extends ConsumerState<AcademyScreen> {
             _BonusNote(amount: bonuses.offer),
           ],
           const SizedBox(height: 22),
-          const BonusQuizzesSection(),
+          // It arrives after the lessons: the notifier has their boxes
+          // painted where it pushes them.
+          const SizeChangedLayoutNotifier(child: BonusQuizzesSection()),
           if (catalog == null)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),

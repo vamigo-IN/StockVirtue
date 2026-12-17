@@ -28,14 +28,31 @@
     public static void enable*(...);
 }
 
+# Play's "Your app uses deprecated APIs or parameters for edge-to-edge":
+# enableEdgeToEdge() itself, and Flutter, colour the two bars through these
+# calls, which Android 15 ignores and Play warns about. Here both bars are
+# always clear and the themes say so (res/values*/styles.xml; Android 7 gets
+# a veil, see values/colors.xml), so R8 takes the calls out. A screen that
+# ever needs a coloured bar draws its own colour behind the clear one, as
+# Android 15 asks.
+-assumenosideeffects class android.view.Window {
+    public void setStatusBarColor(int);
+    public void setNavigationBarColor(int);
+}
+
 # The ads SDK (play-services-ads-api) brings WorkManager 2.7.0 and Room
 # 2.2.5, which create two kinds of class by reflection through their
 # no-argument constructor: Room's generated database (WorkDatabase_Impl,
-# at every launch) and WorkManager's input mergers (for every background
-# job). Their own rules keep those classes but not the constructors, and
-# R8's full mode (AGP's default) keeps no constructor it isn't told to.
-# Without these two rules the release app crashed at launch (8 Dec 2026:
-# "Failed to create an instance of androidx.work.impl.WorkDatabase").
+# when WorkManager starts) and WorkManager's input mergers (for every
+# background job). Their own rules keep those classes but not the
+# constructors, and R8's full mode (AGP's default) keeps no constructor it
+# isn't told to. Without these two rules the release app crashed at launch
+# (8 Dec 2026: "Failed to create an instance of
+# androidx.work.impl.WorkDatabase"). Now that WorkManager starts only when
+# needed (MainApplication.kt), opening the app no longer shows such a fault.
+# To check a release build, make it start and run a job:
+#   adb shell am broadcast -a androidx.work.diagnostics.REQUEST_DIAGNOSTICS \
+#     -p com.vamigo.stockvirtue
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep class * extends androidx.work.InputMerger { public <init>(); }
 

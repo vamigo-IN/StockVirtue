@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
@@ -13,7 +15,7 @@ class TickSubscription {
 }
 
 /// Returns a currently-valid access token (refreshing it first if needed).
-/// Null when the user can no longer be authenticated.
+/// Null when there is none to give now.
 typedef AccessTokenProvider = Future<String?> Function();
 
 class TicksService {
@@ -30,8 +32,6 @@ class TicksService {
   // broadcasts) delivered over the same authenticated socket.
   final _notifications =
       StreamController<Map<String, dynamic>>.broadcast();
-  AccessTokenProvider? _tokenProvider;
-  bool _refreshingAuth = false;
 
   // Client-side refcount of every desired subscription, keyed by
   // "exchange:symbol". Two jobs:
@@ -44,6 +44,18 @@ class TicksService {
   final Map<String, int> _refs = {};
   final Map<String, TickSubscription> _subByKey = {};
 
+  /// Counts the sign-ins asked for: only the newest one's token is sent.
+  int _signIns = 0;
+
+  /// Waits to connect again after the server turned the connection away.
+  Timer? _reconnect;
+  int _refusals = 0;
+  DateTime? _connectedAt;
+
+  /// Waits to subscribe again after the server couldn't take it yet.
+  Timer? _resubscribe;
+  int _notYet = 0;
+
   Stream<Tick> get ticks => _ticks.stream;
   Stream<bool> get connectionState => _connectionState.stream;
   Stream<Map<String, dynamic>> get notifications => _notifications.stream;
@@ -51,28 +63,36 @@ class TicksService {
 
   String _keyOf(TickSubscription s) => '${s.exchange}:${s.symbol}';
 
-  void connect(
-    String apiBaseUrl,
-    String accessToken, {
-    AccessTokenProvider? tokenProvider,
-  }) {
-    if (_socket?.connected ?? false) return;
-    _tokenProvider = tokenProvider;
+  /// Opens the connection, unless there is one. From then on it looks after
+  /// itself (a dropped one comes back by itself) until [suspend] or
+  /// [disconnect]. [token] is asked each time it connects: a connection
+  /// outlives the 15-minute token it began with, and one that came back
+  /// with that old token was refused, so prices stood still until the app
+  /// was restarted.
+  void connect(String apiBaseUrl, AccessTokenProvider token) {
+    if (_socket != null) return;
     final origin = apiBaseUrl.replaceFirst(RegExp(r'/api/?$'), '');
 
-    _socket = io.io(
+    late final io.Socket socket;
+    socket = io.io(
       origin,
       io.OptionBuilder()
           .setTransports(['websocket'])
-          .setAuth({'token': accessToken})
+          .setAuthFn((send) => unawaited(_signIn(socket, token, send)))
+          // Its own connection every time. The library otherwise hands back
+          // the last one, with the token it was made with: after signing
+          // out and in as someone else, the first person's.
+          .enableForceNew()
           .disableAutoConnect()
           .enableReconnection()
           .setReconnectionDelay(1000)
           .build(),
     );
+    _socket = socket;
 
-    _socket!
+    socket
       ..on('connect', (_) {
+        _connectedAt = DateTime.now();
         _connectionState.add(true);
         // Replay every desired subscription. Fires on the first connect AND
         // on every silent auto-reconnect — the server starts each socket with
@@ -82,13 +102,12 @@ class TicksService {
       })
       ..on('disconnect', (reason) {
         _connectionState.add(false);
+        // A lost network comes back by itself; being turned away by the
+        // server doesn't.
+        if (reason == 'io server disconnect') _connectLater(socket);
       })
       ..on('connect_error', (err) {
         if (kDebugMode) debugPrint('[TicksService] connect_error $err');
-        // A reconnect typically fails because the access token expired while
-        // the socket sat idle. Refresh it and update the handshake so the
-        // next auto-retry (reconnection is enabled) authenticates cleanly.
-        _refreshAuthToken();
       })
       ..on('tick', (data) {
         if (data is Map) {
@@ -105,6 +124,47 @@ class TicksService {
         }
       })
       ..connect();
+  }
+
+  /// Signs the connection in: runs every time it opens.
+  Future<void> _signIn(
+    io.Socket socket,
+    AccessTokenProvider token,
+    void Function(Map auth) send,
+  ) async {
+    final turn = ++_signIns;
+    String? value;
+    try {
+      value = await token();
+    } catch (_) {}
+    // Closed, or dropped and opened again, while the token was on its way.
+    if (turn != _signIns || !identical(socket, _socket)) return;
+    if (socket.io.readyState != 'open') return;
+    if (value != null) {
+      send({'token': value});
+    } else {
+      socket.disconnect();
+      _connectLater(socket);
+    }
+  }
+
+  /// Tries again after the server turned the connection away (an account
+  /// that's blocked or has a privacy notice to accept, or a token it doesn't
+  /// know), or there was no token to give: in 5 seconds, then less and less
+  /// often, up to every 5 minutes.
+  void _connectLater(io.Socket socket) {
+    if (!identical(socket, _socket)) return;
+    final since = _connectedAt;
+    if (since != null &&
+        DateTime.now().difference(since) > const Duration(minutes: 1)) {
+      _refusals = 0; // It had been working.
+    }
+    final wait = Duration(seconds: math.min(300, 5 << _refusals));
+    _refusals = math.min(_refusals + 1, 6);
+    _reconnect?.cancel();
+    _reconnect = Timer(wait, () {
+      if (identical(socket, _socket)) socket.connect();
+    });
   }
 
   void subscribe(List<TickSubscription> symbols) {
@@ -143,48 +203,61 @@ class TicksService {
 
   void _resubscribeAll() => _send('subscribe', _subByKey.values.toList());
 
-  /// [event] for [symbols], [maxPerMessage] at a time.
+  /// [event] for [symbols], [maxPerMessage] at a time. While there's no
+  /// connection there's nobody to tell: connecting asks for everything that
+  /// is wanted by then.
   void _send(String event, List<TickSubscription> symbols) {
     final socket = _socket;
-    if (socket == null) return;
+    if (socket == null || !socket.connected) return;
     for (var i = 0; i < symbols.length; i += maxPerMessage) {
       final part = symbols.skip(i).take(maxPerMessage);
       socket.emitWithAck(
         event,
         {'symbols': part.map((s) => s.toJson()).toList()},
-        ack: (_) {},
+        ack: ([dynamic answer]) {
+          if (event == 'subscribe') _onAnswer(socket, answer);
+        },
       );
     }
   }
 
-  Future<void> _refreshAuthToken() async {
-    final provider = _tokenProvider;
-    if (provider == null || _refreshingAuth) return;
-    _refreshingAuth = true;
-    try {
-      final token = await provider();
-      if (token != null) {
-        // Update the handshake payload in place; the socket.io client reads
-        // `auth` afresh on each (re)connection attempt.
-        _socket?.auth = {'token': token};
-      }
-    } catch (_) {
-      // Best-effort — keep retrying with the existing token meanwhile.
-    } finally {
-      _refreshingAuth = false;
+  /// The server refuses a subscribe whole while it's still checking who this
+  /// is, or still loading its list of instruments after a restart. Unasked
+  /// again, those symbols stood still until the next reconnect.
+  void _onAnswer(io.Socket socket, dynamic answer) {
+    if (!identical(socket, _socket)) return;
+    if (answer is! Map || answer['ok'] != false) {
+      _notYet = 0;
+      return;
     }
+    if (_resubscribe?.isActive ?? false) return;
+    final wait = Duration(seconds: math.min(60, 1 << _notYet));
+    _notYet = math.min(_notYet + 1, 6);
+    // What it already has, the server skips.
+    _resubscribe = Timer(wait, _resubscribeAll);
   }
 
-  void disconnect() {
-    _socket?.disconnect();
-    _socket?.dispose();
+  /// Closes the connection and keeps what the screens want: the next
+  /// [connect] asks for it all again. For an app that's off the screen.
+  void suspend() {
+    _reconnect?.cancel();
+    _resubscribe?.cancel();
+    _refusals = 0;
+    _notYet = 0;
+    _connectedAt = null;
+    final socket = _socket;
+    if (socket == null) return;
     _socket = null;
-    // Explicit teardown (logout) — drop the desired set so a later login
-    // doesn't replay a previous user's subscriptions. Transient auto-reconnects
-    // never reach here, so they correctly keep + replay the set.
+    socket.dispose();
+    _connectionState.add(false);
+  }
+
+  /// Closes the connection for good (signed out): the next person's must
+  /// not replay this one's subscriptions.
+  void disconnect() {
+    suspend();
     _refs.clear();
     _subByKey.clear();
-    _connectionState.add(false);
   }
 
   void dispose() {

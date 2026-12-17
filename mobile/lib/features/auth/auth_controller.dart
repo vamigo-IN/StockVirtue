@@ -97,6 +97,18 @@ class SignUpConsentNeeded implements Exception {
       'create your account.';
 }
 
+/// The saved sign-in couldn't be checked: no internet, or a server in
+/// trouble. The person is still signed in; the app's first screen shows the
+/// [cause] and tries again.
+class SignInUnchecked implements Exception {
+  const SignInUnchecked(this.cause);
+
+  final Object cause;
+
+  @override
+  String toString() => 'The saved sign-in could not be checked: $cause';
+}
+
 /// The method of the sign-in held for the agreement (see
 /// [SignUpConsentNeeded]), or null. The phone screens listen: Android can
 /// finish a phone sign-in by itself (it reads the SMS), with no screen
@@ -221,11 +233,14 @@ class AuthController extends AsyncNotifier<AppUser?> {
       final user = await ref.read(authRepositoryProvider).me();
       Analytics.instance.setCollection(user.analyticsConsent);
       return user;
-    } catch (_) {
-      // Either expired or invalid. The Dio interceptor will already have
-      // attempted a refresh + retry on 401, so if we land here we are out.
-      await storage.clear();
-      return null;
+    } catch (e) {
+      // Only the server ends a session, with a 401 (the API client has tried
+      // a new token by now). Any other failure says nothing about it.
+      if (e is DioException && e.response?.statusCode == 401) {
+        await storage.clear();
+        return null;
+      }
+      throw SignInUnchecked(e);
     }
   }
 
@@ -706,8 +721,12 @@ Future<void> _ensureGoogleInitialized() {
   }();
 }
 
-final authControllerProvider =
-    AsyncNotifierProvider<AuthController, AppUser?>(AuthController.new);
+final authControllerProvider = AsyncNotifierProvider<AuthController, AppUser?>(
+  AuthController.new,
+  // The first screen tries again itself (app.dart). Riverpod's own retries
+  // would keep the splash up for half a minute before saying why.
+  retry: (_, _) => null,
+);
 
 /// Someone is using the app: signed in, and past the privacy notice. The
 /// sign-in and notice screens show no market data, so the app-wide loaders

@@ -17,20 +17,13 @@ import 'news_tiles.dart';
 /// backend) it shows the headline feed as before. On the home tab it pages
 /// 10 at a time with "Load more"; on a symbol screen it shows stories tagged
 /// with that company, else headlines mentioning it, and hides itself when
-/// there are none. An index's screen shows the home tab's list.
+/// there are none. An index's screen shows the home tab's list
+/// ([MarketsNewsSliver]).
 class NewsSection extends ConsumerWidget {
-  const NewsSection({super.key, this.symbol}) : _onIndex = false;
-
-  /// For an index's screen: all the news, as on the home tab. Stories are
-  /// tagged with companies, never with an index, so there are none "on
-  /// NIFTY" to ask for. Without the home tab's ad: the screen has its own.
-  const NewsSection.forIndex({super.key})
-      : symbol = null,
-        _onIndex = true;
+  const NewsSection({super.key, this.symbol});
 
   /// When set, only news about this NSE symbol.
   final String? symbol;
-  final bool _onIndex;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -58,68 +51,142 @@ class NewsSection extends ConsumerWidget {
           );
     }
 
+    const headerPadding = EdgeInsets.fromLTRB(16, 20, 8, 10);
+    return ref.watch(marketsNewsProvider).when(
+          loading: () => const _NewsShell(
+            headerPadding: headerPadding,
+            child: _LoadingRow(),
+          ),
+          error: (_, _) => const _Unavailable(headerPadding: headerPadding),
+          data: (feed) => feed.isEmpty
+              ? const _NoNews(headerPadding: headerPadding)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _FeedHeader(feed: feed, padding: headerPadding),
+                    ..._withAd(
+                      [
+                        for (var i = 0; i < _length(feed); i++) _tile(feed, i),
+                      ],
+                      ref.watch(adsProvider.select((s) => s.config.newsAfter)),
+                    ),
+                    if (feed.hasMore) _LoadMore(feed: feed),
+                  ],
+                ),
+        );
+  }
+}
+
+/// All the news, as on the home tab, for an index's screen: stories are
+/// tagged with companies, never with an index, so there are none "on NIFTY"
+/// to ask for. A sliver of that screen's page, so only the stories on screen
+/// are built. Without the home tab's ad: the screen has its own.
+class MarketsNewsSliver extends ConsumerWidget {
+  const MarketsNewsSliver({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     // The detail screen already spaces its sections.
-    final headerPadding = EdgeInsets.fromLTRB(16, _onIndex ? 0 : 20, 8, 10);
-    final async = ref.watch(marketsNewsProvider);
-    return async.when(
-      loading: () => _NewsShell(
-        headerPadding: headerPadding,
-        child: const _LoadingRow(),
+    const headerPadding = EdgeInsets.fromLTRB(16, 0, 8, 10);
+    return ref.watch(marketsNewsProvider).when(
+          loading: () => const SliverToBoxAdapter(
+            child: _NewsShell(
+              headerPadding: headerPadding,
+              child: _LoadingRow(),
+            ),
+          ),
+          error: (_, _) => const SliverToBoxAdapter(
+            child: _Unavailable(headerPadding: headerPadding),
+          ),
+          data: (feed) {
+            if (feed.isEmpty) {
+              return const SliverToBoxAdapter(
+                child: _NoNews(headerPadding: headerPadding),
+              );
+            }
+            final stories = _length(feed);
+            return SliverList.builder(
+              itemCount: 1 + stories + (feed.hasMore ? 1 : 0),
+              itemBuilder: (context, i) => i == 0
+                  ? _FeedHeader(feed: feed, padding: headerPadding)
+                  : i <= stories
+                      ? _tile(feed, i - 1)
+                      : _LoadMore(feed: feed),
+            );
+          },
+        );
+  }
+}
+
+int _length(MarketsNewsFeed feed) =>
+    feed.stories.length + feed.headlines.length;
+
+/// The [i]th of the feed: our own stories, then headlines.
+Widget _tile(MarketsNewsFeed feed, int i) => i < feed.stories.length
+    ? NewsListTile(card: feed.stories[i])
+    : _HeadlineTile(headline: feed.headlines[i - feed.stories.length]);
+
+class _FeedHeader extends StatelessWidget {
+  const _FeedHeader({required this.feed, required this.padding});
+  final MarketsNewsFeed feed;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final ownStories = feed.stories.isNotEmpty;
+    return SectionHeader(
+      title: 'Markets news',
+      padding: padding,
+      actionLabel: ownStories ? 'All news' : null,
+      onAction: ownStories
+          ? () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const NewsScreen()),
+              )
+          : null,
+    );
+  }
+}
+
+class _LoadMore extends ConsumerWidget {
+  const _LoadMore({required this.feed});
+  final MarketsNewsFeed feed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+      child: NewsLoadMoreButton(
+        loading: feed.loadingMore,
+        failed: feed.loadMoreFailed,
+        onPressed: () => ref.read(marketsNewsProvider.notifier).loadMore(),
       ),
-      error: (_, _) => _NewsShell(
+    );
+  }
+}
+
+class _Unavailable extends ConsumerWidget {
+  const _Unavailable({required this.headerPadding});
+  final EdgeInsets headerPadding;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => _NewsShell(
         headerPadding: headerPadding,
         child: _MessageRow(
           text: 'News is unavailable right now.',
           onRetry: () => ref.invalidate(marketsNewsProvider),
         ),
-      ),
-      data: (feed) {
-        if (feed.isEmpty) {
-          return _NewsShell(
-            headerPadding: headerPadding,
-            child: const _MessageRow(text: 'No market news at the moment.'),
-          );
-        }
-        final ownStories = feed.stories.isNotEmpty;
-        final items = <Widget>[
-          for (final c in feed.stories) NewsListTile(card: c),
-          for (final h in feed.headlines) _HeadlineTile(headline: h),
-        ];
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SectionHeader(
-              title: 'Markets news',
-              padding: headerPadding,
-              actionLabel: ownStories ? 'All news' : null,
-              onAction: ownStories
-                  ? () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const NewsScreen()),
-                      )
-                  : null,
-            ),
-            if (_onIndex)
-              ...items
-            else
-              ..._withAd(
-                items,
-                ref.watch(adsProvider.select((s) => s.config.newsAfter)),
-              ),
-            if (feed.hasMore)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-                child: NewsLoadMoreButton(
-                  loading: feed.loadingMore,
-                  failed: feed.loadMoreFailed,
-                  onPressed: () =>
-                      ref.read(marketsNewsProvider.notifier).loadMore(),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
+      );
+}
+
+class _NoNews extends StatelessWidget {
+  const _NoNews({required this.headerPadding});
+  final EdgeInsets headerPadding;
+
+  @override
+  Widget build(BuildContext context) => _NewsShell(
+        headerPadding: headerPadding,
+        child: const _MessageRow(text: 'No market news at the moment.'),
+      );
 }
 
 /// The home feed's one ad, after [after] items (none in a shorter feed).

@@ -15,6 +15,7 @@ import '../../privacy/screens/privacy_screen.dart';
 import '../../rooms/screens/rooms_landing_screen.dart';
 import '../../watchlists/screens/watchlists_screen.dart';
 import '../../settings/screens/settings_screen.dart';
+import '../../update/widgets/update_widgets.dart';
 import '_profile_tiles_extra.dart';
 import '../../ads/ad_places.dart';
 import '../../ads/widgets/bottom_ad_banner.dart';
@@ -80,6 +81,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _PreferencesCard(),
           const SizedBox(height: 14),
           const _RateUsTile(),
+          const SizedBox(height: 14),
+          const AppVersionTile(),
           const SizedBox(height: 16),
           _DangerZone(
             onLogout: () => _logout(context, ref),

@@ -85,9 +85,22 @@ final apiClientProvider = Provider<ApiClient>((ref) {
               fresh = sent == 'Bearer ${current.accessToken}'
                   ? await _sharedRefresh(dio, storage, current)
                   : current;
-            } catch (_) {
-              await storage.clear();
-              return handler.next(error);
+            } catch (e) {
+              if (e is DioException && e.response?.statusCode == 401) {
+                // The server refused it: the session is over.
+                await storage.clear();
+                return handler.next(error);
+              }
+              // No internet, or a server in trouble, ends nothing. The
+              // caller gets that error: the 401 would read as signed out.
+              return handler.next(
+                e is DioException
+                    ? e
+                    : DioException(
+                        requestOptions: error.requestOptions,
+                        error: e,
+                      ),
+              );
             }
             final clone = error.requestOptions
               ..headers['Authorization'] = 'Bearer ${fresh.accessToken}'
@@ -129,11 +142,15 @@ final apiClientProvider = Provider<ApiClient>((ref) {
 });
 
 Future<AuthTokens> _refresh(Dio dio, String refreshToken) async {
-  // Use a fresh request that does NOT pass through our auth interceptor.
+  // Outside the token handling above: no token on it, and a 401 is its
+  // answer rather than a reason to refresh and retry.
   final res = await dio.post<Map<String, dynamic>>(
     '/auth/refresh',
     data: {'refreshToken': refreshToken},
-    options: Options(headers: {'Authorization': null}),
+    options: Options(
+      headers: {'Authorization': null},
+      extra: {'svRetried': true},
+    ),
   );
   return AuthTokens.fromJson(res.data!);
 }
@@ -159,6 +176,17 @@ Future<AuthTokens> _sharedRefresh(
   }();
 }
 
+/// Waits for a refresh in progress, 3 seconds at most. The new token replaces
+/// the only one that works, so closing the app before it's saved would sign
+/// the person out.
+Future<void> settleTokenRefresh() async {
+  try {
+    await _refreshing?.timeout(const Duration(seconds: 3));
+  } catch (_) {
+    // It failed, or takes too long: nothing to wait for.
+  }
+}
+
 /// Whether an access token (a JWT) expires within the next minute. A token
 /// that can't be read is left to the server to judge.
 bool _expiresSoon(String jwt) {
@@ -177,8 +205,18 @@ bool _expiresSoon(String jwt) {
   }
 }
 
-/// Public access-token refresh, used outside the Dio 401 path (e.g. the
-/// live-tick socket, which must hand the server a valid token when it
-/// reconnects — its access token expires while the connection is idle).
-Future<AuthTokens> refreshAuthTokens(Dio dio, String refreshToken) =>
-    _refresh(dio, refreshToken);
+/// A valid access token for use outside Dio (the live-price socket): the
+/// stored one, or a new one when that's about to run out. It shares the
+/// refresh above: the socket and the API calls often need one at the same
+/// moment (coming back to the app), and two refreshes at once would sign the
+/// reader out. Null when signed out, or when a new one can't be had now.
+Future<String?> freshAccessToken(Dio dio, AuthStorage storage) async {
+  final tokens = await storage.read();
+  if (tokens == null) return null;
+  if (!_expiresSoon(tokens.accessToken)) return tokens.accessToken;
+  try {
+    return (await _sharedRefresh(dio, storage, tokens)).accessToken;
+  } catch (_) {
+    return null;
+  }
+}

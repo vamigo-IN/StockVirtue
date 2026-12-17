@@ -54,11 +54,15 @@ class AdSlot extends ConsumerWidget {
       ),
       AdFormat.off => const SizedBox.shrink(),
     };
-    return AnimatedSize(
-      duration: AppMotion.medium,
-      curve: AppMotion.emphasized,
-      alignment: Alignment.topCenter,
-      child: ad,
+    // The notifier has the page paint its cards where they are now: pushed
+    // down by an ad, their boxes stayed behind until the next scroll.
+    return SizeChangedLayoutNotifier(
+      child: AnimatedSize(
+        duration: AppMotion.medium,
+        curve: AppMotion.emphasized,
+        alignment: Alignment.topCenter,
+        child: ad,
+      ),
     );
   }
 }

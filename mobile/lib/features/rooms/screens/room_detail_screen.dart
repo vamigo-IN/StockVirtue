@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/app_front.dart';
 import '../../../core/config.dart';
 import '../../../core/design/tokens.dart';
 import '../../../core/error_mapper.dart';
@@ -28,7 +27,8 @@ const _downColor = Color(0xFFEF4444);
 /// Room detail page. Header carries the invite code (tap to copy or
 /// share), tournament window if applicable, and member count. Body is
 /// the sorted leaderboard; rank 1–3 get podium colours. Auto-refreshes
-/// every 30s while the market is open so live equities reflect.
+/// every 30s while the market is open and the app is on the screen, so live
+/// equities reflect.
 class RoomDetailScreen extends ConsumerStatefulWidget {
   const RoomDetailScreen({super.key, required this.roomId});
   final String roomId;
@@ -38,12 +38,12 @@ class RoomDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _RoomDetailScreenState extends ConsumerState<RoomDetailScreen> {
-  Timer? _autoRefresh;
+  FrontTimer? _autoRefresh;
 
   @override
   void initState() {
     super.initState();
-    _autoRefresh = Timer.periodic(const Duration(seconds: 30), (_) {
+    _autoRefresh = FrontTimer(const Duration(seconds: 30), () {
       if (!mounted) return;
       if (!isMarketOpen()) return;
       ref.invalidate(roomDetailProvider(widget.roomId));

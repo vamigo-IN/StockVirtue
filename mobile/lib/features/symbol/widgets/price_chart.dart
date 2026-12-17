@@ -1,9 +1,9 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/app_front.dart';
 import '../../../core/market_hours.dart';
 import '../../../data/models/candle.dart';
 import '../../../widgets/error_retry_view.dart';
@@ -152,7 +152,8 @@ class _PriceChartState extends ConsumerState<PriceChart> {
   // a budget every user shares (75 a minute): asking every 30 s for every
   // open chart used it all up at busy times, and then every chart came
   // back empty. Between asks the live price draws the forming candle.
-  Timer? _autoRefresh;
+  // Off the screen nobody asks: coming back does, if one is due by then.
+  FrontTimer? _autoRefresh;
 
   /// When the current range's candles were last asked for.
   DateTime _askedAt = DateTime.now();
@@ -170,7 +171,7 @@ class _PriceChartState extends ConsumerState<PriceChart> {
     // evening, equity during Muhurat trading), per the live market calendar.
     _range = widget.initialRange ??
         (isMarketOpen(null, widget.exchange) ? ChartRange.d1 : ChartRange.m1);
-    _autoRefresh = Timer.periodic(const Duration(seconds: 30), (_) {
+    _autoRefresh = FrontTimer(const Duration(seconds: 30), () {
       if (!mounted || !isMarketOpen(null, widget.exchange)) return;
       final current = ref.read(priceChartCandlesProvider(_args));
       if (current.isLoading) return;

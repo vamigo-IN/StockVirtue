@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart'
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_front.dart';
 import '../../core/navigation.dart';
 import '../../core/preferences.dart';
 import '../../data/models/tournament.dart';
@@ -406,9 +407,11 @@ final pushLifecycleProvider = Provider<void>((ref) {
       }));
     } catch (_) {}
     // Realtime server notifications over the app's Socket.IO connection.
+    // Off the screen (it stays open a short while) Android shows the same
+    // one from FCM, so showing it here too made two of it.
     subs.add(ref.read(ticksServiceProvider).notifications.listen((json) {
       final kind = kindFromServer(json['kind'] as String?);
-      if (!ref.read(prefsProvider).isMuted(kind)) {
+      if (appInFront && !ref.read(prefsProvider).isMuted(kind)) {
         push.show(
           (json['title'] as String?) ?? '',
           (json['body'] as String?) ?? '',

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app_front.dart';
 import 'market_calendar.dart';
 
 export 'market_calendar.dart';
@@ -163,12 +164,13 @@ class MarketCalendarNotifier extends Notifier<MarketCalendar> {
   }
 }
 
-/// The time, every 15 seconds: drives countdowns and open/closed flips.
+/// The time, every 15 seconds while the app is on the screen: drives
+/// countdowns and open/closed flips.
 final marketTickProvider = StreamProvider<DateTime>((ref) {
   final now = ref.watch(marketClockProvider);
   final controller = StreamController<DateTime>();
   controller.add(now());
-  final timer = Timer.periodic(const Duration(seconds: 15), (_) {
+  final timer = FrontTimer(const Duration(seconds: 15), () {
     if (!controller.isClosed) controller.add(now());
   });
   ref.onDispose(() {

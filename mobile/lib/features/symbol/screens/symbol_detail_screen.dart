@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/company_info.dart';
 import '../../../core/company_names.dart';
+import '../../../core/error_mapper.dart';
 import '../../../core/market_hours.dart';
 import '../../../core/money_format.dart';
 import '../../../core/pnl.dart';
@@ -16,6 +17,7 @@ import '../../../core/design/tokens.dart';
 import '../../../widgets/depth_view.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../../../widgets/fno_badge.dart';
+import '../../../widgets/page_slivers.dart';
 import '../../../widgets/ui/market_widgets.dart';
 import '../../../widgets/ui/stock_logo.dart';
 import '../../chart/screens/chart_screen.dart';
@@ -64,7 +66,6 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
   /// the subscriptions are released.
   late final TicksService _ticks;
 
-  Future<Map<String, dynamic>>? _quoteFuture;
   TickSubscription? _sub;
   Map<String, dynamic>? _snapshot;
   List<DepthLevel>? _initialBids;
@@ -79,8 +80,21 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
   double? _restLtp;
 
   // Raw quote payload — carries the contract facts (futures margin, commodity
-  // units) and whether the underlying is in F&O at all (`hasOptions`).
+  // units) and whether the underlying is in F&O at all (`hasOptions`). The
+  // page waits for it: null until it has come.
   Map<String, dynamic>? _quoteRaw;
+
+  /// Why there's no quote, when asking for it failed.
+  Object? _quoteError;
+
+  /// Counts the asks for the quote and snapshot, so an answer for the
+  /// exchange just left, or one overtaken by a newer ask, is dropped.
+  int _asked = 0;
+
+  /// An index's constituents: asked for as the page opens, not when the
+  /// reader gets there, so the list is in place before anyone scrolls past
+  /// it. Empty until it comes, and for an index that has no list.
+  List<IndexMember> _members = const [];
 
   /// Only ~200 stocks (and a handful of indices) have listed options — the
   /// option-chain entry points stay hidden for everything else.
@@ -175,6 +189,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     super.initState();
     _ticks = ref.read(ticksServiceProvider);
     _attachToCurrentSymbol();
+    _loadMembers();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _maybeResolveCounterpart();
       // Record this view for the home "Recently viewed" carousel. Fire-and-
@@ -197,31 +212,80 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     _sub = sub;
     _restLtp = null;
     _quoteRaw = null;
-    final quoteFuture = ref
-        .read(marketRepositoryProvider)
-        .getRawQuote(_quoteSymbol, _exchange);
-    _quoteFuture = quoteFuture;
-    quoteFuture.then((raw) {
-      if (!mounted) return;
-      final l = (raw['ltp'] as num?)?.toDouble();
-      setState(() {
-        _quoteRaw = raw;
-        if (l != null && l > 0) _restLtp = l;
-      });
-    }).catchError((_) {});
-    ref
-        .read(marketRepositoryProvider)
-        .getSnapshot(_quoteSymbol, _exchange)
-        .then((snap) {
-          if (mounted) _applySnapshot(snap);
-        })
-        .catchError((_) {});
+    _quoteError = null;
+    _loadQuote();
     // Subscribe synchronously when called from setState; the
     // post-frame callback in initState handles the very first launch
     // (the socket lifecycle provider may not have connected yet).
     if (mounted) {
       _ticks.subscribe([sub]);
     }
+  }
+
+  /// Asks for the quote and the fuller snapshot. What's on screen stays
+  /// until they come; false when the quote couldn't be had.
+  Future<bool> _loadQuote() async {
+    final ask = ++_asked;
+    bool current() => mounted && ask == _asked;
+    final market = ref.read(marketRepositoryProvider);
+    market.getSnapshot(_quoteSymbol, _exchange).then((snap) {
+      if (current()) _applySnapshot(snap);
+    }).catchError((_) {});
+    try {
+      final raw = await market.getRawQuote(_quoteSymbol, _exchange);
+      if (!current()) return true;
+      final l = (raw['ltp'] as num?)?.toDouble();
+      setState(() {
+        _quoteRaw = raw;
+        _quoteError = null;
+        if (l != null && l > 0) _restLtp = l;
+      });
+      return true;
+    } catch (e) {
+      if (!current()) return true;
+      setState(() => _quoteError = e);
+      return false;
+    }
+  }
+
+  Future<void> _loadMembers() async {
+    if (!_isIndex) return;
+    try {
+      final members = await ref
+          .read(marketRepositoryProvider)
+          .getIndexConstituents(widget.symbol);
+      if (mounted) setState(() => _members = members ?? const []);
+    } catch (_) {
+      // Best-effort: the page is whole without the list.
+    }
+  }
+
+  /// Pull to refresh: everything on the page again, in place.
+  Future<void> _refresh() async {
+    ref.invalidate(portfolioProvider);
+    for (final range in ChartRange.values) {
+      ref.invalidate(
+        priceChartCandlesProvider(
+          PriceChartArgs(symbol: _quoteSymbol, exchange: _exchange, range: range),
+        ),
+      );
+    }
+    ref.invalidate(
+      _showsAllNews ? marketsNewsProvider : symbolNewsProvider(widget.symbol),
+    );
+    ref.invalidate(recentQuotesProvider);
+    refreshSimilarStocks(ref, widget.symbol);
+    final portfolio = ref.read(portfolioProvider.future);
+    final (ok, _, _) = await (
+      _loadQuote(),
+      _loadMembers(),
+      portfolio.then<void>((_) {}, onError: (Object _) {}),
+    ).wait;
+    if (ok || !mounted || _quoteRaw == null) return;
+    // The old numbers are still up; say they weren't brought up to date.
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(friendlyError(_quoteError))),
+    );
   }
 
   Future<void> _maybeResolveCounterpart() async {
@@ -420,9 +484,6 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tick = ref.watch(
-      latestTicksProvider.select<Tick?>((m) => m[_key]),
-    );
     final portfolio = ref.watch(portfolioProvider);
 
     return Scaffold(
@@ -466,160 +527,17 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
           ),
         ],
       ),
-      body: FutureBuilder<Map<String, dynamic>>(
-        future: _quoteFuture,
-        builder: (context, snap) {
-          if (snap.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snap.hasError) {
-            return ErrorRetryView(
-              error: snap.error,
-              onRetry: () => setState(() {
-                _restLtp = null;
-                _quoteFuture = ref
-                    .read(marketRepositoryProvider)
-                    .getRawQuote(_quoteSymbol, _exchange);
-              }),
-            );
-          }
-          final raw = snap.data ?? const {};
-          final quote = Quote.fromJson(raw.isEmpty ? null : raw);
-          final livePrice = tick?.ltp ?? quote?.ltp;
-          final close = quote?.close;
-          final change =
-              (livePrice != null && close != null) ? livePrice - close : null;
-          final changePct =
-              (change != null && close != null && close > 0)
-                  ? (change / close) * 100
-                  : null;
-          final isUp = (change ?? 0) >= 0;
-
-          final snapshot = portfolio.value;
-          final position =
-              snapshot?.positionFor(_exchange, _symboltoken);
-
-          return RefreshIndicator(
-            onRefresh: () async {
-              ref.invalidate(portfolioProvider);
-              if (_showsAllNews) ref.invalidate(marketsNewsProvider);
-              final args = PriceChartArgs(
-                symbol: _quoteSymbol,
-                exchange: _exchange,
-                range: ChartRange.m1,
-              );
-              ref.invalidate(priceChartCandlesProvider(args));
-              setState(() {
-                _quoteFuture = ref
-                    .read(marketRepositoryProvider)
-                    .getRawQuote(_quoteSymbol, _exchange);
-              });
-              await _quoteFuture;
-              await ref.read(portfolioProvider.future);
-            },
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
-              children: [
-                _PriceHeader(
-                  name: _displayName,
-                  inFno: _isEquityExchange && _inFno,
-                  ticker: _ticker,
-                  tradingsymbol: _tradingsymbol,
-                  exchange: _exchange,
-                  livePrice: livePrice,
-                  change: change,
-                  changePct: changePct,
-                  isUp: isUp,
-                  hasCounterpart: _counterpart != null,
-                  counterpartExchange: _counterpart?.exchange,
-                  swapping: _swapping,
-                  onSwap: _swapExchange,
-                ),
-                const SizedBox(height: 18),
-                PriceChart(
-                  symbol: _quoteSymbol,
-                  exchange: _exchange,
-                  symboltoken: _symboltoken,
-                ),
-                const SizedBox(height: 24),
-                _StatsGrid(quote: quote),
-                const SizedBox(height: 16),
-                _ActivityGrid(quote: quote),
-                _spacingIfActivity(quote),
-                _ExtremesGrid(
-                  yearHigh: tick?.yearHigh ?? _initialYearHigh,
-                  yearLow: tick?.yearLow ?? _initialYearLow,
-                  upperCircuit: tick?.upperCircuit ?? _initialUpperCircuit,
-                  lowerCircuit: tick?.lowerCircuit ?? _initialLowerCircuit,
-                ),
-                const SizedBox(height: 16),
-                // The admin's ad below the key numbers, mid-page: never
-                // beside the Buy/Sell bar at the bottom.
-                const AdSlot(
-                  place: AdPlaces.stock,
-                  padding: EdgeInsets.only(bottom: 16),
-                ),
-                TradingInfoCard(snapshot: _snapshot),
-                if (_snapshot != null) const SizedBox(height: 16),
-                Builder(builder: (context) {
-                  final showBids = tick?.bids ?? _initialBids;
-                  final showAsks = tick?.asks ?? _initialAsks;
-                  // Indices have no order book — the feed returns an all-zero
-                  // depth ladder, so skip the section entirely for them.
-                  if (_isIndex || showBids == null || showAsks == null) {
-                    return const SizedBox.shrink();
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const _SectionLabel('Market depth'),
-                      const SizedBox(height: 8),
-                      DepthView(bids: showBids, asks: showAsks),
-                      const SizedBox(height: 16),
-                    ],
-                  );
-                }),
-                if (position != null) ...[
-                  _PositionCard(
-                    position: position,
-                    liveLtp: tick?.ltp,
-                    onStopLoss: position.quantity > 0
-                        ? () => _openTrade(
-                              OrderSide.sell,
-                              null,
-                              position,
-                              snapshot!.wallet.available,
-                              type: OrderType.stopLoss,
-                            )
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                if (_isIndex) ...[
-                  _IndexConstituentsSection(
-                    indexSymbol: widget.symbol,
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                AboutCompany(symbol: widget.symbol),
-                _spacingIfHasInfo(widget.symbol),
-                SimilarStocks(symbol: widget.symbol),
-                const SizedBox(height: 16),
-                if (!_showsAllNews) ...[
-                  NewsSection(symbol: widget.symbol),
-                  const SizedBox(height: 16),
-                ],
-                RecentlyViewedCarousel(excludeKey: _key, headerTopPadding: 0),
-                // All the news is a long list: last, as on the home tab.
-                if (_showsAllNews) ...[
-                  const SizedBox(height: 16),
-                  const NewsSection.forIndex(),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
+      body: _quoteRaw != null
+          ? _page(_quoteRaw!, portfolio.value)
+          : _quoteError != null
+              ? ErrorRetryView(
+                  error: _quoteError,
+                  onRetry: () {
+                    setState(() => _quoteError = null);
+                    _loadQuote();
+                  },
+                )
+              : const Center(child: CircularProgressIndicator()),
       bottomNavigationBar: _isIndex
           // Indices aren't directly tradable on the spot market — only
           // via F&O contracts. Swap Buy/Sell for Chart + Option-chain CTAs.
@@ -656,6 +574,181 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
             ),
     );
   }
+
+  /// The scrolling page. Prices are watched by the pieces that show them,
+  /// not here: a tick redraws a number, never the whole page under a
+  /// scrolling finger.
+  Widget _page(Map<String, dynamic> raw, PortfolioSnapshot? portfolio) {
+    final quote = Quote.fromJson(raw.isEmpty ? null : raw);
+    final position = portfolio?.positionFor(_exchange, _symboltoken);
+    final key = _key;
+
+    Widget section(Widget child, {double gap = 0}) => SliverSection(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, gap),
+          child: child,
+        );
+
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: CustomScrollView(
+        // The same pieces in the same order every time, empty ones too: they
+        // are told apart by their place in this list.
+        slivers: [
+          SliverSection(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+            child: Consumer(
+              builder: (context, ref, _) {
+                final ltp = ref.watch(
+                  latestTicksProvider.select((m) => m[key]?.ltp),
+                );
+                final livePrice = ltp ?? quote?.ltp;
+                final close = quote?.close;
+                final change = (livePrice != null && close != null)
+                    ? livePrice - close
+                    : null;
+                return _PriceHeader(
+                  name: _displayName,
+                  inFno: _isEquityExchange && _inFno,
+                  ticker: _ticker,
+                  tradingsymbol: _tradingsymbol,
+                  exchange: _exchange,
+                  livePrice: livePrice,
+                  change: change,
+                  changePct: (change != null && close != null && close > 0)
+                      ? (change / close) * 100
+                      : null,
+                  hasCounterpart: _counterpart != null,
+                  counterpartExchange: _counterpart?.exchange,
+                  swapping: _swapping,
+                  onSwap: _swapExchange,
+                );
+              },
+            ),
+          ),
+          section(
+            PriceChart(
+              symbol: _quoteSymbol,
+              exchange: _exchange,
+              symboltoken: _symboltoken,
+            ),
+            gap: 24,
+          ),
+          section(_StatsGrid(quote: quote), gap: 16),
+          section(_ActivityGrid(quote: quote)),
+          section(_spacingIfActivity(quote)),
+          section(
+            Consumer(
+              builder: (context, ref, _) {
+                final live = ref.watch(
+                  latestTicksProvider.select((m) {
+                    final t = m[key];
+                    return (
+                      yearHigh: t?.yearHigh,
+                      yearLow: t?.yearLow,
+                      upperCircuit: t?.upperCircuit,
+                      lowerCircuit: t?.lowerCircuit,
+                    );
+                  }),
+                );
+                return _ExtremesGrid(
+                  yearHigh: live.yearHigh ?? _initialYearHigh,
+                  yearLow: live.yearLow ?? _initialYearLow,
+                  upperCircuit: live.upperCircuit ?? _initialUpperCircuit,
+                  lowerCircuit: live.lowerCircuit ?? _initialLowerCircuit,
+                );
+              },
+            ),
+            gap: 16,
+          ),
+          // The admin's ad below the key numbers, mid-page: never beside
+          // the Buy/Sell bar at the bottom.
+          section(
+            const AdSlot(
+              place: AdPlaces.stock,
+              padding: EdgeInsets.only(bottom: 16),
+            ),
+          ),
+          section(
+            TradingInfoCard(snapshot: _snapshot),
+            gap: _snapshot != null ? 16 : 0,
+          ),
+          // Indices have no order book — the feed returns an all-zero depth
+          // ladder, so skip the section entirely for them.
+          section(
+            _isIndex
+                ? const SizedBox.shrink()
+                : Consumer(
+                    builder: (context, ref, _) {
+                      final live = ref.watch(
+                        latestTicksProvider.select(
+                          (m) => (bids: m[key]?.bids, asks: m[key]?.asks),
+                        ),
+                      );
+                      final bids = live.bids ?? _initialBids;
+                      final asks = live.asks ?? _initialAsks;
+                      if (bids == null || asks == null) {
+                        return const SizedBox.shrink();
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const _SectionLabel('Market depth'),
+                          const SizedBox(height: 8),
+                          DepthView(bids: bids, asks: asks),
+                          const SizedBox(height: 16),
+                        ],
+                      );
+                    },
+                  ),
+          ),
+          section(
+            position == null
+                ? const SizedBox.shrink()
+                : Consumer(
+                    builder: (context, ref, _) => _PositionCard(
+                      position: position,
+                      liveLtp: ref.watch(
+                        latestTicksProvider.select((m) => m[key]?.ltp),
+                      ),
+                      onStopLoss: position.quantity > 0
+                          ? () => _openTrade(
+                                OrderSide.sell,
+                                null,
+                                position,
+                                portfolio!.wallet.available,
+                                type: OrderType.stopLoss,
+                              )
+                          : null,
+                    ),
+                  ),
+            gap: position == null ? 0 : 16,
+          ),
+          if (_isIndex) _IndexConstituents(members: _members),
+          section(AboutCompany(symbol: widget.symbol)),
+          section(_spacingIfHasInfo(widget.symbol)),
+          LazySliver(
+            sliver: section(SimilarStocks(symbol: widget.symbol), gap: 16),
+          ),
+          if (!_showsAllNews)
+            LazySliver(
+              sliver: section(NewsSection(symbol: widget.symbol), gap: 16),
+            ),
+          LazySliver(
+            sliver: section(
+              RecentlyViewedCarousel(excludeKey: key, headerTopPadding: 0),
+            ),
+          ),
+          // All the news is a long list: last, as on the home tab.
+          if (_showsAllNews)
+            const SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+              sliver: LazySliver(sliver: MarketsNewsSliver()),
+            ),
+          const SliverPadding(padding: EdgeInsets.only(bottom: 120)),
+        ],
+      ),
+    );
+  }
 }
 
 class _PriceHeader extends StatelessWidget {
@@ -668,7 +761,6 @@ class _PriceHeader extends StatelessWidget {
     required this.livePrice,
     required this.change,
     required this.changePct,
-    required this.isUp,
     required this.hasCounterpart,
     required this.counterpartExchange,
     required this.swapping,
@@ -685,7 +777,6 @@ class _PriceHeader extends StatelessWidget {
   final double? livePrice;
   final double? change;
   final double? changePct;
-  final bool isUp;
   /// True iff the stock is dual-listed on the other exchange and we've
   /// confirmed the counterpart token. Drives whether the header shows
   /// an interactive segmented toggle vs. a single static badge.
@@ -1573,100 +1664,113 @@ class _IndexActionBar extends StatelessWidget {
   }
 }
 
-/// Index constituents with live LTP + day-change pill per row. Fetched
-/// from /market/indices/:symbol/constituents, which the backend
-/// enriches via a multi-quote pass against the curated symbol list.
-/// Renders nothing for indices we haven't curated yet (the API
-/// returns 400, the repository maps that to null).
-class _IndexConstituentsSection extends ConsumerStatefulWidget {
-  const _IndexConstituentsSection({required this.indexSymbol});
-  final String indexSymbol;
-
-  @override
-  ConsumerState<_IndexConstituentsSection> createState() =>
-      _IndexConstituentsSectionState();
-}
-
-class _IndexConstituentsSectionState
-    extends ConsumerState<_IndexConstituentsSection> {
-  late Future<List<IndexMember>?> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = ref
-        .read(marketRepositoryProvider)
-        .getIndexConstituents(widget.indexSymbol);
-  }
+/// Index constituents with live LTP + day-change pill per row, from
+/// /market/indices/:symbol/constituents, which the backend enriches via a
+/// multi-quote pass against the curated symbol list. Nothing for indices we
+/// haven't curated yet (the API returns 400, the repository maps that to
+/// null). Only the rows on screen are built, all of one height.
+class _IndexConstituents extends StatelessWidget {
+  const _IndexConstituents({required this.members});
+  final List<IndexMember> members;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return FutureBuilder<List<IndexMember>?>(
-      future: _future,
-      builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
-          return const SizedBox.shrink();
-        }
-        final members = snap.data;
-        if (members == null || members.isEmpty) return const SizedBox.shrink();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(left: 4, bottom: 8),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.dynamic_feed,
-                    size: 14,
-                    color: scheme.onSurface.withValues(alpha: 0.7),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Constituents',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                      color: scheme.onSurface.withValues(alpha: 0.85),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${members.length} stocks',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: scheme.onSurface.withValues(alpha: 0.5),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Container(
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: scheme.outlineVariant.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Column(
-                children: [
-                  for (var i = 0; i < members.length; i++) ...[
-                    _ConstituentRow(member: members[i]),
-                    if (i != members.length - 1)
-                      Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: scheme.outlineVariant.withValues(alpha: 0.15),
+    return SteadySliver(
+      sliver: members.isEmpty
+          ? const SliverToBoxAdapter()
+          : SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  SliverToBoxAdapter(child: _header(scheme)),
+                  DecoratedSliver(
+                    decoration: BoxDecoration(
+                      color:
+                          scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.3),
                       ),
-                  ],
+                    ),
+                    sliver: SliverPadding(
+                      // Inside the border.
+                      padding: const EdgeInsets.all(1),
+                      sliver: SliverPrototypeExtentList.builder(
+                        itemCount: members.length,
+                        // The tallest a row gets: with its day change.
+                        prototypeItem: _row(_tallest, scheme, divider: true),
+                        itemBuilder: (context, i) => _row(
+                          members[i],
+                          scheme,
+                          divider: i != members.length - 1,
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
-          ],
-        );
-      },
+    );
+  }
+
+  static const _tallest = IndexMember(
+    symbol: 'M',
+    name: 'M',
+    exchange: 'NSE',
+    tradingsymbol: null,
+    symboltoken: null,
+    ltp: 1,
+    close: 1,
+    change: 0,
+    changePct: 0,
+  );
+
+  Widget _header(ColorScheme scheme) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Row(
+        children: [
+          Icon(
+            Icons.dynamic_feed,
+            size: 14,
+            color: scheme.onSurface.withValues(alpha: 0.7),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            'Constituents',
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 14,
+              color: scheme.onSurface.withValues(alpha: 0.85),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '${members.length} stocks',
+            style: TextStyle(
+              fontSize: 11,
+              color: scheme.onSurface.withValues(alpha: 0.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(IndexMember member, ColorScheme scheme, {required bool divider}) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ConstituentRow(member: member),
+        Divider(
+          height: 1,
+          thickness: 1,
+          color: divider
+              ? scheme.outlineVariant.withValues(alpha: 0.15)
+              : Colors.transparent,
+        ),
+      ],
     );
   }
 }
@@ -1707,6 +1811,8 @@ class _ConstituentRow extends StatelessWidget {
                 children: [
                   Text(
                     member.symbol,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13.5,

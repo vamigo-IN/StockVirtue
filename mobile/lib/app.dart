@@ -1,8 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/analytics.dart';
+import 'core/app_front.dart';
 import 'core/navigation.dart';
 import 'core/theme.dart';
 import 'core/theme_provider.dart';
@@ -136,15 +138,10 @@ class _AuthGate extends ConsumerWidget {
     final auth = ref.watch(authControllerProvider);
     return auth.when(
       loading: () => const _SplashScreen(),
-      error: (err, _) => Scaffold(
-        body: SafeArea(
-          child: ErrorRetryView(
-            error: err,
-            errorContext: 'auth',
-            onRetry: () => ref.invalidate(authControllerProvider),
-          ),
-        ),
-      ),
+      error: (err, _) => err is SignInUnchecked
+          ? _StartFailed(error: err.cause)
+          // A sign-in the person just tried: its own screen says why.
+          : const LoginScreen(),
       data: (user) {
         if (user == null) return const LoginScreen();
         if (user.needsPrivacyNotice) return const PrivacyNoticeScreen();
@@ -165,6 +162,71 @@ class _AuthGate extends ConsumerWidget {
               hasSeen ? ShellScreen(user: user) : const OnboardingScreen(),
         );
       },
+    );
+  }
+}
+
+/// The saved sign-in couldn't be checked (see [SignInUnchecked]): says why,
+/// with "Try again". It also tries by itself every few seconds, and at once on
+/// coming back to the app, so turning the internet on is enough to get in.
+class _StartFailed extends ConsumerStatefulWidget {
+  const _StartFailed({required this.error});
+
+  final Object error;
+
+  @override
+  ConsumerState<_StartFailed> createState() => _StartFailedState();
+}
+
+class _StartFailedState extends ConsumerState<_StartFailed> {
+  late final FrontTimer _again;
+
+  @override
+  void initState() {
+    super.initState();
+    _again = FrontTimer(const Duration(seconds: 5), () {
+      // A try still under way on a slow network gets to finish.
+      if (ref.read(authControllerProvider).isLoading) return;
+      ref.invalidate(authControllerProvider);
+    });
+  }
+
+  @override
+  void dispose() {
+    _again.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final error = widget.error;
+    // Without internet, signing out would only take away the way back in.
+    // When the server does answer, but badly, it's the way out.
+    final reached = error is! DioException || error.response != null;
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: ErrorRetryView(
+                error: error,
+                // Back to the splash meanwhile, so the tap shows.
+                onRetry: () =>
+                    ref.invalidate(authControllerProvider, asReload: true),
+              ),
+            ),
+            if (reached)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: TextButton(
+                  onPressed: () =>
+                      ref.read(authControllerProvider.notifier).logout(),
+                  child: const Text('Sign out'),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

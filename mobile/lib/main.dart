@@ -1,4 +1,3 @@
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -9,12 +8,6 @@ import 'core/analytics.dart';
 import 'core/company_names.dart';
 import 'core/firebase_init.dart';
 
-/// FCM background/terminated entry point. `notification`-type messages (what
-/// the backend sends) are displayed automatically by the OS in this state, so
-/// there's nothing to do — but the handler must be registered for FCM to run.
-@pragma('vm:entry-point')
-Future<void> _firebaseMessagingBackground(RemoteMessage message) async {}
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Edge to edge on every Android version, as Android 15+ draws it anyway.
@@ -24,12 +17,11 @@ Future<void> main() async {
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
+  // No FCM background handler: Android shows the server's pushes by itself.
+  // Registering one (even empty) made every push that came while the app was
+  // closed start a second copy of it, unseen, to run that handler. The
+  // manifest turns it off for phones that still remember the old one.
   await initFirebase();
-  try {
-    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackground);
-  } catch (_) {
-    // Messaging unavailable (e.g. Firebase not configured) — non-fatal.
-  }
   // Enable Firebase Analytics (no-ops when Firebase isn't configured).
   await Analytics.instance.init();
   // Company names (KOTAKBANK → "Kotak Mahindra Bank") must be ready before

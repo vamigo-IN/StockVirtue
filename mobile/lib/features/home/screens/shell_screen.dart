@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../core/analytics.dart';
+import '../../../core/app_native.dart';
+import '../../../data/api_client.dart';
 import '../../../data/models/user.dart';
 import '../../orders/screens/orders_screen.dart';
 import '../../portfolio/screens/portfolio_screen.dart';
@@ -59,7 +61,9 @@ class ShellScreen extends ConsumerWidget {
             ],
           ),
         );
-        if (shouldExit == true) await SystemNavigator.pop();
+        if (shouldExit != true) return;
+        await settleTokenRefresh();
+        await closeApp();
       },
       child: Scaffold(
         body: IndexedStack(index: index, children: tabs),

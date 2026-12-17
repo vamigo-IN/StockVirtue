@@ -28,7 +28,7 @@
     <uses-permission android:name="android.permission.ACCESS_ADSERVICES_TOPICS" tools:node="remove"/>
     <application
         android:label="StockVirtue"
-        android:name="${applicationName}"
+        android:name=".MainApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -83,6 +83,25 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_color"
             android:resource="@color/notification_accent"/>
+        <!-- A push that comes while the app is closed must not start it:
+             Android shows the notification by itself (main.dart registers
+             no background handler). Off here too, so a phone that updated
+             from 1.5.7 or older forgets the one it had. -->
+        <meta-data
+            android:name="firebase_messaging_background_handler_enabled"
+            android:value="false"/>
+        <!-- WorkManager (the ads SDK's background jobs) starts when it's
+             first needed, not with every launch: see MainApplication.kt. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove"/>
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"
