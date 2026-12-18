@@ -6,6 +6,7 @@ import 'package:skeletonizer/skeletonizer.dart';
 import '../../../core/design/tokens.dart';
 import '../../../core/money_format.dart';
 import '../../../core/pnl.dart';
+import '../../../core/trading_account.dart';
 import '../../../data/models/portfolio.dart';
 import '../../home/screens/shell_screen.dart';
 import '../../portfolio/portfolio_live.dart';
@@ -49,6 +50,8 @@ class _Hero extends ConsumerWidget {
     // (rebuilds only when the aggregate changes), matching the Portfolio tab.
     final live =
         ref.watch(latestTicksProvider.select((map) => liveSummaryOf(snap, map)));
+    // In a hosted tournament's account, these are its numbers, not theirs.
+    final tournament = ref.watch(tradingAccountProvider);
     final isUp = live.unrealizedPnL >= 0;
     final pnlPct =
         live.invested > 0 ? (live.unrealizedPnL / live.invested) * 100 : 0.0;
@@ -88,16 +91,23 @@ class _Hero extends ConsumerWidget {
                 Row(
                   children: [
                     Icon(
-                      Icons.account_balance_wallet_outlined,
+                      tournament == null
+                          ? Icons.account_balance_wallet_outlined
+                          : Icons.emoji_events_outlined,
                       size: 14,
                       color: muted,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      'Total equity',
-                      style: t.labelMedium?.copyWith(color: muted),
+                    Expanded(
+                      child: Text(
+                        tournament == null
+                            ? 'Total equity'
+                            : 'Equity in ${tournament.name}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.labelMedium?.copyWith(color: muted),
+                      ),
                     ),
-                    const Spacer(),
                     Icon(Icons.chevron_right_rounded, size: 18, color: muted),
                   ],
                 ),

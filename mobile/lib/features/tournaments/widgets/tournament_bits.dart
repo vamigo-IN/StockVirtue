@@ -108,6 +108,21 @@ void tradeInTournament(
   final messenger = ScaffoldMessenger.of(context);
   Navigator.of(context).popUntil((route) => route.isFirst);
   ref.read(shellTabIndexProvider.notifier).state = 1;
+  _sayEntered(messenger, t);
+}
+
+/// Home's switch: makes [t]'s account the one orders, portfolio and wallet
+/// act on, and stays where it is.
+void switchToTournament(
+  BuildContext context,
+  WidgetRef ref,
+  TournamentSummary t,
+) {
+  ref.read(tradingAccountProvider.notifier).enter(tournamentAccountOf(t));
+  _sayEntered(ScaffoldMessenger.of(context), t);
+}
+
+void _sayEntered(ScaffoldMessengerState messenger, TournamentSummary t) {
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(

@@ -23,6 +23,7 @@ import '../../portfolio/portfolio_providers.dart';
 import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
 import '../../tournaments/tournaments_repository.dart';
+import '../../tournaments/widgets/home_tournament_cards.dart';
 import '../../update/widgets/update_widgets.dart';
 import '../home_providers.dart';
 import '../recently_viewed_storage.dart';
@@ -118,6 +119,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     ref.invalidate(homeAnnouncementsProvider);
     ref.invalidate(bonusQuizzesProvider);
     ref.invalidate(publicTournamentsProvider);
+    ref.invalidate(myTournamentsProvider);
     await Future.wait([
       ref.read(homeIndicesProvider.future),
       ref.read(homeTrendingProvider.future),
@@ -157,6 +159,9 @@ class _HomeTabState extends ConsumerState<HomeTab> {
             // Public announcements and the current bonus quiz, under the
             // indices (nothing when there are none).
             const KeptSection(child: HomeBanners()),
+            // The tournaments this person is in, with the switch to trade
+            // in one; or how to join one with an organizer's code.
+            const KeptSection(child: HomeTournaments()),
             const SizedBox(height: AppSpace.md),
             const KeptSection(child: PortfolioHeroCard()),
             const SizedBox(height: AppSpace.xs),
