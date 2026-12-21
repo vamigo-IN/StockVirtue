@@ -60,11 +60,16 @@ class _HomeWidgetsScreenState extends ConsumerState<HomeWidgetsScreen> {
       case HomeWidgetKind.stock:
         final listing = await chooseWidgetStock(context);
         if (listing == null || !mounted) return;
-        await placeHomeWidget(context, kind, () => _widgets.addStock(listing));
+        await placeHomeWidget(
+          context,
+          _widgets,
+          kind,
+          () => _widgets.addStock(listing),
+        );
       case HomeWidgetKind.list:
         await addListWidget(context, ref);
       case HomeWidgetKind.market:
-        await placeHomeWidget(context, kind, _widgets.addMarket);
+        await placeHomeWidget(context, _widgets, kind, _widgets.addMarket);
     }
   }
 
@@ -149,10 +154,11 @@ class _HomeWidgetsScreenState extends ConsumerState<HomeWidgetsScreen> {
           ],
           const SizedBox(height: AppSpace.lg),
           Text(
-            'Prices refresh about every 15 minutes while the market is open, '
-            'once after it closes, and each time you leave the app. Tap ↻ on '
-            'a widget for the latest. “My day” is your own account, never a '
-            'tournament’s.',
+            'While the market is open, prices and “My day” refresh every '
+            'minute while your screen is on (about every 15 minutes while '
+            'it’s off), once after it closes, and each time you leave the '
+            'app. Tap ↻ on a widget for the latest. “My day” is your own '
+            'account, never a tournament’s.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

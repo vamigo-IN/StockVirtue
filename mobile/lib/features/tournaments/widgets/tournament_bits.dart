@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/design/tokens.dart';
 import '../../../core/trading_account.dart';
 import '../../../data/models/tournament.dart';
 import '../../home/screens/shell_screen.dart';
@@ -86,6 +87,27 @@ class TournamentPhaseChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The trophy's tinted square on Home's tournament cards and the Rooms
+/// invitation to join one.
+class TournamentIconBox extends StatelessWidget {
+  const TournamentIconBox({super.key, required this.icon, required this.color});
+
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 36,
+    height: 36,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.15),
+      borderRadius: BorderRadius.circular(AppRadius.sm),
+    ),
+    child: Icon(icon, color: color, size: 20),
+  );
 }
 
 TournamentAccount tournamentAccountOf(TournamentSummary t) => TournamentAccount(

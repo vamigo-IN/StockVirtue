@@ -25,11 +25,10 @@ class AddToHomeScreenButton extends ConsumerWidget {
     return IconButton(
       icon: const Icon(Icons.add_to_home_screen_rounded),
       tooltip: 'Add to home screen',
-      onPressed: () => placeHomeWidget(
-        context,
-        kind,
-        () => place(ref.read(homeWidgetsControllerProvider)),
-      ),
+      onPressed: () {
+        final widgets = ref.read(homeWidgetsControllerProvider);
+        placeHomeWidget(context, widgets, kind, () => place(widgets));
+      },
     );
   }
 }

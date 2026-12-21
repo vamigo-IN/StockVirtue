@@ -15,6 +15,7 @@ import '../../ads/ad_places.dart';
 import '../../ads/widgets/ad_slot.dart';
 import '../../tournaments/tournaments_repository.dart';
 import '../../tournaments/widgets/hosted_tournaments_section.dart';
+import '../../tournaments/widgets/join_tournament_banner.dart';
 
 const _upColor = Color(0xFF22C55E);
 const _downColor = Color(0xFFEF4444);
@@ -120,7 +121,7 @@ class _RoomsLandingScreenState extends ConsumerState<RoomsLandingScreen>
       body: TabBarView(
         controller: _tabs,
         children: [
-          _MyRoomsTab(onOpen: _openDetail),
+          _MyRoomsTab(onOpen: _openDetail, onJoinWithCode: _joinByCode),
           _PublicRoomsTab(
             tournament: false,
             onOpen: _openDetail,
@@ -159,9 +160,12 @@ class _RoomsLandingScreenState extends ConsumerState<RoomsLandingScreen>
   }
 }
 
+/// The rooms I'm in. On top, for someone in no hosted tournament, how to
+/// join one with an organizer's code (JoinTournamentBanner).
 class _MyRoomsTab extends ConsumerWidget {
-  const _MyRoomsTab({required this.onOpen});
+  const _MyRoomsTab({required this.onOpen, required this.onJoinWithCode});
   final ValueChanged<String> onOpen;
+  final VoidCallback onJoinWithCode;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -180,15 +184,23 @@ class _MyRoomsTab extends ConsumerWidget {
         data: (rooms) {
           if (rooms.isEmpty) {
             return ListView(
-              children: const [
-                SizedBox(height: 80),
-                _EmptyMine(),
+              children: [
+                JoinTournamentBanner(
+                  onJoin: onJoinWithCode,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                ),
+                const SizedBox(height: 80),
+                const _EmptyMine(),
               ],
             );
           }
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
             children: [
+              JoinTournamentBanner(
+                onJoin: onJoinWithCode,
+                padding: const EdgeInsets.only(bottom: 10),
+              ),
               for (final r in rooms) ...[
                 _RoomCard(
                   room: r,

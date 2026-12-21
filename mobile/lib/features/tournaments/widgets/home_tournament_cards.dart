@@ -11,7 +11,6 @@ import '../../../data/models/tournament.dart';
 import '../../../widgets/ui/market_widgets.dart';
 import '../../academy/bonus_quiz_format.dart';
 import '../../announcements/announcements_repository.dart';
-import '../../rooms/screens/join_by_code_screen.dart';
 import '../home_tournaments.dart';
 import '../screens/tournament_detail_screen.dart';
 import '../tournaments_repository.dart';
@@ -24,9 +23,9 @@ const kMyTournamentsRefreshGap = Duration(minutes: 2);
 /// Home's hosted tournaments, above the portfolio. Someone in one sees a
 /// card for each that hasn't ended: a countdown to its start, and once it
 /// has started, how they stand and the switch between their own account and
-/// the tournament's. Someone in none sees how to join one with an
-/// organizer's code instead, until they close it. Nothing while loading or
-/// when the server can't be reached.
+/// the tournament's. Someone in none sees nothing here: the invitation to
+/// join one with an organizer's code is on Rooms (JoinTournamentBanner).
+/// Nothing while loading or when the server can't be reached.
 class HomeTournaments extends ConsumerStatefulWidget {
   const HomeTournaments({super.key});
 
@@ -96,8 +95,7 @@ class _HomeTournamentsState extends ConsumerState<HomeTournaments> {
     final mine = ref.watch(myTournamentsProvider).value;
     final closed = ref.watch(dismissedBannersProvider).value;
     Widget? body;
-    // Nothing until both are in: better late than a card that was closed,
-    // or the tip for someone who is in a tournament.
+    // Nothing until both are in: better late than a card that was closed.
     if (mine != null && closed != null) {
       final current = homeTournaments(mine);
       final shown = [
@@ -125,16 +123,6 @@ class _HomeTournamentsState extends ConsumerState<HomeTournaments> {
                 ),
               ),
           ],
-        );
-      } else if (current.isEmpty && !joinTipResting(closed, DateTime.now())) {
-        body = Padding(
-          padding: const EdgeInsets.only(top: AppSpace.md),
-          child: _JoinTipCard(
-            onClose: () => _close(
-              joinTipKey(DateTime.now()),
-              'You can join any time from Rooms › Tournaments',
-            ),
-          ),
         );
       }
     }
@@ -215,7 +203,10 @@ class _MyTournamentCard extends ConsumerWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _IconBox(icon: Icons.emoji_events_rounded, color: market.violet),
+              TournamentIconBox(
+                icon: Icons.emoji_events_rounded,
+                color: market.violet,
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -384,94 +375,4 @@ class _AccountSwitch extends ConsumerWidget {
       ),
     );
   }
-}
-
-/// For someone in no hosted tournament: how to join one with the code an
-/// organizer gave them (Rooms › Tournaments has the same button).
-class _JoinTipCard extends StatelessWidget {
-  const _JoinTipCard({required this.onClose});
-
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final market = context.market;
-    void open() => Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const JoinByCodeScreen()));
-    return AppCard(
-      radius: AppRadius.md,
-      padding: const EdgeInsets.fromLTRB(14, 12, 2, 12),
-      borderColor: market.violet.withValues(alpha: 0.35),
-      onTap: open,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _IconBox(icon: Icons.emoji_events_rounded, color: market.violet),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Join a tournament',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Got a code from a college or club? Enter it here.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: open,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: market.violet.withValues(alpha: 0.16),
-                    foregroundColor: market.violet,
-                    elevation: 0,
-                    minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  child: const Text('Enter code'),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: onClose,
-            icon: const Icon(Icons.close_rounded, size: 18),
-            tooltip: 'Close',
-            visualDensity: VisualDensity.compact,
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _IconBox extends StatelessWidget {
-  const _IconBox({required this.icon, required this.color});
-
-  final IconData icon;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 36,
-    height: 36,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.15),
-      borderRadius: BorderRadius.circular(AppRadius.sm),
-    ),
-    child: Icon(icon, color: color, size: 20),
-  );
 }

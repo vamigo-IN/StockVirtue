@@ -124,6 +124,12 @@ class Board(json: JSONObject) {
     /** When to ask again, by this phone's clock; 0 for at once. */
     val next = json.optLong("next")
 
+    /**
+     * How long the server last said to wait (a minute while a market is
+     * open); 0 before it ever answered. A failed ask tries again this soon.
+     */
+    val every = json.optLong("every")
+
     /** The last ask failed (no network, or the server): these prices are old. */
     val failed = json.optLong("failed") > at
 }

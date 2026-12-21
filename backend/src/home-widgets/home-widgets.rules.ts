@@ -6,9 +6,16 @@ import {
   MarketSegment,
 } from '../common/market-calendar';
 
-/** While a market is open, a widget looks for new prices this often. */
-export const LOOK_EVERY_MS = 15 * 60_000;
-/** After a market opens or closes, this long until its price has settled. */
+/**
+ * While a market is open, a widget looks for new prices this often. The
+ * phone looks this often only while its screen is on (every 15 minutes or so
+ * while it's off: WidgetRefreshJob.kt), and the prices come from the live
+ * feed (WidgetPricesService), so each look costs the broker nothing.
+ */
+export const LOOK_EVERY_MS = 60_000;
+/** The first look after a market opens: its first trades are in by then. */
+export const OPENED_MS = 60_000;
+/** After a market closes, this long until its closing price has settled. */
 export const SETTLE_MS = 3 * 60_000;
 /** With no session in sight (the calendar isn't loaded, say). */
 const LOOK_LATER_MS = 60 * 60_000;
@@ -16,7 +23,7 @@ const LOOK_LATER_MS = 60 * 60_000;
 /**
  * When a phone should look again: every LOOK_EVERY_MS while a market it
  * shows is open, once more just after it closes (for the closing price),
- * then not before the next opening.
+ * then not before the next opening (OPENED_MS after it).
  */
 export function nextLook(
   cal: MarketCalendar,
@@ -35,7 +42,7 @@ export function nextLook(
       times.push(closed + SETTLE_MS);
     }
     const next = cal.nextWindow(now, segment);
-    if (next) times.push(next.start + SETTLE_MS);
+    if (next) times.push(next.start + OPENED_MS);
   }
   return times.length > 0 ? Math.min(...times) : now + LOOK_LATER_MS;
 }

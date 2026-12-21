@@ -43,6 +43,11 @@ export const listingKey = (l: Listing) => `${l.exchange}:${l.token}`;
  * opening), and only then a call to the broker, shared by everyone asking at
  * that moment and paid from the website's share, never the app's. When that
  * fails, the last price known, however old.
+ *
+ * Every instrument a widget shows counts as asked for (noteAsked), so the
+ * live feed streams it from its next refresh (PriceFeedService, a minute)
+ * when there's room: phones look every minute while the market is open, and
+ * those looks are then served from the feed, fresh, with no broker call.
  */
 @Injectable()
 export class WidgetPricesService {
@@ -66,6 +71,7 @@ export class WidgetPricesService {
   ): Promise<Map<string, WidgetPrice>> {
     // An index the broker stopped pricing has no price, not a stuck one.
     const priced = listings.filter((l) => !isFrozenIndex(l.exchange, l.token));
+    for (const l of priced) this.live.noteAsked(l.exchange, l.token, now);
     const missing = priced.filter((l) => !this.current(l, now));
     if (missing.length > 0 && now >= this.pausedUntil) await this.ask(missing);
     const out = new Map<string, WidgetPrice>();

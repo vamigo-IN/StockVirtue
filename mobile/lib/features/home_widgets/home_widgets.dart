@@ -28,6 +28,10 @@ const kWidgetPassRenewal = Duration(days: 1);
 /// costs the server two calls.
 const kWidgetPassRetry = Duration(minutes: 10);
 
+/// How long the app waits, after asking, for the launcher to place a widget:
+/// the person may take a moment to say yes, or say no.
+const kWidgetPlaceWait = Duration(minutes: 2);
+
 final homeWidgetsNativeProvider = Provider<HomeWidgetsNative>(
   (ref) => HomeWidgetsNative(),
 );
@@ -126,6 +130,56 @@ class HomeWidgetsController {
 
   Future<bool> addMarket() => _place(const {'kind': 'market', 'hide': false});
 
+  /// Ends the waits of [placedAfter] when the app goes.
+  final _waits = <void Function()>{};
+
+  void _dispose() {
+    for (final stop in [..._waits]) {
+      stop();
+    }
+  }
+
+  /// The ids of the widgets on the home screen now; null off Android.
+  Future<Set<int>?> placedIds() async =>
+      (await _reload())?.widgets.map((w) => w.id).toSet();
+
+  /// The widget of [kind] the launcher placed since [before] (the ids then),
+  /// once it's there with what it shows; null when none comes within
+  /// [kWidgetPlaceWait] (the person said no, say). The widgets' sync reads
+  /// the phone again when one comes and when the app is back in front.
+  Future<PlacedWidget?> placedAfter(HomeWidgetKind kind, Set<int> before) {
+    final done = Completer<PlacedWidget?>();
+    Timer? unset;
+    void end(PlacedWidget? widget) {
+      if (!done.isCompleted) done.complete(widget);
+    }
+
+    void look(HomeWidgetsState? state) {
+      for (final w in state?.widgets ?? const <PlacedWidget>[]) {
+        if (w.kind != kind || before.contains(w.id)) continue;
+        if (w.config != null) return end(w);
+        // On the screen, and told what it shows a moment later
+        // (HomeWidgets.kt): as it is, if that doesn't come.
+        unset ??= Timer(const Duration(seconds: 3), () => end(w));
+      }
+    }
+
+    final sub = _ref.listen<HomeWidgetsState?>(
+      homeWidgetsStateProvider,
+      (_, next) => look(next),
+      fireImmediately: true,
+    );
+    final timeout = Timer(kWidgetPlaceWait, () => end(null));
+    void stop() => end(null);
+    _waits.add(stop);
+    return done.future.whenComplete(() {
+      _waits.remove(stop);
+      sub.close();
+      timeout.cancel();
+      unset?.cancel();
+    });
+  }
+
   /// Sets a placed widget to show [config].
   Future<bool> _set(
     int id,
@@ -148,9 +202,11 @@ class HomeWidgetsController {
       _set(id, {'kind': 'market', 'hide': hide});
 }
 
-final homeWidgetsControllerProvider = Provider<HomeWidgetsController>(
-  HomeWidgetsController.new,
-);
+final homeWidgetsControllerProvider = Provider<HomeWidgetsController>((ref) {
+  final controller = HomeWidgetsController(ref);
+  ref.onDispose(controller._dispose);
+  return controller;
+});
 
 /// Keeps the home-screen widgets in step with the app while it runs:
 ///  • their pass, for the person signed in (renewed daily while widgets are

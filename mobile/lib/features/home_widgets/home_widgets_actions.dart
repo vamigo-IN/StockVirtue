@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,15 +25,40 @@ String homeWidgetTitle(HomeWidgetKind kind) => switch (kind) {
 };
 
 /// Places a widget with [place]; where the phone can't, says how to add it
-/// from the home screen.
+/// from the home screen. Once the launcher has put it there (after the
+/// person said yes to it), says so, wherever the app is by then.
 Future<void> placeHomeWidget(
   BuildContext context,
+  HomeWidgetsController widgets,
   HomeWidgetKind kind,
   Future<bool> Function() place,
 ) async {
-  final placed = await place();
-  if (placed || !context.mounted) return;
-  await showAddWidgetByHand(context, kind);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final before = await widgets.placedIds() ?? const <int>{};
+  final asked = await place();
+  if (!asked) {
+    if (context.mounted) await showAddWidgetByHand(context, kind);
+    return;
+  }
+  unawaited(
+    widgets.placedAfter(kind, before).then((placed) {
+      if (placed == null || messenger == null || !messenger.mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text(widgetAddedText(placed))));
+    }),
+  );
+}
+
+/// "TCS widget added to your home screen", by what the widget shows.
+String widgetAddedText(PlacedWidget widget) {
+  final name = switch (widget.kind) {
+    HomeWidgetKind.stock => widget.listing?['label'],
+    HomeWidgetKind.list => widget.config?['title'],
+    HomeWidgetKind.market => null,
+  };
+  final what = name is String && name.isNotEmpty
+      ? name
+      : homeWidgetTitle(widget.kind);
+  return '$what widget added to your home screen';
 }
 
 /// How to add a widget where the phone can't place one for the app.
@@ -96,12 +123,14 @@ void openNewWidgetList(BuildContext context, Watchlist list) {
 
 /// The "Add to home screen" flow for a list widget.
 Future<void> addListWidget(BuildContext context, WidgetRef ref) async {
+  final widgets = ref.read(homeWidgetsControllerProvider);
   final list = await chooseWidgetList(context);
   if (list == null || !context.mounted) return;
   await placeHomeWidget(
     context,
+    widgets,
     HomeWidgetKind.list,
-    () => ref.read(homeWidgetsControllerProvider).addList(list),
+    () => widgets.addList(list),
   );
   if (list.items.isEmpty && context.mounted) openNewWidgetList(context, list);
 }

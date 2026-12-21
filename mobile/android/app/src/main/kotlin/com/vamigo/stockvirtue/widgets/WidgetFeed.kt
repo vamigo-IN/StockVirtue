@@ -33,7 +33,11 @@ internal object WidgetFeed {
     /** What the server takes in one ask (home-widgets.rules.ts, ASKED_MAX). */
     private const val ASK_MAX = 60
 
-    /** After a failure, again this much later. */
+    /**
+     * After a failure, again at most this much later: sooner while a market
+     * is open (the server's last wait, a minute), so a moment without a
+     * network doesn't leave the widgets old for long.
+     */
     private const val RETRY_MS = 15 * 60_000L
 
     /** The server's next look, kept within these. */
@@ -78,7 +82,8 @@ internal object WidgetFeed {
             store.refuse(account.pass)
             Outcome.REFUSED
         } catch (_: Exception) {
-            store.answer(account.pass) { kept -> kept.put("next", now + RETRY_MS).put("failed", now) }
+            val retry = if (board.every > 0) board.every.coerceIn(LOOK_MIN_MS, RETRY_MS) else RETRY_MS
+            store.answer(account.pass) { kept -> kept.put("next", now + retry).put("failed", now) }
             Outcome.FAILED
         }
     }
@@ -86,13 +91,14 @@ internal object WidgetFeed {
     /** Puts the answers on the board: a price that didn't come keeps the old one. */
     private fun keep(board: JSONObject, answers: List<JSONObject>, withDay: Boolean, now: Long) {
         val quotes = board.optJSONObject("quotes") ?: JSONObject()
-        var next = Long.MAX_VALUE
+        // The soonest any answer said (there's always one).
+        var every = LOOK_MAX_MS
         for ((i, answer) in answers.withIndex()) {
             val at = time(answer.optString("at")) ?: now
             val refreshAt = time(answer.optString("refreshAt"))
             // The server's own clock both times: this phone's may be off.
             val wait = if (refreshAt == null) RETRY_MS else refreshAt - at
-            next = minOf(next, now + wait.coerceIn(LOOK_MIN_MS, LOOK_MAX_MS))
+            every = minOf(every, wait.coerceIn(LOOK_MIN_MS, LOOK_MAX_MS))
             val list = answer.optJSONArray("quotes") ?: JSONArray()
             for (j in 0 until list.length()) {
                 val quote = list.optJSONObject(j) ?: continue
@@ -103,7 +109,7 @@ internal object WidgetFeed {
             // a wrong one, or yesterday's.
             if (withDay && i == 0) board.put("day", answer.optJSONObject("day") ?: JSONObject.NULL)
         }
-        board.put("quotes", quotes).put("at", now).put("next", next)
+        board.put("quotes", quotes).put("at", now).put("next", now + every).put("every", every)
     }
 
     private fun get(account: Account, asked: List<Listing>, withDay: Boolean): JSONObject {

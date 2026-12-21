@@ -24,9 +24,10 @@ import java.util.concurrent.TimeUnit
 // refresh token works once and a widget using it would sign the app out.
 //
 // When they look again:
-//  • when the server says (WidgetRefreshJob): every 15 minutes or so while a
-//    market they show is open, once after it closes, then not before the
-//    next opening; Android waits for a network and lets a sleeping phone be;
+//  • when the server says (WidgetRefreshJob): every minute while a market
+//    they show is open and the screen is on (every 15 minutes or so while
+//    it's off, and at once when it comes on), once after it closes, then not
+//    before the next opening;
 //  • when the app is left, so they match what was just seen in it;
 //  • on a tap of their refresh button;
 //  • when one is placed, and after the phone restarts or the app updates.
