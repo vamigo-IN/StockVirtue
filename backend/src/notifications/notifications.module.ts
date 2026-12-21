@@ -9,6 +9,6 @@ import { NotificationsService } from './notifications.service';
   imports: [TicksModule, MarketModule],
   controllers: [NotificationsController],
   providers: [NotificationsService, AlertWatcherService],
-  exports: [NotificationsService],
+  exports: [NotificationsService, AlertWatcherService],
 })
 export class NotificationsModule {}

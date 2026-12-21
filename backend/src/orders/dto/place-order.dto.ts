@@ -36,19 +36,23 @@ export class PlaceOrderDto {
   @IsOptional()
   product?: OrderProduct;
 
-  // Required for LIMIT and STOP_LOSS_LIMIT.
+  // Required for LIMIT, STOP_LOSS_LIMIT and OCO (its target).
   @ValidateIf(
     (o: PlaceOrderDto) =>
-      o.type === OrderType.LIMIT || o.type === OrderType.STOP_LOSS_LIMIT,
+      o.type === OrderType.LIMIT ||
+      o.type === OrderType.STOP_LOSS_LIMIT ||
+      o.type === OrderType.OCO,
   )
   @IsNumber()
   @Min(0.01)
   limitPrice?: number;
 
-  // Required for STOP_LOSS and STOP_LOSS_LIMIT.
+  // Required for STOP_LOSS, STOP_LOSS_LIMIT and OCO (its stop-loss).
   @ValidateIf(
     (o: PlaceOrderDto) =>
-      o.type === OrderType.STOP_LOSS || o.type === OrderType.STOP_LOSS_LIMIT,
+      o.type === OrderType.STOP_LOSS ||
+      o.type === OrderType.STOP_LOSS_LIMIT ||
+      o.type === OrderType.OCO,
   )
   @IsNumber()
   @Min(0.01)

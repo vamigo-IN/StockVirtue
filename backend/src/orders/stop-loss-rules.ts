@@ -1,4 +1,4 @@
-import { OrderProduct, OrderSide } from '@prisma/client';
+import { OrderProduct, OrderSide, OrderType } from '@prisma/client';
 
 /**
  * Stop-loss rules every exchange enforces, so a stop does what its owner
@@ -8,7 +8,9 @@ import { OrderProduct, OrderSide } from '@prisma/client';
  *   near side triggers at once: a market order nobody meant to place;
  * - a stop-loss limit's limit is no better than its trigger (a sell's at or
  *   below it, a buy's at or above it), or the order it turns into waits for
- *   the price to come back instead of getting out.
+ *   the price to come back instead of getting out;
+ * - a stop-loss + target order has its stop-loss below the price now and its
+ *   target above it, or one of the two would sell at once.
  * Each returns what's wrong, in words for the person, or null.
  */
 
@@ -47,6 +49,47 @@ export function stopLimitProblem(
     return `For a buy stop-loss limit, the limit price must be at or above the trigger (${rupees(trigger)}).`;
   }
   return null;
+}
+
+/**
+ * A stop-loss + target order's two prices (it only ever sells), against each
+ * other and against the price now (null: no current price to judge by).
+ */
+export function stopTargetProblem(
+  stop: number,
+  target: number,
+  ltp: number | null | undefined,
+): string | null {
+  if (stop >= target) {
+    return `The stop-loss (${rupees(stop)}) must be below the target (${rupees(target)}).`;
+  }
+  if (!ltp || !(ltp > 0)) return null;
+  if (stop >= ltp) {
+    return `The stop-loss sells when the price falls to it, so it must be below the price now (${rupees(ltp)}).`;
+  }
+  if (target <= ltp) {
+    return `The target sells when the price rises to it, so it must be above the price now (${rupees(ltp)}).`;
+  }
+  return null;
+}
+
+/**
+ * Which side of a filled stop-loss + target order sold, or null for any
+ * other order. Its fill price says it: the two sides never overlap.
+ */
+export function sideHit(order: {
+  type: OrderType;
+  fillPriceP: bigint | null;
+  limitPriceP: bigint | null;
+}): 'target' | 'stop-loss' | null {
+  if (
+    order.type !== OrderType.OCO ||
+    order.fillPriceP === null ||
+    order.limitPriceP === null
+  ) {
+    return null;
+  }
+  return order.fillPriceP >= order.limitPriceP ? 'target' : 'stop-loss';
 }
 
 /** A product as the app names it: shares and contracts differ. */

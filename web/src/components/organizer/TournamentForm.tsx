@@ -52,7 +52,8 @@ type Field =
   | 'maxParticipants'
   | 'segments'
   | 'minTrades'
-  | 'joinQuestion';
+  | 'joinQuestion'
+  | 'showStandings';
 
 const ALL: Field[] = [
   'name',
@@ -69,6 +70,7 @@ const ALL: Field[] = [
   'segments',
   'minTrades',
   'joinQuestion',
+  'showStandings',
 ];
 
 /** What can still change, by phase (the API enforces the same). */
@@ -84,8 +86,9 @@ const EDITABLE: Record<Phase, ReadonlySet<Field>> = {
     'endsAt',
     'joinUntil',
     'maxParticipants',
+    'showStandings',
   ]),
-  ended: new Set<Field>(['name', 'description', 'prizes']),
+  ended: new Set<Field>(['name', 'description', 'prizes', 'showStandings']),
   cancelled: new Set<Field>(['name', 'description', 'prizes']),
 };
 
@@ -112,6 +115,7 @@ interface Values {
   segments: Segment[];
   minTrades: string;
   joinQuestion: string;
+  showStandings: boolean;
 }
 
 /** Tomorrow 9:15 am to a week later 3:30 pm, in India time. */
@@ -147,6 +151,7 @@ function initialValues(
       segments: ['EQUITY', 'FNO'],
       minTrades: '0',
       joinQuestion: '',
+      showStandings: false,
     };
   }
   const lateJoin = saved.joinUntil !== saved.startsAt;
@@ -166,6 +171,7 @@ function initialValues(
     segments: saved.segments,
     minTrades: String(saved.minTrades),
     joinQuestion: saved.joinQuestion ?? '',
+    showStandings: saved.showStandings ?? false,
   };
 }
 
@@ -225,6 +231,7 @@ export function TournamentForm({
       segments: v.segments,
       minTrades: Number(v.minTrades || 0),
       joinQuestion: v.joinQuestion,
+      showStandings: v.showStandings,
     };
     try {
       const detail = saved
@@ -254,9 +261,11 @@ export function TournamentForm({
   const lockNote =
     saved && phase === 'live'
       ? 'It has started: the capital, the start, what can be traded, the trades needed and the joining question stay as they are.'
-      : saved && (phase === 'ended' || phase === 'cancelled')
-        ? 'Only the name, description and prizes can change now.'
-        : null;
+      : saved && phase === 'ended'
+        ? 'Only the name, description, prizes and the standings on the website can change now.'
+        : saved && phase === 'cancelled'
+          ? 'Only the name, description and prizes can change now.'
+          : null;
 
   return (
     <form onSubmit={submit} className="space-y-6" noValidate>
@@ -359,7 +368,7 @@ export function TournamentForm({
 
       <Card>
         <CardHeader>
-          <CardTitle>Who can join</CardTitle>
+          <CardTitle>Who can join and see it</CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">
           <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
@@ -378,6 +387,24 @@ export function TournamentForm({
               checked={v.isPublic}
               onCheckedChange={(on) => set('isPublic', on)}
               disabled={locked('isPublic')}
+            />
+          </div>
+          <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
+            <div>
+              <Label htmlFor="showStandings">
+                Show the standings on the website
+              </Label>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {v.showStandings
+                  ? 'Anyone can see them on its page at stockvirtue.com, live and after it ends. People appear by first name and initial only, and the app tells them.'
+                  : 'Only people in the tournament see them, in the app.'}
+              </p>
+            </div>
+            <Switch
+              id="showStandings"
+              checked={v.showStandings}
+              onCheckedChange={(on) => set('showStandings', on)}
+              disabled={locked('showStandings')}
             />
           </div>
           <div className="grid gap-5 sm:grid-cols-2">

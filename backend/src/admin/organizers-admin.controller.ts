@@ -55,6 +55,7 @@ const DONE = new Map<string, string>([
   ['restored', 'Restored. They’re emailed that they can sign in again.'],
   ['link', 'A new password link is on its way (valid 7 days).'],
   ['settings', 'Saved.'],
+  ['page', 'Taken off their page on the website. They’re emailed why.'],
   ['cancelled', 'Cancelled. Participants and the organizer are told.'],
   ['unpublished', 'Taken off the public list. The organizer is emailed why.'],
   ['published', 'Back on the public list. The organizer is emailed.'],
@@ -307,6 +308,47 @@ export class OrganizersAdminController {
         `${o.orgName} (${limits.maxActiveTournaments} at once, ${limits.maxParticipants} each)`,
       );
       return 'settings';
+    });
+  }
+
+  /** Takes the logo and/or their words off their page on the website. */
+  @Post('organizers/:id/page')
+  async clearPage(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Param('id') id: string,
+    @Body() body: Form,
+  ) {
+    const form = body ?? {};
+    const what = { logo: form.logo === '1', about: form.about === '1' };
+    const reason = this.reasonOf(form);
+    if (typeof reason !== 'string') {
+      return this.sendOrganizer(req, res, id, reason, HttpStatus.BAD_REQUEST);
+    }
+    if (!what.logo && !what.about) {
+      return this.sendOrganizer(
+        req,
+        res,
+        id,
+        {
+          tone: 'bad',
+          text: 'Nothing was done: tick the logo, their words, or both.',
+        },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    await this.act(req, res, id, async () => {
+      const o = await this.organizers.clearPage(id, what, reason);
+      const gone = [what.logo ? 'logo' : '', what.about ? 'words' : '']
+        .filter(Boolean)
+        .join(' and ');
+      await this.log(
+        req,
+        'organizer.page_clear',
+        id,
+        `${o.orgName}, ${gone}: ${reason}`,
+      );
+      return 'page';
     });
   }
 

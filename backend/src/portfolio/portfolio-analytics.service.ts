@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { OrderSide, OrderStatus, OrderProduct } from '@prisma/client';
 import { paiseToRupees } from '../common/money';
-import { positionKey, tradingSeries } from '../pnl/pnl.math';
+import {
+  adjustmentsByPosition,
+  PnlAdjustment,
+  positionKey,
+  tradingSeries,
+} from '../pnl/pnl.math';
 import { realizedPnlJson } from '../pnl/pnl.serializer';
 import { PnlService } from '../pnl/pnl.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -81,6 +86,8 @@ export interface CapGainRow {
   /// Indian tax classification: equity held > 365 days = LONG, else SHORT.
   /// F&O contracts and intraday MIS are always SHORT regardless of holding.
   term: 'SHORT' | 'LONG';
+  /// Bonus shares: they cost nothing, and count from the day they came.
+  bonus: boolean;
 }
 
 export interface CapGainsReport {
@@ -92,6 +99,18 @@ export interface CapGainsReport {
   /// Used by the mobile UI to label the report.
   from: string | null;
   to: string;
+  /// There were bonus shares, so this can differ a lot from the P&L until
+  /// they are sold too (the P&L spreads the cost over all the shares).
+  bonusShares: boolean;
+}
+
+/// Shares bought together, for the first-in-first-out report.
+interface Lot {
+  qty: number;
+  pricePerShare: number; // gross of fees
+  feeAlloc: number; // remaining fee budget allocated to this lot
+  filledAt: Date;
+  bonus: boolean;
 }
 
 @Injectable()
@@ -251,31 +270,33 @@ export class PortfolioAnalyticsService {
   ///   * Equity delivery (CNC) held ≤ 365 days → SHORT term
   ///   * Equity intraday (MIS) and F&O → SHORT term (business income)
   ///   * Fees on each leg are amortised pro-rata into the gain.
+  ///   * A split spreads a lot's cost over its new shares and keeps its
+  ///     date; bonus shares cost nothing and are held from the ex-date
+  ///     (Income-tax Act, section 55(2)(aa)(iiia)).
   async capitalGains(
     userId: string,
     opts: { from?: Date; to?: Date } = {},
   ): Promise<CapGainsReport> {
     // Every fill up to `to`: a sale inside the window can come out of lots
     // bought before it, so `from` only filters the disposals below.
-    const orders = await this.prisma.order.findMany({
-      where: {
-        userId,
-        status: OrderStatus.FILLED,
-        ...(opts.to ? { filledAt: { lte: opts.to } } : {}),
-      },
-      orderBy: [{ filledAt: 'asc' }, { createdAt: 'asc' }],
-    });
+    const [orders, adjustments] = await Promise.all([
+      this.prisma.order.findMany({
+        where: {
+          userId,
+          status: OrderStatus.FILLED,
+          ...(opts.to ? { filledAt: { lte: opts.to } } : {}),
+        },
+        orderBy: [{ filledAt: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.pnl.adjustments(userId),
+    ]);
+    const actions = adjustmentsByPosition(adjustments);
 
     // FIFO buy queue per (contract, exchange, product). Long lots only —
     // short positions aren't really "capital gains"; for the simulator
     // they're realized P&L tracked separately on the Position row.
-    type Lot = {
-      qty: number;
-      pricePerShare: number; // gross of fees
-      feeAlloc: number; // remaining fee budget allocated to this lot
-      filledAt: Date;
-    };
     const lots = new Map<string, Lot[]>();
+    const shorts = new Map<string, number>();
     const rows: CapGainRow[] = [];
     let earliest: Date | null = null;
 
@@ -284,19 +305,30 @@ export class PortfolioAnalyticsService {
       if (!earliest) earliest = o.filledAt;
       // Per contract (token), not per underlying: a NIFTY option lot must
       // never be "sold" by a NIFTY futures fill.
-      const key = `${o.exchange}:${o.symboltoken}:${o.product}`;
-      const queue = lots.get(key) ?? [];
+      const key = positionKey(o);
+      let queue = lots.get(key) ?? [];
+      const due = actions.get(key);
+      while (due?.length && due[0].at <= o.filledAt) {
+        queue = adjustLots(queue, due.shift()!);
+      }
+      lots.set(key, queue);
       const price = paiseToRupees(o.fillPriceP);
       const fees = paiseToRupees(o.feesP);
 
       if (o.side === OrderSide.BUY) {
-        queue.push({
-          qty: o.quantity,
-          pricePerShare: price,
-          feeAlloc: fees,
-          filledAt: o.filledAt,
-        });
-        lots.set(key, queue);
+        // Shares that cover a short aren't there to be sold later.
+        const covers = Math.min(o.quantity, shorts.get(key) ?? 0);
+        shorts.set(key, (shorts.get(key) ?? 0) - covers);
+        const qty = o.quantity - covers;
+        if (qty > 0) {
+          queue.push({
+            qty,
+            pricePerShare: price,
+            feeAlloc: (fees * qty) / o.quantity,
+            filledAt: o.filledAt,
+            bonus: false,
+          });
+        }
         continue;
       }
 
@@ -329,6 +361,7 @@ export class PortfolioAnalyticsService {
             sellPrice: price,
             gain,
             term,
+            bonus: head.bonus,
           });
         }
         head.qty -= take;
@@ -336,6 +369,7 @@ export class PortfolioAnalyticsService {
         remaining -= take;
         if (head.qty === 0) queue.shift();
       }
+      if (remaining > 0) shorts.set(key, (shorts.get(key) ?? 0) + remaining);
     }
 
     const shortTermTotal = rows
@@ -352,8 +386,41 @@ export class PortfolioAnalyticsService {
       total: shortTermTotal + longTermTotal,
       from: (opts.from ?? earliest)?.toISOString().slice(0, 10) ?? null,
       to: new Date().toISOString().slice(0, 10),
+      bonusShares: adjustments.some(
+        (a) => a.kind === 'BONUS' && a.qtyAfter > a.qtyBefore,
+      ),
     };
   }
+}
+
+/// The lots after a split or bonus (a dividend leaves them as they are).
+function adjustLots(lots: Lot[], a: PnlAdjustment): Lot[] {
+  if (a.kind === 'BONUS') {
+    const qty = a.qtyAfter - a.qtyBefore;
+    return qty > 0
+      ? [
+          ...lots,
+          { qty, pricePerShare: 0, feeAlloc: 0, filledAt: a.at, bonus: true },
+        ]
+      : lots;
+  }
+  if (a.kind !== 'SPLIT' || a.qtyBefore === a.qtyAfter) return lots;
+  // Whole shares in every lot, and in all of them as many as the holding has.
+  let before = 0;
+  let after = 0;
+  return lots
+    .map((lot) => {
+      before += lot.qty;
+      const upTo = Math.floor((before * a.ratioNum) / a.ratioDen);
+      const qty = upTo - after;
+      after = upTo;
+      return {
+        ...lot,
+        qty,
+        pricePerShare: (lot.pricePerShare * a.ratioDen) / a.ratioNum,
+      };
+    })
+    .filter((lot) => lot.qty > 0);
 }
 
 function avg(arr: number[]): number {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- updatePeriodMillis is 0: the widgets keep their own time, which follows
+     the market's hours (WidgetRefreshJob.kt). -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_market_about"
+    android:initialLayout="@layout/widget_message"
+    android:minWidth="250dp"
+    android:minHeight="40dp"
+    android:minResizeWidth="210dp"
+    android:minResizeHeight="40dp"
+    android:previewLayout="@layout/widget_market"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="4"
+    android:targetCellHeight="1"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen"/>

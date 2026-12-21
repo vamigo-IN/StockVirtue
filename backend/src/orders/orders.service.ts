@@ -21,6 +21,7 @@ import { Exchange, isExchange } from '../common/exchange';
 import { computeFees, feeSegmentFor } from '../common/fees';
 import { calendarOf } from '../common/market-calendar';
 import { isMarketOpen } from '../common/market-hours';
+import { CorporateActionHolds } from '../corporate-actions/corporate-action-holds';
 import { HolidaysService } from '../market/holidays.service';
 import { FeatureFlagsService } from '../feature-flags/feature-flags.service';
 import {
@@ -43,6 +44,7 @@ import { intradayClosedAt } from './fills-plan';
 import {
   stopLimitProblem,
   stopSideProblem,
+  stopTargetProblem,
   wrongProductProblem,
 } from './stop-loss-rules';
 
@@ -54,9 +56,9 @@ interface PlaceOrderInput {
   quantity: number;
   type?: OrderType;
   product?: OrderProduct;
-  /** rupees, required when type === LIMIT */
+  /** rupees, required when type is LIMIT, STOP_LOSS_LIMIT or OCO (target) */
   limitPrice?: number;
-  /** rupees, required when type === STOP_LOSS */
+  /** rupees, required when type is STOP_LOSS(_LIMIT) or OCO (stop-loss) */
   triggerPrice?: number;
   /** rupees, required when type === TRAILING_STOP */
   trailAmount?: number;
@@ -108,6 +110,7 @@ export class OrdersService {
     private readonly achievements: AchievementsService,
     private readonly holidays: HolidaysService,
     @Optional() private readonly live?: LivePricesService,
+    @Optional() private readonly actionHolds?: CorporateActionHolds,
   ) {}
 
   /// Market-hours check that honours the market calendar (HolidaysService):
@@ -250,6 +253,7 @@ export class OrdersService {
         return order.limitPriceP;
       case OrderType.STOP_LOSS:
       case OrderType.TRAILING_STOP:
+      case OrderType.OCO: // only ever a sell, so it holds shares, not cash
         return order.triggerPriceP;
       default:
         return null;
@@ -462,6 +466,12 @@ export class OrdersService {
         `${inst.symbol} stopped trading at ${stoppedAt} IST: expiring index contracts close at 15:30 on their expiry day. Open positions in it are settled after the market closes.`,
       );
     }
+    // A stock that splits today: its price is about to change, so its orders
+    // wait for the open (corporate-action-holds.ts).
+    const hold = input.forceFill
+      ? null
+      : this.actionHolds?.of(inst.exchange, inst.token, inst.name);
+    if (hold) throw new BadRequestException(hold.message);
     await this.assertIntradayOpen(input, inst);
     // F&O orders must be in multiples of the contract's lot size (commodities
     // trade by the unit, lot 1, so they're never constrained). One exception:
@@ -518,6 +528,30 @@ export class OrdersService {
         input.limitPrice,
       );
       return this.placeStopLossLimit({ ...input, type, inst });
+    }
+    if (type === OrderType.OCO) {
+      if (input.side !== OrderSide.SELL) {
+        throw new BadRequestException(
+          'A stop-loss + target order sells what you hold. To buy, use a Limit or a Stop-loss order.',
+        );
+      }
+      if (input.triggerPrice === undefined || input.triggerPrice <= 0) {
+        throw new BadRequestException(
+          'triggerPrice (the stop-loss) is required for OCO',
+        );
+      }
+      if (input.limitPrice === undefined || input.limitPrice <= 0) {
+        throw new BadRequestException(
+          'limitPrice (the target) is required for OCO',
+        );
+      }
+      this.assertStopTargetRules(
+        input.triggerPrice,
+        input.limitPrice,
+        inst.exchange,
+        inst.token,
+      );
+      return this.placeStopTarget({ ...input, type, inst });
     }
     if (type === OrderType.TRAILING_STOP) {
       if (input.trailAmount === undefined || input.trailAmount <= 0) {
@@ -761,6 +795,26 @@ export class OrdersService {
           where: { ...onOld, status: { not: OrderStatus.PENDING } },
           data: { symboltoken: to.token },
         });
+        // Its splits, bonuses and dividends replay with its fills, so they
+        // move too. With no holding there, an entry already under the new
+        // listing is for pending orders only: the holding's takes its place.
+        const actions = await tx.corporateActionEntry.findMany({
+          where: onOld,
+          select: { actionId: true },
+        });
+        if (actions.length > 0) {
+          await tx.corporateActionEntry.deleteMany({
+            where: {
+              ...onOld,
+              symboltoken: to.token,
+              actionId: { in: actions.map((a) => a.actionId) },
+            },
+          });
+          await tx.corporateActionEntry.updateMany({
+            where: onOld,
+            data: { symboltoken: to.token },
+          });
+        }
       }
       let pending: Order[] = [];
       if (ids.length > 0) {
@@ -853,6 +907,21 @@ export class OrdersService {
     const problem =
       (limit !== undefined ? stopLimitProblem(side, trigger, limit) : null) ??
       stopSideProblem(side, trigger, this.live?.price(exchange, token)?.ltp);
+    if (problem) throw new BadRequestException(problem);
+  }
+
+  /// A stop-loss + target order's two prices, by the same live price.
+  private assertStopTargetRules(
+    stop: number,
+    target: number,
+    exchange: string,
+    token: string,
+  ): void {
+    const problem = stopTargetProblem(
+      stop,
+      target,
+      this.live?.price(exchange, token)?.ltp,
+    );
     if (problem) throw new BadRequestException(problem);
   }
 
@@ -1343,6 +1412,65 @@ export class OrdersService {
     });
   }
 
+  /// A stop-loss and a target on the same shares, as one SELL order: it holds
+  /// the shares once and sells them at whichever price is reached first
+  /// (LimitWatcherService), so the other side can't sell them again and needs
+  /// no cancelling. triggerPriceP is the stop-loss, limitPriceP the target.
+  private async placeStopTarget(input: PlaceOrderInput & { inst: Instrument }) {
+    const { inst } = input;
+    const product = input.product ?? OrderProduct.DELIVERY;
+
+    return this.prisma.$transaction(async (tx) => {
+      // The account's lock: queues this reservation behind any fill or cancel
+      // touching the same position.
+      await this.wallet.getForUpdate(input.userId, tx);
+      const positionKey = {
+        userId_symboltoken_exchange_product: {
+          userId: input.userId,
+          symboltoken: inst.token,
+          exchange: inst.exchange,
+          product,
+        },
+      };
+      const position = await tx.position.findUnique({ where: positionKey });
+      if (
+        !position ||
+        position.quantity - position.reservedQty < input.quantity
+      ) {
+        // Short-selling is disabled: tell "some but not enough" from "none".
+        throw new BadRequestException(
+          position && position.quantity > 0
+            ? 'INSUFFICIENT_QUANTITY'
+            : 'You can only sell holdings you own. Short-selling is disabled.',
+        );
+      }
+      await tx.position.update({
+        where: positionKey,
+        data: { reservedQty: position.reservedQty + input.quantity },
+      });
+      const order = await tx.order.create({
+        data: {
+          userId: input.userId,
+          symbol: inst.name,
+          tradingsymbol: inst.symbol,
+          symboltoken: inst.token,
+          exchange: inst.exchange,
+          side: OrderSide.SELL,
+          type: OrderType.OCO,
+          product,
+          quantity: input.quantity,
+          triggerPriceP: rupeesToPaise(input.triggerPrice!),
+          limitPriceP: rupeesToPaise(input.limitPrice!),
+          status: OrderStatus.PENDING,
+        },
+      });
+      this.logger.log(
+        `[${input.userId}] OCO ${product} SELL ${input.quantity} ${inst.name} stop-loss ₹${input.triggerPrice} target ₹${input.limitPrice} (pending)`,
+      );
+      return order;
+    });
+  }
+
   private async placeStopLossLimit(
     input: PlaceOrderInput & { inst: Instrument },
   ) {
@@ -1664,6 +1792,7 @@ export class OrdersService {
         (order.type !== OrderType.LIMIT &&
           order.type !== OrderType.STOP_LOSS &&
           order.type !== OrderType.TRAILING_STOP &&
+          order.type !== OrderType.OCO &&
           order.type !== OrderType.MARKET)
       ) {
         return null;
@@ -1676,6 +1805,13 @@ export class OrdersService {
       // Nor once an expiring index contract has stopped for its expiry day
       // (15:30): its last price then is no longer a trade anyone could get.
       if (this.contractStopped(order.exchange, order.tradingsymbol)) {
+        return null;
+      }
+      // Nor while the stock waits for its split to be applied: the order may
+      // still be at the old price.
+      if (
+        this.actionHolds?.of(order.exchange, order.symboltoken, order.symbol)
+      ) {
         return null;
       }
       // For a queued after-market MARKET order the reservation reference is its
@@ -1997,6 +2133,8 @@ export class OrdersService {
   ///   * TRAILING_STOP     — triggerPrice + quantity (trail amount is
   ///                          immutable; cancel+replace if you need to
   ///                          change it)
+  ///   * OCO               — triggerPrice (stop-loss) + limitPrice (target)
+  ///                          + quantity
   /// MARKET orders can't be modified — they fill at the next tick.
   async modify(
     userId: string,
@@ -2011,6 +2149,12 @@ export class OrdersService {
       if (order.status !== OrderStatus.PENDING) {
         throw new BadRequestException('Only pending orders can be modified');
       }
+      const hold = this.actionHolds?.of(
+        order.exchange,
+        order.symboltoken,
+        order.symbol,
+      );
+      if (hold) throw new BadRequestException(hold.message);
       if (order.type === OrderType.MARKET) {
         throw new BadRequestException(
           'Market orders fill at the next tick and cannot be modified',
@@ -2062,6 +2206,20 @@ export class OrdersService {
         );
       }
 
+      if (
+        order.type === OrderType.OCO &&
+        (patch.triggerPrice != null || patch.limitPrice != null) &&
+        newTriggerP !== null &&
+        newLimitP !== null
+      ) {
+        this.assertStopTargetRules(
+          Number(newTriggerP) / 100,
+          Number(newLimitP) / 100,
+          order.exchange,
+          order.symboltoken,
+        );
+      }
+
       // The "threshold" is whichever price the reservation is sized
       // against. Same lookup as cancel(); keep them in sync if you add
       // a new order type.
@@ -2072,7 +2230,8 @@ export class OrdersService {
             ? order.triggerPriceP
             : order.type === OrderType.STOP_LOSS_LIMIT
               ? order.limitPriceP
-              : order.type === OrderType.TRAILING_STOP
+              : order.type === OrderType.TRAILING_STOP ||
+                  order.type === OrderType.OCO
                 ? order.triggerPriceP
                 : null;
       const thresholdNewP =
@@ -2082,7 +2241,8 @@ export class OrdersService {
             ? newTriggerP
             : order.type === OrderType.STOP_LOSS_LIMIT
               ? newLimitP
-              : order.type === OrderType.TRAILING_STOP
+              : order.type === OrderType.TRAILING_STOP ||
+                  order.type === OrderType.OCO
                 ? newTriggerP
                 : null;
       if (thresholdOldP === null || thresholdNewP === null) {

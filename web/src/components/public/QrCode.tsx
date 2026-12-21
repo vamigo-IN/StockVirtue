@@ -19,7 +19,7 @@ export function qrTarget(playUrl: string): string {
  * The modules as one SVG path, one run of dark modules per subpath, in
  * module units (the viewBox is size × size).
  */
-function modulePath(text: string): { size: number; d: string } {
+export function modulePath(text: string): { size: number; d: string } {
   const qr = create(text, { errorCorrectionLevel: 'M' });
   const { size } = qr.modules;
   let d = '';

@@ -95,6 +95,7 @@ export interface LayoutOpts {
     | 'dashboard'
     | 'users'
     | 'trading'
+    | 'corporate-actions'
     | 'rooms'
     | 'organizers'
     | 'hosted-tournaments'
@@ -102,6 +103,7 @@ export interface LayoutOpts {
     | 'learning'
     | 'academy'
     | 'quizzes'
+    | 'daily-challenge'
     | 'messages'
     | 'notifications'
     | 'announcements'
@@ -121,6 +123,12 @@ const NAV_ITEMS = [
   { key: 'dashboard', label: 'Overview', href: '/admin', icon: '◉' },
   { key: 'users', label: 'Users', href: '/admin/users', icon: '◐' },
   { key: 'trading', label: 'Trading', href: '/admin/trading', icon: '⇄' },
+  {
+    key: 'corporate-actions',
+    label: 'Splits and dividends',
+    href: '/admin/corporate-actions',
+    icon: '÷',
+  },
   { key: 'rooms', label: 'Rooms', href: '/admin/rooms', icon: '◌' },
   {
     key: 'organizers',
@@ -143,6 +151,12 @@ const NAV_ITEMS = [
     icon: '◇',
   },
   { key: 'quizzes', label: 'Bonus quizzes', href: '/admin/quizzes', icon: '★' },
+  {
+    key: 'daily-challenge',
+    label: 'Daily challenge',
+    href: '/admin/daily-challenge',
+    icon: '⇅',
+  },
   { key: 'messages', label: 'Messages', href: '/admin/messages', icon: '✉' },
   {
     key: 'notifications',
@@ -1225,6 +1239,7 @@ export function referralsBody(
 export function settingsBody(opts: {
   mobileOtp: { key: string; enabled: boolean };
   tradingHalted: { key: string; enabled: boolean };
+  weeklyReport: { key: string; enabled: boolean };
   /// Result of a password-change attempt, echoed back after the redirect.
   passwordNotice?: { ok: boolean; message: string } | null;
 }): string {
@@ -1259,6 +1274,11 @@ export function settingsBody(opts: {
         ${authMethodRow('Email &amp; password', 'Server-managed accounts with email-OTP verification. Always on.', true, null)}
         ${authMethodRow('Google sign-in', 'Federated sign-in via Firebase. Always on.', true, null)}
         ${authMethodRow('Mobile OTP (phone)', 'Phone-number login via Firebase SMS. Pause to hide it in the app.', opts.mobileOtp.enabled, opts.mobileOtp.key)}
+      </div>
+      <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
+        <h2 class="font-bold mb-1">Sent automatically</h2>
+        <p class="text-xs text-zinc-500 mb-5">Messages that go out by themselves. Everyone can also turn them off in the app.</p>
+        ${authMethodRow('Weekly report card', 'Saturday from 9:30 am (Sunday when markets trade that Saturday), to everyone who closed a trade in the week. While it is paused, the card can still be opened in the app.', opts.weeklyReport.enabled, opts.weeklyReport.key)}
       </div>
       <div class="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6">
         <h2 class="font-bold mb-1">Platform controls</h2>
@@ -1700,6 +1720,14 @@ const ACTION_LABELS: Record<string, [string, Tone]> = {
   'tournament.publish': ['PUBLISHED AGAIN', 'good'],
   'tournament.delete': ['DELETED', 'bad'],
   'tournament.cancel': ['CANCELLED', 'bad'],
+  'organizer.page_clear': ['PAGE CHANGED', 'warn'],
+  'corporate-action.skip': ['SKIPPED', 'warn'],
+  'corporate-action.allow': ['LET GO AHEAD', 'good'],
+  'corporate-action.add': ['ADDED', 'good'],
+  'challenge.close': ['CLOSE SET', 'warn'],
+  'challenge.cancel': ['CALLED OFF', 'bad'],
+  'challenge.on': ['TURNED ON', 'good'],
+  'challenge.off': ['TURNED OFF', 'bad'],
 };
 
 /// The audit log's entries about a page's own subject: who did what, when

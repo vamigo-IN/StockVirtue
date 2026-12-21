@@ -13,6 +13,7 @@ import 'features/ads/rewarded_ads.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/home/screens/shell_screen.dart';
+import 'features/home_widgets/home_widgets.dart';
 import 'features/market/company_directory_sync.dart';
 import 'features/market/market_calendar_loader.dart';
 import 'features/onboarding/onboarding_storage.dart';
@@ -49,6 +50,9 @@ class StockVirtueApp extends ConsumerWidget {
     ref.watch(adsLifecycleProvider);
     // Keeps a started rewarded-ad preloader in step with those settings.
     ref.watch(rewardedPreloadProvider);
+    // The home-screen widgets (Android): their pass and lists while signed
+    // in, signing them out with the person, opening what a tapped one shows.
+    ref.watch(homeWidgetsSyncProvider);
     final themeMode =
         ref.watch(themeControllerProvider).value ?? ThemeMode.dark;
     return MaterialApp(

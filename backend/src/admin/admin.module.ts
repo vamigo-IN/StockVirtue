@@ -3,6 +3,8 @@ import { Module } from '@nestjs/common';
 import { AchievementsModule } from '../achievements/achievements.module';
 import { AnnouncementsModule } from '../announcements/announcements.module';
 import { AppAdsModule } from '../app-ads/app-ads.module';
+import { ChallengeModule } from '../challenge/challenge.module';
+import { CorporateActionsModule } from '../corporate-actions/corporate-actions.module';
 import { LearnModule } from '../learn/learn.module';
 import { MarketModule } from '../market/market.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -27,6 +29,8 @@ import { AcademyAdminController } from './academy-admin.controller';
 import { AccountsAdminController } from './accounts-admin.controller';
 import { AdminController } from './admin.controller';
 import { AnnouncementsAdminController } from './announcements-admin.controller';
+import { ChallengeAdminController } from './challenge-admin.controller';
+import { CorporateActionsAdminController } from './corporate-actions-admin.controller';
 import { OrganizersAdminController } from './organizers-admin.controller';
 import { RoomsAdminController } from './rooms-admin.controller';
 
@@ -51,6 +55,10 @@ import { RoomsAdminController } from './rooms-admin.controller';
     TournamentsModule,
     // The Rooms page: people's own rooms and room tournaments.
     RoomsModule,
+    // The Splits and dividends page.
+    CorporateActionsModule,
+    // The Daily challenge page.
+    ChallengeModule,
     // "Finish signing up" reminders: queued here, sent by the worker.
     QueueModule,
     BullModule.registerQueue({ name: QUEUES.signupReminders }),
@@ -63,6 +71,8 @@ import { RoomsAdminController } from './rooms-admin.controller';
     AcademyAdminController,
     AccountsAdminController,
     AnnouncementsAdminController,
+    ChallengeAdminController,
+    CorporateActionsAdminController,
     OrganizersAdminController,
     RoomsAdminController,
   ],

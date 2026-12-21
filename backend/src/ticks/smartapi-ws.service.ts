@@ -3,11 +3,13 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { WebSocket } from 'ws';
 import { AppConfig, SmartApiConfig } from '../config/configuration';
 import { Exchange } from '../common/exchange';
+import { PriceBasis } from '../corporate-actions/price-basis';
 import { LivePricesService } from '../smartapi/live-prices.service';
 import { FeedTarget, SmartApiService } from '../smartapi/smartapi.service';
 import { parseTick } from './tick-parser';
@@ -81,6 +83,7 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
     private readonly smartapi: SmartApiService,
     private readonly bus: TickBusService,
     private readonly livePrices: LivePricesService,
+    @Optional() private readonly basis?: PriceBasis,
   ) {
     this.cfg = config.get('smartapi', { infer: true });
   }
@@ -356,12 +359,14 @@ export class SmartApiWsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const buf = data as Buffer;
-    const tick = parseTick(buf);
-    if (!tick) return;
-    const exchange = WS_TYPE_TO_EXCHANGE[tick.exchangeType];
-    const s = this.subscriptions.get(`${tick.exchangeType}:${tick.token}`);
+    const raw = parseTick(buf);
+    if (!raw) return;
+    const exchange = WS_TYPE_TO_EXCHANGE[raw.exchangeType];
+    const s = this.subscriptions.get(`${raw.exchangeType}:${raw.token}`);
     // A packet still in flight for something just unsubscribed.
     if (!exchange || !s) return;
+    // A stock that split today, at its price from before: in today's shares.
+    const tick = this.basis?.quote(exchange, raw.token, raw) ?? raw;
     this.livePrices.update(exchange, tick.token, tick);
     // The price feed's instruments stop here: nothing on the bus wants them.
     if (s.busRefs === 0) return;

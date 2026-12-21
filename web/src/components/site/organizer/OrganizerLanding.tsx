@@ -49,6 +49,14 @@ const FEATURES = [
     title: 'Ranked by return',
     body: 'A live leaderboard ranks everyone by return %. At the end the standings are frozen, and you can download them as a spreadsheet.',
   },
+  {
+    title: 'Certificates for everyone',
+    body: 'When it ends, everyone in it gets a certificate in the app with your logo beside ours. Each has a code and a QR code, so anyone can check that it’s real.',
+  },
+  {
+    title: 'Your own page',
+    body: 'Your page on our website lists your tournaments. You choose for each one whether it also shows the live standings, by first name and initial.',
+  },
 ];
 
 const FACTS = [
@@ -58,7 +66,7 @@ const FACTS = [
   },
   {
     q: 'Who gives the prizes?',
-    a: 'You do. Prizes, certificates and announcements are yours to arrange. StockVirtue runs the trading and the rankings.',
+    a: 'You do. Prizes and announcements are yours to arrange. StockVirtue runs the trading and the rankings, and issues the certificates.',
   },
   {
     q: 'What do participants need?',

@@ -528,6 +528,22 @@ class AuthController extends AsyncNotifier<AppUser?> {
     }
   }
 
+  /// The same for the weekly report card's channels.
+  Future<void> setWeeklyReport({bool? email, bool? inApp}) async {
+    final saved = await ref
+        .read(authRepositoryProvider)
+        .setWeeklyReport(email: email, inApp: inApp);
+    final current = state.value;
+    if (current != null) {
+      state = AsyncData<AppUser?>(
+        current.copyWith(
+          weeklyReportEmail: saved.email,
+          weeklyReportInApp: saved.inApp,
+        ),
+      );
+    }
+  }
+
   /// Badge unlock emails on or off (Settings › Badges), saved on the
   /// account.
   Future<void> setAchievementEmails(bool on) async {

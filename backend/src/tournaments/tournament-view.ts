@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { isListed } from '../common/listing';
 import { paiseToRupees } from '../common/money';
+import type { LogoView } from './organizer-profile.service';
 import {
   joinOpen,
   phaseOf,
@@ -28,6 +29,7 @@ export const TOURNAMENT_SELECT = {
   segments: true,
   minTrades: true,
   joinQuestion: true,
+  showStandings: true,
   status: true,
   cancelledAt: true,
   cancelReason: true,
@@ -35,7 +37,18 @@ export const TOURNAMENT_SELECT = {
   finalizedAt: true,
   createdAt: true,
   organizer: {
-    select: { orgName: true, orgType: true, website: true, city: true },
+    select: {
+      id: true,
+      status: true,
+      slug: true,
+      orgName: true,
+      orgType: true,
+      website: true,
+      city: true,
+      logoKey: true,
+      logoWidth: true,
+      logoHeight: true,
+    },
   },
   _count: { select: { entries: { where: { status: 'ACTIVE' } } } },
 } satisfies Prisma.TournamentSelect;
@@ -71,6 +84,7 @@ export function summaryView(
   opts: {
     joined: boolean;
     showCode: boolean;
+    logo: LogoView | null;
     now?: Date;
   },
 ) {
@@ -85,6 +99,7 @@ export function summaryView(
       type: t.organizer.orgType,
       city: t.organizer.city,
       website: t.organizer.website,
+      logo: opts.logo,
     },
     isPublic: isListed(t),
     capital: paiseToRupees(t.capitalP),
@@ -99,6 +114,10 @@ export function summaryView(
     segmentLabels: t.segments.filter(isSegment).map((s) => SEGMENT_LABELS[s]),
     minTrades: t.minTrades,
     prizes: t.prizes,
+    // The website shows the standings: people are told before they join.
+    showStandings: t.showStandings,
+    // The result is in, and with it everyone's certificate.
+    finalized: t.finalizedAt !== null,
     cancelReason: t.status === 'CANCELLED' ? t.cancelReason : null,
     joined: opts.joined,
   };

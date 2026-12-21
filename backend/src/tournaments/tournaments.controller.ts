@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -58,6 +59,18 @@ export class TournamentsController {
     @Body() body: { code?: unknown; answer?: unknown; acceptRules?: unknown },
   ) {
     return this.tournaments.join(user.id, id, body ?? {});
+  }
+
+  /** Puts the right name on my certificate: { name }. */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':id/certificate/name')
+  @HttpCode(200)
+  renameCertificate(
+    @CurrentUser() user: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { name?: unknown },
+  ) {
+    return this.tournaments.renameCertificate(user.id, id, body?.name);
   }
 
   @Post(':id/leave')

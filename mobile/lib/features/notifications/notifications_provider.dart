@@ -12,7 +12,7 @@ export '../../core/notification_kinds.dart' show AppNotificationKind;
 
 /// Maps a backend notification `kind` string to the client's display enum.
 /// The server uses: info | order | price | achievement | reminder | admin |
-/// trade-summary.
+/// trade-summary | corporate-action | report-card.
 AppNotificationKind kindFromServer(String? kind) {
   switch (kind) {
     case 'order':
@@ -21,6 +21,10 @@ AppNotificationKind kindFromServer(String? kind) {
       return AppNotificationKind.priceAlert;
     case 'trade-summary':
       return AppNotificationKind.tradeSummary;
+    case 'corporate-action':
+      return AppNotificationKind.corporateAction;
+    case 'report-card':
+      return AppNotificationKind.reportCard;
     // achievement / reminder / admin / info all render with the info style.
     default:
       return AppNotificationKind.info;
@@ -30,6 +34,10 @@ AppNotificationKind kindFromServer(String? kind) {
 class AppNotification {
   final String id;
   final AppNotificationKind kind;
+
+  /// The server's own word for the kind, which says what a tap opens
+  /// (notificationTarget); null for one made on this phone.
+  final String? serverKind;
   final String title;
   final String body;
   final DateTime at;
@@ -42,6 +50,7 @@ class AppNotification {
   const AppNotification({
     required this.id,
     required this.kind,
+    this.serverKind,
     required this.title,
     required this.body,
     required this.at,
@@ -52,6 +61,7 @@ class AppNotification {
   AppNotification copyWith({bool? read}) => AppNotification(
         id: id,
         kind: kind,
+        serverKind: serverKind,
         title: title,
         body: body,
         at: at,
@@ -64,6 +74,7 @@ class AppNotification {
     return AppNotification(
       id: json['id'] as String,
       kind: kindFromServer(json['kind'] as String?),
+      serverKind: json['kind'] as String?,
       title: (json['title'] as String?) ?? '',
       body: (json['body'] as String?) ?? '',
       at: DateTime.tryParse(json['createdAt'] as String? ?? '') ??

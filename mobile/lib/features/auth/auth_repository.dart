@@ -174,6 +174,26 @@ class AuthRepository {
     );
   }
 
+  /// Turns the weekly report card's channels on or off ([email] and/or
+  /// [inApp]; null leaves one as it is). Returns both as saved. Only for a
+  /// server that has report cards: `AppUser.weeklyReportInApp`.
+  Future<({bool? email, bool? inApp})> setWeeklyReport({
+    bool? email,
+    bool? inApp,
+  }) async {
+    final res = await _dio.patch<Map<String, dynamic>>(
+      '/notifications/preferences',
+      data: {
+        'weeklyReportEmail': ?email,
+        'weeklyReportInApp': ?inApp,
+      },
+    );
+    return (
+      email: res.data?['weeklyReportEmail'] as bool?,
+      inApp: res.data?['weeklyReportInApp'] as bool?,
+    );
+  }
+
   /// Turns badge unlock emails on or off. Returns the saved value.
   Future<bool> setAchievementEmails(bool on) async {
     final res = await _dio.patch<Map<String, dynamic>>(

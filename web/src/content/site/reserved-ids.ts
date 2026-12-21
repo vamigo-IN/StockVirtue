@@ -103,7 +103,7 @@ export const RESERVED_SLUGS = [
   // existing pages and route groups
   'about', 'contact', 'disclaimer', 'download', 'faq', 'features', 'privacy', 'terms', 'news', 'design-gallery',
   // app, infrastructure and W7 routes
-  'admin', 'api', 'brand', 'preview', 'organizer', 'academy',
+  'admin', 'api', 'brand', 'preview', 'organizer', 'organizers', 'academy', 'certificate', 'certificates',
   // route handlers and metadata routes
   'robots.txt', 'ads.txt', 'llms.txt', 'sitemap.xml', 'manifest.webmanifest', 'favicon.ico',
   // public/ folders and files

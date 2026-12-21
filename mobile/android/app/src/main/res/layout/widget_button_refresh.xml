@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Asks for new prices; turns while it does. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/refresh"
+    style="@style/WidgetButton"
+    android:contentDescription="@string/widget_refresh">
+
+    <ImageView
+        android:id="@+id/refresh_icon"
+        style="@style/WidgetButton.Icon"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_widget_refresh"/>
+
+    <ProgressBar
+        android:id="@+id/refresh_busy"
+        style="@style/WidgetButton.Icon"
+        android:indeterminateTint="@color/widget_text_soft"
+        android:visibility="gone"/>
+</FrameLayout>

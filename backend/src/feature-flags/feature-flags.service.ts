@@ -5,6 +5,10 @@ import { PrismaService } from '../prisma/prisma.service';
 export const FEATURE_MOBILE_OTP = 'mobile_otp_login';
 /// Kill-switch: when enabled, the backend rejects all new order placement.
 export const FEATURE_TRADING_HALTED = 'trading_halted';
+/// The daily Nifty 50 challenge (challenge/), on unless an admin turns it off.
+export const FEATURE_DAILY_CHALLENGE = 'daily_challenge';
+/// Sending the weekly report card (report-card/), on unless paused.
+export const FEATURE_WEEKLY_REPORT = 'weekly_report_card';
 
 /**
  * Admin-toggleable feature flags backed by the FeatureFlag table, cached in
@@ -40,6 +44,24 @@ export class FeatureFlagsService implements OnModuleInit {
           key: FEATURE_TRADING_HALTED,
           enabled: false,
           label: 'Trading halted (kill-switch)',
+        },
+      });
+      await this.prisma.featureFlag.upsert({
+        where: { key: FEATURE_DAILY_CHALLENGE },
+        update: {},
+        create: {
+          key: FEATURE_DAILY_CHALLENGE,
+          enabled: true,
+          label: 'Daily challenge',
+        },
+      });
+      await this.prisma.featureFlag.upsert({
+        where: { key: FEATURE_WEEKLY_REPORT },
+        update: {},
+        create: {
+          key: FEATURE_WEEKLY_REPORT,
+          enabled: true,
+          label: 'Weekly report card',
         },
       });
       await this.refresh();

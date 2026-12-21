@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and later round every widget alike. -->
+    <dimen name="widget_radius">@android:dimen/system_app_widget_background_radius</dimen>
+
+    <!-- What the widget holds is cut to its background's corners. Launchers
+         round a widget by themselves only up to 16dp, less than the phone's
+         radius above: a list's divider stuck out past the corner. -->
+    <style name="WidgetCard">
+        <item name="android:clipToOutline">true</item>
+    </style>
+    <dimen name="widget_list_side">0dp</dimen>
+    <dimen name="widget_row_start">16dp</dimen>
+    <dimen name="widget_row_end">12dp</dimen>
+</resources>

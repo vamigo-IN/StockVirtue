@@ -16,4 +16,12 @@ enum AppNotificationKind {
   /// opens the Daily summary screen. Turned on and off in Settings › Daily
   /// trade summary, not with a mute.
   tradeSummary,
+
+  /// A stock held split, gave bonus shares or paid a dividend.
+  corporateAction,
+
+  /// The weekly report card (server kind 'report-card'): its inbox item
+  /// opens the week's card. Turned on and off in Settings › Weekly report
+  /// card, not with a mute.
+  reportCard,
 }

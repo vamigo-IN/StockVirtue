@@ -41,6 +41,7 @@ class TournamentOrganizer {
     this.type,
     this.city,
     this.website,
+    this.logoUrl,
   });
 
   final String name;
@@ -50,12 +51,16 @@ class TournamentOrganizer {
   final String? city;
   final String? website;
 
+  /// Their logo, when they added one.
+  final String? logoUrl;
+
   factory TournamentOrganizer.fromJson(Map<String, dynamic> j) =>
       TournamentOrganizer(
         name: _str(j['name']) ?? 'Organizer',
         type: _str(j['type']),
         city: _str(j['city']),
         website: _str(j['website']),
+        logoUrl: j['logo'] is Map ? _str((j['logo'] as Map)['url']) : null,
       );
 
   /// "Student club · Nagpur".
@@ -114,6 +119,67 @@ class TournamentStanding {
   }
 }
 
+/// The person's certificate from a tournament that ended. Anyone with its
+/// code can check it on the website, where its QR code leads.
+class TournamentCertificate {
+  const TournamentCertificate({
+    required this.code,
+    required this.url,
+    this.name,
+    required this.nameChangesLeft,
+    required this.winner,
+    this.rank,
+    required this.ranked,
+    required this.returnPct,
+    required this.trades,
+    required this.issuedAt,
+  });
+
+  /// "7K2M-9QXR-4TWA".
+  final String code;
+
+  /// Its page on the website.
+  final String url;
+
+  /// The name on it; null until the person gives one.
+  final String? name;
+  final int nameChangesLeft;
+
+  /// One of the first three: the gold design.
+  final bool winner;
+
+  /// Null when they made too few trades to be ranked.
+  final int? rank;
+
+  /// How many were ranked.
+  final int ranked;
+  final double returnPct;
+  final int trades;
+  final DateTime issuedAt;
+
+  static TournamentCertificate? tryParse(Object? v) {
+    if (v is! Map) return null;
+    final code = _str(v['code']);
+    final url = _str(v['url']);
+    if (code == null || url == null) return null;
+    final rank = _intOrNull(v['rank']);
+    return TournamentCertificate(
+      code: code,
+      url: url,
+      name: _str(v['name']),
+      nameChangesLeft: _int(v['nameChangesLeft']),
+      winner: rank != null && _winners.contains(v['award']),
+      rank: rank,
+      ranked: _int(v['ranked']),
+      returnPct: _num(v['returnPct']),
+      trades: _int(v['trades']),
+      issuedAt: _date(v['issuedAt']),
+    );
+  }
+
+  static const _winners = {'first', 'second', 'third'};
+}
+
 /// A tournament as the lists show it.
 class TournamentSummary {
   const TournamentSummary({
@@ -135,6 +201,8 @@ class TournamentSummary {
     this.segmentLabels = const [],
     this.minTrades = 0,
     this.prizes,
+    this.showStandings = false,
+    this.finalized = false,
     this.cancelReason,
     required this.joined,
     this.me,
@@ -164,6 +232,12 @@ class TournamentSummary {
   final List<String> segmentLabels;
   final int minTrades;
   final String? prizes;
+
+  /// The organizer shows the standings on the website.
+  final bool showStandings;
+
+  /// It ended and the results are in, with everyone's certificate.
+  final bool finalized;
   final String? cancelReason;
   final bool joined;
 
@@ -172,6 +246,9 @@ class TournamentSummary {
 
   /// Joined and still in it (not left or removed).
   bool get inIt => joined && (me == null || me!.active);
+
+  /// The person has a certificate from it.
+  bool get hasCertificate => finalized && inIt;
 
   bool get isFull =>
       (maxParticipants ?? 0) > 0 && participants >= maxParticipants!;
@@ -200,6 +277,8 @@ class TournamentSummary {
         segmentLabels: _strings(j['segmentLabels']),
         minTrades: _int(j['minTrades']),
         prizes: _str(j['prizes']),
+        showStandings: j['showStandings'] == true,
+        finalized: j['finalized'] == true,
         cancelReason: _str(j['cancelReason']),
         joined: j['joined'] == true,
         me: TournamentStanding.tryParse(j['me']),
@@ -248,6 +327,8 @@ class TournamentDetail {
     this.ranked = 0,
     this.leaderboard = const [],
     this.me,
+    this.certificate,
+    this.webUrl,
     this.preview = false,
   });
 
@@ -264,6 +345,12 @@ class TournamentDetail {
   final int ranked;
   final List<TournamentRow> leaderboard;
   final TournamentStanding? me;
+
+  /// The person's certificate, once the results are in.
+  final TournamentCertificate? certificate;
+
+  /// Its page on the website, while that shows the standings.
+  final String? webUrl;
 
   /// Found by its code: no leaderboard yet.
   final bool preview;
@@ -282,6 +369,8 @@ class TournamentDetail {
         if (r is Map) TournamentRow.fromJson(Map<String, dynamic>.from(r)),
     ],
     me: TournamentStanding.tryParse(j['me']),
+    certificate: TournamentCertificate.tryParse(j['certificate']),
+    webUrl: _str(j['webUrl']),
     preview: preview,
   );
 }

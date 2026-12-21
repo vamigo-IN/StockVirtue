@@ -1,9 +1,10 @@
 import { IsBoolean, IsOptional } from 'class-validator';
 
 /**
- * The daily trade summary's two channels: one summary after the market
- * closes (16:00 IST) on days you traded, with every trade and its P&L. Send
- * either or both; at least one. Apps up to 1.4.x send only `tradeEmails`.
+ * The channels of the daily trade summary (after the market closes, 16:00
+ * IST, on days you traded) and of the weekly report card (on the weekend
+ * after a week in which you closed a trade). Send those that change; at
+ * least one. Apps up to 1.4.x send only `tradeEmails`.
  */
 export class UpdatePrefsDto {
   /** By email. */
@@ -20,4 +21,14 @@ export class UpdatePrefsDto {
   @IsOptional()
   @IsBoolean()
   tradeSummaryInApp?: boolean;
+
+  /** The weekly report card, in the app and with a push. */
+  @IsOptional()
+  @IsBoolean()
+  weeklyReportInApp?: boolean;
+
+  /** The weekly report card, by email. */
+  @IsOptional()
+  @IsBoolean()
+  weeklyReportEmail?: boolean;
 }

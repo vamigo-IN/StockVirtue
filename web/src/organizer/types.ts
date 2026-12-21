@@ -15,6 +15,18 @@ export interface OrganizerMe {
   lastLoginAt: string | null;
 }
 
+/** GET organizer/profile: their page on the website (and every change). */
+export interface OrganizerProfile {
+  orgName: string;
+  orgType: string | null;
+  city: string | null;
+  website: string | null;
+  about: string | null;
+  aboutMax: number;
+  logo: { url: string; width: number; height: number } | null;
+  pageUrl: string;
+}
+
 export type Phase = 'upcoming' | 'live' | 'ended' | 'cancelled';
 
 export const SEGMENTS = ['EQUITY', 'FNO', 'COMMODITY', 'CURRENCY'] as const;
@@ -65,6 +77,8 @@ export interface StandingRow {
   returnPct: number;
   trades: number;
   qualified: boolean;
+  /** Their certificate, once it has ended. An older API doesn't send it. */
+  certificate?: { code: string; url: string; name: string | null } | null;
 }
 
 /** GET organizer/tournaments/:id (and what every change returns). */
@@ -89,6 +103,10 @@ export interface TournamentDetail {
     segments: Segment[];
     minTrades: number;
     joinQuestion: string | null;
+    /** The website shows the standings. An older API doesn't send it, or
+     *  the page's address (null while it has none). */
+    showStandings?: boolean;
+    webUrl?: string | null;
     status: 'ACTIVE' | 'CANCELLED';
     phase: Phase;
     cancelReason: string | null;
@@ -122,4 +140,5 @@ export interface TournamentInput {
   segments: Segment[];
   minTrades: number | string;
   joinQuestion: string;
+  showStandings: boolean;
 }

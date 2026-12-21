@@ -32,6 +32,7 @@ import {
   FeatureFlagsService,
   FEATURE_MOBILE_OTP,
   FEATURE_TRADING_HALTED,
+  FEATURE_WEEKLY_REPORT,
 } from '../feature-flags/feature-flags.service';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminAuthService } from './admin-auth.service';
@@ -855,6 +856,10 @@ export class AdminController {
             key: FEATURE_TRADING_HALTED,
             enabled: this.flags.isEnabled(FEATURE_TRADING_HALTED, false),
           },
+          weeklyReport: {
+            key: FEATURE_WEEKLY_REPORT,
+            enabled: this.flags.isEnabled(FEATURE_WEEKLY_REPORT, true),
+          },
         }),
       }),
     );
@@ -907,7 +912,11 @@ export class AdminController {
     @Body() body: { key?: string; enabled?: string },
     @Res() res: Response,
   ) {
-    const allowed: string[] = [FEATURE_MOBILE_OTP, FEATURE_TRADING_HALTED];
+    const allowed: string[] = [
+      FEATURE_MOBILE_OTP,
+      FEATURE_TRADING_HALTED,
+      FEATURE_WEEKLY_REPORT,
+    ];
     if (body.key && allowed.includes(body.key)) {
       const enabled = body.enabled === 'true';
       await this.flags.setEnabled(body.key, enabled);

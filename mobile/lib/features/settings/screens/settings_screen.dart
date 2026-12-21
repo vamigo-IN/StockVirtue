@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/preferences.dart';
 import '../../../data/models/order.dart';
 import '../../auth/auth_controller.dart';
+import '../../challenge/challenge_repository.dart';
+import '../../challenge/widgets/challenge_notify_tile.dart';
 import '../../market/screens/market_calendar_screen.dart';
 import '../../news/news_repository.dart';
 import '../../notifications/notifications_provider.dart';
@@ -12,6 +14,9 @@ import '../../notifications/notifications_provider.dart';
 enum SettingsSection {
   /// The daily trade summary's Email and In app switches.
   dailyTradeSummary,
+
+  /// The weekly report card's.
+  weeklyReportCard,
 }
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -26,14 +31,14 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  final _summaryKey = GlobalKey();
+  final _keys = {for (final s in SettingsSection.values) s: GlobalKey()};
 
   @override
   void initState() {
     super.initState();
-    if (widget.focus == SettingsSection.dailyTradeSummary) {
+    if (widget.focus case final focus?) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _summaryKey.currentContext;
+        final target = _keys[focus]!.currentContext;
         if (target != null && target.mounted) {
           Scrollable.ensureVisible(
             target,
@@ -122,10 +127,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             // used to be a single email toggle under "Email").
             _SectionTitle('Daily trade summary'),
             _SettingsCard(
-              key: _summaryKey,
+              key: _keys[SettingsSection.dailyTradeSummary],
               children: const [_TradeSummaryToggles()],
             ),
             const SizedBox(height: 18),
+            // Only against a server that has report cards.
+            if (ref.watch(
+                  authControllerProvider.select(
+                    (u) => u.value?.weeklyReportInApp,
+                  ),
+                ) !=
+                null) ...[
+              _SectionTitle('Weekly report card'),
+              _SettingsCard(
+                key: _keys[SettingsSection.weeklyReportCard],
+                children: const [_ReportCardToggles()],
+              ),
+              const SizedBox(height: 18),
+            ],
             // Only against a server that offers the switch.
             if (ref.watch(
                   authControllerProvider.select(
@@ -135,6 +154,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 null) ...[
               _SectionTitle('Badges'),
               _SettingsCard(children: const [_BadgeEmailToggle()]),
+              const SizedBox(height: 18),
+            ],
+            // Not while the challenge is off, nor before it's known.
+            if (ref.watch(challengeProvider).value != null) ...[
+              _SectionTitle('Daily challenge'),
+              _SettingsCard(children: const [ChallengeNotifyTile()]),
               const SizedBox(height: 18),
             ],
             _SectionTitle('News alerts'),
@@ -149,8 +174,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   hint:
                       'On. This device is registered for push, so order fills, '
                       'price alerts, news alerts, market-close reminders, your '
-                      'daily trade summary (if on) and updates arrive even when '
-                      'the app is closed. Mute categories above.',
+                      'daily trade summary and weekly report card (if on) and '
+                      'updates arrive even when the app is closed. Mute '
+                      'categories above.',
                 ),
                 _Divider(),
                 _DeferredRow(
@@ -365,37 +391,94 @@ class _ChoiceRow<T> extends StatelessWidget {
   }
 }
 
-/// The daily trade summary's two channels, both off unless the person turns
-/// them on, saved on the account (the server sends the summary): Email, and
-/// In app (an inbox notification with a push). The In app switch only shows
-/// when the server offers it (older servers know the email one only).
+/// The daily trade summary's channels, both off unless the person turns them
+/// on.
 class _TradeSummaryToggles extends ConsumerWidget {
   const _TradeSummaryToggles();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(authControllerProvider).value;
+    return _ChannelToggles(
+      id: 'summary',
+      name: 'daily trade summary',
+      about: 'One summary after the market closes on days you trade: every '
+          'trade, realized P&L, charges and net.',
+      address: user?.email,
+      emailNote: ' Referral and security emails are always sent.',
+      email: user?.tradeEmailsOptIn ?? false,
+      inApp: user?.tradeSummaryInApp,
+      onSave: ref.read(authControllerProvider.notifier).setTradeSummary,
+    );
+  }
+}
+
+/// The weekly report card's channels: in the app unless the person turns it
+/// off, by email only if they turn it on.
+class _ReportCardToggles extends ConsumerWidget {
+  const _ReportCardToggles();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(authControllerProvider).value;
+    return _ChannelToggles(
+      id: 'report-card',
+      name: 'weekly report card',
+      about: 'On Saturday morning, after a week in which you closed a trade: '
+          'net P&L, win rate, best and worst trade, holding time and '
+          'stop-loss use.',
+      address: user?.email,
+      email: user?.weeklyReportEmail ?? false,
+      inApp: user?.weeklyReportInApp,
+      onSave: ref.read(authControllerProvider.notifier).setWeeklyReport,
+    );
+  }
+}
+
+/// Two ways to get something the server sends, saved on the account: Email,
+/// and In app (an inbox notification with a push). The In app switch only
+/// shows when the server offers it.
+class _ChannelToggles extends StatelessWidget {
+  const _ChannelToggles({
+    required this.id,
+    required this.name,
+    required this.about,
+    required this.address,
+    this.emailNote = '',
+    required this.email,
+    required this.inApp,
+    required this.onSave,
+  });
+
+  /// In the switches' keys: "summary-email", "summary-in-app".
+  final String id;
+  final String name;
+  final String about;
+  final String? address;
+
+  /// Said after the address.
+  final String emailNote;
+  final bool email;
+  final bool? inApp;
+  final Future<void> Function({bool? email, bool? inApp}) onSave;
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final hint = TextStyle(
       fontSize: 11.5,
       color: scheme.onSurface.withValues(alpha: 0.6),
     );
     const title = TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5);
-    final user = ref.watch(authControllerProvider).value;
-    final email = user?.tradeEmailsOptIn ?? false;
-    final inApp = user?.tradeSummaryInApp;
-    final address = user?.email;
+    final inApp = this.inApp;
 
     Future<void> save({bool? email, bool? inApp}) async {
       try {
-        await ref
-            .read(authControllerProvider.notifier)
-            .setTradeSummary(email: email, inApp: inApp);
+        await onSave(email: email, inApp: inApp);
       } catch (_) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Could not update the daily trade summary'),
-            ),
+            SnackBar(content: Text('Could not update the $name')),
           );
         }
       }
@@ -406,24 +489,18 @@ class _TradeSummaryToggles extends ConsumerWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
-          child: Text(
-            'One summary after the market closes on days you trade: every '
-            'trade, realized P&L, charges and net.',
-            style: hint,
-          ),
+          child: Text(about, style: hint),
         ),
         SwitchListTile.adaptive(
-          key: const Key('summary-email'),
+          key: Key('$id-email'),
           value: email,
           // Without an address it can only be turned off.
-          onChanged: user == null || (address == null && !email)
-              ? null
-              : (v) => save(email: v),
+          onChanged: address == null && !email ? null : (v) => save(email: v),
           title: const Text('Email', style: title),
           subtitle: Text(
             address == null
                 ? 'Add an email address to your profile to get it by email.'
-                : 'To $address. Referral and security emails are always sent.',
+                : 'To $address.$emailNote',
             style: hint,
           ),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
@@ -432,7 +509,7 @@ class _TradeSummaryToggles extends ConsumerWidget {
         if (inApp != null) ...[
           const _Divider(),
           SwitchListTile.adaptive(
-            key: const Key('summary-in-app'),
+            key: Key('$id-in-app'),
             value: inApp,
             onChanged: (v) => save(inApp: v),
             title: const Text('In app', style: title),
@@ -820,6 +897,11 @@ const _notifKindEntries = <(AppNotificationKind, String, String)>[
     AppNotificationKind.expirySettlement,
     'F&O expiry settlement',
     'When expiring contracts close on the settlement run',
+  ),
+  (
+    AppNotificationKind.corporateAction,
+    'Splits, bonuses and dividends',
+    'When a stock you hold splits, gives free shares or pays a dividend',
   ),
   (
     AppNotificationKind.info,

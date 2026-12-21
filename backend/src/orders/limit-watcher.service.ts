@@ -10,6 +10,7 @@ import {
 import { Order, OrderSide, OrderStatus, OrderType } from '@prisma/client';
 import { Exchange, isExchange } from '../common/exchange';
 import { isMarketOpen } from '../common/market-hours';
+import { CorporateActionHolds } from '../corporate-actions/corporate-action-holds';
 import { HolidaysService } from '../market/holidays.service';
 import { rupeesToPaise } from '../common/money';
 // (re-export needed below)
@@ -26,10 +27,11 @@ interface TrackedOrder {
   symboltoken: string;
   exchange: Exchange;
   side: OrderSide;
-  type: OrderType; // LIMIT, STOP_LOSS, STOP_LOSS_LIMIT, or TRAILING_STOP
+  type: OrderType; // one of TRACKED_TYPES
   thresholdRupees: number; // current limit / trigger price
   limitRupees: number | null; // only set for SL-L (used after trigger conversion)
   trailRupees: number | null; // only set for TRAILING_STOP
+  targetRupees: number | null; // only set for OCO (thresholdRupees: its stop)
 }
 
 const TRACKED_TYPES = [
@@ -37,6 +39,7 @@ const TRACKED_TYPES = [
   OrderType.STOP_LOSS,
   OrderType.STOP_LOSS_LIMIT,
   OrderType.TRAILING_STOP,
+  OrderType.OCO,
   // Queued after-market MARKET orders — filled at the open price on the first
   // live tick once the market opens (see decide()).
   OrderType.MARKET,
@@ -140,6 +143,7 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
     private readonly smartApiWs: SmartApiWsService,
     private readonly holidays: HolidaysService,
     @Optional() private readonly smartapi?: SmartApiService,
+    @Optional() private readonly actionHolds?: CorporateActionHolds,
   ) {}
 
   async onModuleInit() {
@@ -178,6 +182,7 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
     let thresholdP: bigint | null = null;
     let limitRupees: number | null = null;
     let trailRupees: number | null = null;
+    let targetRupees: number | null = null;
     if (order.type === OrderType.MARKET) {
       // Pending after-market order — limitPriceP holds the reservation price;
       // it fires on the first tick (see decide), not on a threshold crossing.
@@ -194,6 +199,11 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
       thresholdP = order.triggerPriceP;
       trailRupees =
         order.trailAmountP !== null ? Number(order.trailAmountP) / 100 : null;
+    } else if (order.type === OrderType.OCO) {
+      // Two ways out of one holding: the stop-loss and the target.
+      thresholdP = order.triggerPriceP;
+      targetRupees =
+        order.limitPriceP !== null ? Number(order.limitPriceP) / 100 : null;
     }
     if (thresholdP === null) return;
 
@@ -209,6 +219,7 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
       thresholdRupees,
       limitRupees,
       trailRupees,
+      targetRupees,
     });
     // A re-track (after a modify) starts with a clean slate.
     this.failures.delete(order.id);
@@ -252,6 +263,12 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** The company behind a symbol's tracked orders (they share a listing). */
+  private nameOf(ids: ReadonlySet<string>): string | null {
+    for (const id of ids) return this.tracked.get(id)?.symbol ?? null;
+    return null;
+  }
+
   private decide(
     order: TrackedOrder,
     ltp: number,
@@ -282,6 +299,14 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
           ? ltp >= order.thresholdRupees
           : ltp <= order.thresholdRupees;
       return { fire: false, convert: triggered };
+    }
+    if (order.type === OrderType.OCO) {
+      // A sell: down to the stop-loss or up to the target, whichever is
+      // first. The one order fills, so the other side is gone with it.
+      const fire =
+        ltp <= order.thresholdRupees ||
+        (order.targetRupees !== null && ltp >= order.targetRupees);
+      return { fire, convert: false };
     }
     return { fire: false, convert: false };
   }
@@ -353,6 +378,11 @@ export class LimitWatcherService implements OnModuleInit, OnModuleDestroy {
     const key = `${tick.exchange}:${tick.token}`;
     const ids = this.byToken.get(key);
     if (!ids || ids.size === 0) return;
+    // A stock that splits today: its orders don't fill, convert or trail
+    // until they are at the new price (corporate-action-holds.ts).
+    if (this.actionHolds?.of(tick.exchange, tick.token, this.nameOf(ids))) {
+      return;
+    }
     const toFire: string[] = [];
     const toConvert: string[] = [];
     for (const id of ids) {

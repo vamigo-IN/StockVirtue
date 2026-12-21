@@ -5,7 +5,9 @@
 /// both trading achievements AND academy progress, as one honorific shown next
 /// to a user's name in rooms and on the leaderboard.
 ///
-/// Thresholds are calibrated against the ~20-badge catalog in badge-catalog.ts.
+/// Thresholds were set for the first 20 badges in badge-catalog.ts. The five
+/// daily-challenge streak badges came later and raised none of them, so nobody
+/// lost a rank.
 export function traderTag(unlockedBadges: number): string {
   if (unlockedBadges >= 18) return 'Market Master';
   if (unlockedBadges >= 13) return 'Expert';

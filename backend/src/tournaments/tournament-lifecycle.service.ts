@@ -15,6 +15,7 @@ import {
 } from '../portfolio/portfolio.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { inBackgroundJob } from '../smartapi/smartapi.rate-limiter';
+import { TournamentCertificatesService } from './tournament-certificates.service';
 import { TournamentNoticesService } from './tournament-notices.service';
 import {
   istText,
@@ -55,7 +56,12 @@ interface EndingTournament {
   name: string;
   capitalP: bigint;
   minTrades: number;
-  organizer: { email: string; orgName: string; contactName: string };
+  organizer: {
+    email: string;
+    orgName: string;
+    contactName: string;
+    logoKey: string | null;
+  };
 }
 
 /// Drives hosted tournaments through their bells:
@@ -66,8 +72,8 @@ interface EndingTournament {
 ///   • END (endsAt): trading is refused from the bell (TradingAccountGuard);
 ///     pending orders are cancelled, every account's books are read once and
 ///     priced, and each entry's equity, trades and rank are stored, so the
-///     result can't move. Everyone is told where they finished, and the
-///     organizer gets an email.
+///     result can't move. Everyone still in it gets a certificate and is
+///     told where they finished, and the organizer gets an email.
 ///
 /// As RoomsLifecycleService: a timer for the next bell, a sweep at startup
 /// and at least every minute, transitions claimed with conditional updates,
@@ -88,6 +94,7 @@ export class TournamentLifecycleService
     private readonly prisma: PrismaService,
     private readonly portfolio: PortfolioService,
     private readonly tournaments: TournamentsService,
+    private readonly certificates: TournamentCertificatesService,
     private readonly notices: TournamentNoticesService,
     private readonly mail: MailService,
     config: ConfigService<AppConfig, true>,
@@ -163,7 +170,12 @@ export class TournamentLifecycleService
           capitalP: true,
           minTrades: true,
           organizer: {
-            select: { email: true, orgName: true, contactName: true },
+            select: {
+              email: true,
+              orgName: true,
+              contactName: true,
+              logoKey: true,
+            },
           },
         },
       });
@@ -285,28 +297,37 @@ export class TournamentLifecycleService
       t.capitalP,
       t.minTrades,
     );
-    const rung = await this.prisma.$transaction(async (tx) => {
-      const claim = await tx.tournament.updateMany({
-        where: { id: t.id, finalizedAt: null, status: 'ACTIVE' },
-        data: { finalizedAt: pending.books.readAt },
-      });
-      if (claim.count === 0) return false;
-      for (const s of standings) {
-        await tx.tournamentEntry.update({
-          where: { id: s.entryId },
-          data: {
-            finalEquityP: s.equityP,
-            finalTrades: s.trades,
-            finalRank: s.rank,
-          },
+    const rung = await this.prisma.$transaction(
+      async (tx) => {
+        const claim = await tx.tournament.updateMany({
+          where: { id: t.id, finalizedAt: null, status: 'ACTIVE' },
+          data: { finalizedAt: pending.books.readAt },
         });
-      }
-      return true;
-    });
+        if (claim.count === 0) return false;
+        for (const s of standings) {
+          await tx.tournamentEntry.update({
+            where: { id: s.entryId },
+            data: {
+              finalEquityP: s.equityP,
+              finalTrades: s.trades,
+              finalRank: s.rank,
+            },
+          });
+        }
+        return true;
+      },
+      // Up to 10,000 participants, one row each.
+      { timeout: 60_000 },
+    );
     if (!rung) return;
     this.tournaments.forget(t.id);
+    // One that fails here is issued when its holder opens the tournament.
+    const issued = await this.certificates.issue(t.id).catch((err: Error) => {
+      this.logger.warn(`Certificates of ${t.id} failed: ${err.message}`);
+      return 0;
+    });
     this.logger.log(
-      `Tournament ${t.id} finalized — ${standings.length} result(s) stored`,
+      `Tournament ${t.id} finalized — ${standings.length} result(s) stored, ${issued} certificate(s) issued`,
     );
 
     const entryOf = new Map(pending.entries.map((e) => [e.id, e]));
@@ -318,7 +339,7 @@ export class TournamentLifecycleService
         .map((s) => ({
           userId: entryOf.get(s.entryId)!.userId,
           title: `${t.name} has ended`,
-          body: resultText(s, ranked, t.minTrades),
+          body: `${resultText(s, ranked, t.minTrades)} Your certificate is ready.`,
         })),
     );
     void this.emailOrganizer(t, standings, byAccount.size, ranked).catch(
@@ -365,10 +386,15 @@ export class TournamentLifecycleService
         podium.length ? this.mail.detailTable(podium) : '',
         this.mail.button('See the standings', url),
         this.mail.para(
-          'In the organizer portal you can download every result as a spreadsheet.',
+          'Everyone who was in it at the end now has a certificate in the StockVirtue app, with your name beside ours. In the organizer portal you can see each one and download every result as a spreadsheet.',
         ),
+        t.organizer.logoKey
+          ? ''
+          : this.mail.para(
+              `Want your logo on the certificates? <a href="${this.siteUrl}/organizer/admin/profile">Add it in the portal</a> and they all show it.`,
+            ),
       ].join(''),
-      `The final standings of ${t.name} are in: ${ranked} of ${participants} ranked. ${podium.map((p) => `${p.label} ${p.value}`).join('; ')}. See them: ${url}`,
+      `The final standings of ${t.name} are in: ${ranked} of ${participants} ranked. ${podium.map((p) => `${p.label} ${p.value}`).join('; ')}. Everyone who was in it at the end has a certificate in the app. See them: ${url}${t.organizer.logoKey ? '' : ` Add your logo to the certificates: ${this.siteUrl}/organizer/admin/profile`}`,
       { kind: 'tournament-results' },
     );
   }

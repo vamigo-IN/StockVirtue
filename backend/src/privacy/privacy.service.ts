@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { PrivacyRequestStatus, User } from '@prisma/client';
+import { Prisma, PrivacyRequestStatus, User } from '@prisma/client';
 import { enforceRateLimit } from '../common/rate-limit';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -11,6 +11,25 @@ import { RECIPIENTS } from './privacy.constants';
 
 /** Most rows of one kind put in a data export (the newest). */
 const EXPORT_ROWS = 20_000;
+
+/** The splits, bonuses and dividends on one account's holdings. */
+const CORPORATE_ACTIONS = {
+  orderBy: { createdAt: 'desc' },
+  take: EXPORT_ROWS,
+  select: {
+    action: { select: { symbol: true, kind: true, exDate: true } },
+    exchange: true,
+    product: true,
+    qtyBefore: true,
+    qtyAfter: true,
+    avgBeforeP: true,
+    avgAfterP: true,
+    cashP: true,
+    ordersChanged: true,
+    ordersCancelled: true,
+    createdAt: true,
+  },
+} satisfies Prisma.CorporateActionEntryFindManyArgs;
 /** Data exports per account per hour. */
 const EXPORTS_PER_HOUR = 5;
 
@@ -165,6 +184,9 @@ export class PrivacyService {
       referredBy,
       referrals,
       tournamentEntries,
+      corporateActions,
+      challengePlayer,
+      challengeAnswers,
     ] = await Promise.all([
       this.prisma.wallet.findUnique({ where: { userId: id } }),
       this.prisma.walletCredit.findMany({ where: { userId: id }, ...recent }),
@@ -249,14 +271,28 @@ export class PrivacyService {
               organizer: { select: { orgName: true } },
             },
           },
+          certificate: {
+            select: { code: true, holderName: true, issuedAt: true },
+          },
           account: {
             select: {
               wallet: true,
               orders: { orderBy: { createdAt: 'desc' }, take: EXPORT_ROWS },
               positions: true,
+              corporateActionEntries: CORPORATE_ACTIONS,
             },
           },
         },
+      }),
+      this.prisma.corporateActionEntry.findMany({
+        where: { userId: id },
+        ...CORPORATE_ACTIONS,
+      }),
+      this.prisma.challengePlayer.findUnique({ where: { userId: id } }),
+      this.prisma.challengeAnswer.findMany({
+        where: { userId: id },
+        orderBy: { day: 'desc' },
+        take: EXPORT_ROWS,
       }),
     ]);
     const strip = <T extends object>(rows: T[], ...keys: string[]) =>
@@ -289,6 +325,8 @@ export class PrivacyService {
         adultConfirmedAt: user.adultConfirmedAt,
         tradeEmails: user.tradeEmailsOptIn,
         tradeSummaryInApp: user.tradeSummaryInApp,
+        weeklyReportInApp: user.weeklyReportInApp,
+        weeklyReportEmail: user.weeklyReportEmail,
         achievementEmails: user.achievementEmails,
         consentHistory: consents,
         nominee,
@@ -299,6 +337,7 @@ export class PrivacyService {
         walletCredits: strip(walletCredits, 'userId'),
         orders: strip(orders, 'userId'),
         positions: strip(positions, 'userId'),
+        splitsAndDividends: corporateActions,
         dailySnapshots: strip(snapshots, 'userId'),
         watchlists: watchlists.map((w) => ({
           name: w.name,
@@ -317,10 +356,12 @@ export class PrivacyService {
         finalEquity: e.finalEquityP,
         finalTrades: e.finalTrades,
         finalRank: e.finalRank,
+        certificate: e.certificate,
         account: {
           wallet: e.account.wallet,
           orders: strip(e.account.orders, 'userId'),
           positions: strip(e.account.positions, 'userId'),
+          splitsAndDividends: e.account.corporateActionEntries,
         },
       })),
       rooms: {
@@ -340,6 +381,14 @@ export class PrivacyService {
         // Academy bonuses (amounts in paise) and the rewarded ads watched for them.
         bonuses: strip(bonuses, 'userId', 'id', 'creditId'),
         rewardedAds: adTickets,
+      },
+      // The daily Nifty 50 challenge: streaks in trading days answered.
+      dailyChallenge: {
+        streak: challengePlayer?.streak ?? 0,
+        bestStreak: challengePlayer?.bestStreak ?? 0,
+        lastDayAnswered: challengePlayer?.lastDay ?? null,
+        pushes: challengePlayer?.notify ?? true,
+        answers: strip(challengeAnswers, 'userId'),
       },
       news: {
         bookmarks: bookmarks.map((b) => ({

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home-screen widgets' colours: the app's light theme
+     (lib/core/theme.dart, lib/core/design/tokens.dart). values-night has the
+     dark one; a widget follows the phone's own light or dark mode. -->
+<resources>
+    <color name="widget_background">#FFFFFF</color>
+    <color name="widget_border">#E4E7EC</color>
+    <color name="widget_text">#101828</color>
+    <color name="widget_text_soft">#475467</color>
+    <color name="widget_up">#079455</color>
+    <color name="widget_up_soft">#1A079455</color>
+    <color name="widget_down">#D92D20</color>
+    <color name="widget_down_soft">#1AD92D20</color>
+</resources>

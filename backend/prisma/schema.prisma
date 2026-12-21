@@ -47,6 +47,10 @@ enum OrderType {
   STOP_LOSS // SL-M: triggers a market fill when price crosses triggerPriceP
   STOP_LOSS_LIMIT // SL-L: trigger flips the order into a regular pending LIMIT
   TRAILING_STOP // SELL only — trigger ratchets up with LTP, fires on retracement
+  // SELL only: a stop-loss (triggerPriceP) and a target (limitPriceP) on the
+  // same shares in one order, so whichever is reached first sells them and
+  // the other is gone with it ("one cancels the other").
+  OCO
 }
 
 enum OrderStatus {
@@ -323,6 +327,11 @@ model User {
   /// The daily trade summary IN THE APP: the same summary as a notification
   /// (inbox, and a push to their phones). Default OFF; on days they trade.
   tradeSummaryInApp       Boolean    @default(false)
+  /// The weekly report card in the app (inbox and push), on the weekend
+  /// after a week in which they closed a trade. On until they turn it off.
+  weeklyReportInApp       Boolean    @default(true)
+  /// The same card by email. Default OFF.
+  weeklyReportEmail       Boolean    @default(false)
   /// An email when a badge unlocks. Default OFF (owner, 14 Dec 2026; it used
   /// to go to everyone with an address); turned on in the app's Settings.
   /// Every unlock still gets its notification in the app.
@@ -365,36 +374,39 @@ model User {
   /// (rule 8(2)); this is when the notice went out.
   inactivityNoticeAt      DateTime?
 
-  watchlists         Watchlist[]
-  wallet             Wallet?
-  orders             Order[]
-  positions          Position[]
-  leaderboard        LeaderboardEntry?
-  deviceTokens       DeviceToken[]
-  priceAlerts        PriceAlert[]
-  notifications      Notification[]
-  portfolioSnapshots PortfolioSnapshot[]
-  ownedRooms         Room[]               @relation("RoomOwner")
-  roomMemberships    RoomMember[]
-  walletCredits      WalletCredit[]
-  referredBy         User?                @relation("UserReferrals", fields: [referredById], references: [id], onDelete: SetNull)
-  referrals          User[]               @relation("UserReferrals")
-  achievements       UserAchievement[]
-  lessonProgress     LessonProgress[]
-  quizAttempts       QuizAttempt[]
+  watchlists             Watchlist[]
+  wallet                 Wallet?
+  orders                 Order[]
+  positions              Position[]
+  leaderboard            LeaderboardEntry?
+  deviceTokens           DeviceToken[]
+  priceAlerts            PriceAlert[]
+  notifications          Notification[]
+  portfolioSnapshots     PortfolioSnapshot[]
+  ownedRooms             Room[]                 @relation("RoomOwner")
+  roomMemberships        RoomMember[]
+  walletCredits          WalletCredit[]
+  corporateActionEntries CorporateActionEntry[]
+  referredBy             User?                  @relation("UserReferrals", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals              User[]                 @relation("UserReferrals")
+  achievements           UserAchievement[]
+  lessonProgress         LessonProgress[]
+  quizAttempts           QuizAttempt[]
   /// Present only for newsroom staff (see StaffProfile).
-  staffProfile       StaffProfile?
-  roles              UserRole[]
-  newsBookmarks      NewsBookmark[]
-  newsAlerts         NewsAlertPreference?
-  consents           ConsentRecord[]
-  privacyNominee     PrivacyNominee?
-  privacyRequests    PrivacyRequest[]
-  signupReminders    SignupReminder[]
-  learningRewards    LearningReward[]
-  rewardedAdTickets  RewardedAdTicket[]
-  bonusQuizAttempts  BonusQuizAttempt[]
-  bonusQuizEntries   BonusQuizEntry[]
+  staffProfile           StaffProfile?
+  roles                  UserRole[]
+  newsBookmarks          NewsBookmark[]
+  newsAlerts             NewsAlertPreference?
+  consents               ConsentRecord[]
+  privacyNominee         PrivacyNominee?
+  privacyRequests        PrivacyRequest[]
+  signupReminders        SignupReminder[]
+  learningRewards        LearningReward[]
+  rewardedAdTickets      RewardedAdTicket[]
+  bonusQuizAttempts      BonusQuizAttempt[]
+  bonusQuizEntries       BonusQuizEntry[]
+  challengeAnswers       ChallengeAnswer[]
+  challengePlayer        ChallengePlayer?
 
   /// Set only on a hosted tournament's trading account (see TournamentEntry):
   /// the person it belongs to. Such a row has its own wallet (the
@@ -797,6 +809,114 @@ model Position {
   @@map("positions")
 }
 
+/// What a company did to its shares, as the simulator applies it (owner,
+/// 18 Dec 2026): a cash dividend, a split (or consolidation) of the face
+/// value, or a bonus issue. From NSE's corporate actions list, or entered
+/// by an admin.
+enum CorporateActionKind {
+  DIVIDEND
+  SPLIT
+  BONUS
+}
+
+enum CorporateActionStatus {
+  /// Waiting for its ex-date.
+  SCHEDULED
+  /// Done: holdings and pending orders adjusted, dividends paid.
+  APPLIED
+  /// An admin chose not to apply it.
+  SKIPPED
+}
+
+/// One corporate action of one company. Applied before the market opens on
+/// its ex-date to every open holding of the company's NSE and BSE listings
+/// (corporate-actions.service.ts). A dividend is paid into the wallet and
+/// counts as profit, as in real "total return"; a split or bonus multiplies
+/// the shares and divides the average and the pending orders' prices.
+model CorporateAction {
+  id            String                @id @default(cuid())
+  /// The company's NSE symbol, as the scrip master names it (BOSCHLTD).
+  symbol        String                @db.VarChar(40)
+  /// NSE's series for it (EQ, BE, SM...).
+  series        String                @db.VarChar(4)
+  company       String                @db.VarChar(200)
+  isin          String?               @db.VarChar(12)
+  kind          CorporateActionKind
+  /// The first day the shares trade without it (the record date, under T+1).
+  exDate        DateTime              @db.Date
+  recordDate    DateTime?             @db.Date
+  /// DIVIDEND: paise per share.
+  amountP       BigInt?
+  /// SPLIT and BONUS: shares after = shares before × ratioNum / ratioDen.
+  ratioNum      Int?
+  ratioDen      Int?
+  /// NSE's own words for it (or the admin's).
+  subject       String                @db.VarChar(500)
+  /// 'nse' (the daily download) or 'admin' (entered by hand).
+  source        String                @default("nse") @db.VarChar(10)
+  /// The last download of NSE's list it was on. One NSE took off the list
+  /// is not applied by itself: an admin decides.
+  lastSeenAt    DateTime?
+  status        CorporateActionStatus @default(SCHEDULED)
+  appliedAt     DateTime?
+  /// SPLIT and BONUS: each listing's last price in the old shares, taken the
+  /// evening before ({"NSE:2181": "35012.50"}, rupees). It pays for a
+  /// fraction of a share, and tells an old price from a new one until the
+  /// stock trades on the ex-date (price-basis.ts).
+  pricesBefore  Json?
+  /// Price alerts changed to match (null: not done yet).
+  alertsChanged Int?
+  /// When its holders were told.
+  toldAt        DateTime?
+  /// What the run did: holdings changed, orders changed, cash paid, errors.
+  result        Json?
+  /// Why an admin skipped or entered it.
+  note          String?               @db.VarChar(500)
+  /// The admin who skipped or entered it (their email).
+  decidedBy     String?               @db.VarChar(160)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  entries CorporateActionEntry[]
+
+  @@unique([symbol, kind, exDate])
+  @@index([status, exDate])
+  @@map("corporate_actions")
+}
+
+/// One holding a corporate action changed: its quantity and average before
+/// and after, and the cash it paid (a dividend, or a fraction of a share).
+/// The P&L engine replays these with the fills (pnl.math.ts), and one per
+/// holding makes a run safe to repeat.
+model CorporateActionEntry {
+  id              String       @id @default(cuid())
+  actionId        String
+  userId          String
+  exchange        String
+  symboltoken     String
+  product         OrderProduct
+  qtyBefore       Int
+  qtyAfter        Int
+  avgBeforeP      BigInt
+  avgAfterP       BigInt
+  /// Cash into the wallet: the dividend, or a fraction of a share sold.
+  cashP           BigInt       @default(0)
+  /// Realised P&L booked on the position: the dividend, or the fraction's
+  /// cash less its cost.
+  bookedP         BigInt       @default(0)
+  /// Pending orders changed to match, and those cancelled (nothing left).
+  ordersChanged   Int          @default(0)
+  ordersCancelled Int          @default(0)
+  createdAt       DateTime     @default(now())
+
+  action CorporateAction @relation(fields: [actionId], references: [id], onDelete: Restrict)
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([actionId, userId, exchange, symboltoken, product])
+  @@index([userId, createdAt])
+  @@map("corporate_action_entries")
+}
+
 /// Multiplayer trading room. The room itself doesn't hold balances or
 /// trades — every member trades with their existing global wallet/
 /// positions. A [RoomMember.baselineEquityP] snapshot at join-time lets
@@ -1142,6 +1262,86 @@ model BonusQuizEntry {
   @@index([quizId, score(sort: Desc)])
   @@index([userId])
   @@map("bonus_quiz_entries")
+}
+
+enum ChallengeStatus {
+  /// Taking answers, or waiting for the day's close.
+  OPEN
+  SETTLED
+  /// The market didn't trade that day after all, or an admin called it off.
+  /// It counts for nothing and breaks no run.
+  CANCELLED
+}
+
+enum ChallengeChoice {
+  HIGHER
+  LOWER
+}
+
+/// The daily challenge (challenge/): will Nifty 50 close this trading day
+/// higher or lower than the close before it? One row per question, made when
+/// the question opens. Days without a row were never asked, so they break no
+/// run either.
+model ChallengeDay {
+  /// The trading day (IST) the question is about.
+  day            DateTime         @id @db.Date
+  /// When answers stop: the market's open that day.
+  locksAt        DateTime
+  status         ChallengeStatus  @default(OPEN)
+  /// Nifty 50's closes in points × 100: the one before, and the day's own.
+  previousCloseP Int?
+  closeP         Int?
+  /// The right answer. Null on a SETTLED day: it closed exactly level, and
+  /// every answer counts as right.
+  result         ChallengeChoice?
+  settledAt      DateTime?
+  /// The admin who set the close or called the day off (their email); null
+  /// when the server did it by itself.
+  decidedBy      String?          @db.VarChar(160)
+  createdAt      DateTime         @default(now())
+
+  answers ChallengeAnswer[]
+
+  @@index([status, day])
+  @@map("challenge_days")
+}
+
+/// One person's answer to one day's question. It can change until the lock.
+model ChallengeAnswer {
+  userId    String
+  day       DateTime        @db.Date
+  choice    ChallengeChoice
+  /// Null until the day is settled. The monthly board counts the true ones.
+  correct   Boolean?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question ChallengeDay @relation(fields: [day], references: [day], onDelete: Cascade)
+
+  @@id([userId, day])
+  @@index([day, userId])
+  @@map("challenge_answers")
+}
+
+/// A person's run of trading days answered in a row, right or wrong. Kept up
+/// to date when they answer; a run with a missed day since is over, which is
+/// seen from lastDay (challenge-rules.ts), not written here.
+model ChallengePlayer {
+  userId     String    @id
+  streak     Int       @default(0)
+  bestStreak Int       @default(0)
+  /// The latest trading day they answered for.
+  lastDay    DateTime? @db.Date
+  /// The morning reminder and the result, pushed to their phones.
+  notify     Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([lastDay])
+  @@map("challenge_players")
 }
 
 /// Singleton settings for the marketing website (stockvirtue.com), edited from
@@ -2887,6 +3087,19 @@ model Organizer {
   createdAt              DateTime        @default(now())
   updatedAt              DateTime        @updatedAt
 
+  /// Their page on the website: stockvirtue.com/organizers/<slug>. Made from
+  /// the name when first needed, and never changed after that.
+  slug        String?     @unique @db.VarChar(80)
+  /// What they write about themselves for that page (not the application's
+  /// [about], which is for our review only).
+  publicAbout String?     @db.VarChar(600)
+  /// Their logo, a WebP served from /media like the news pictures: on the
+  /// page, on certificates and in the app. Null: their name stands in.
+  logoKey     String?     @db.VarChar(200)
+  logoStore   MediaStore?
+  logoWidth   Int?
+  logoHeight  Int?
+
   sessions    OrganizerSession[]
   challenges  OrganizerLoginChallenge[]
   tournaments Tournament[]
@@ -2974,6 +3187,10 @@ model Tournament {
   /// One question every participant answers when joining, e.g. "Roll
   /// number": only the organizer sees the answers.
   joinQuestion    String?          @db.VarChar(80)
+  /// The organizer shows the standings (live, then final) on the website:
+  /// first names and initials, ranks and returns. Participants are told when
+  /// they join, or when it's switched on later.
+  showStandings   Boolean          @default(false)
   status          TournamentStatus @default(ACTIVE)
   cancelledAt     DateTime?
   cancelReason    String?          @db.VarChar(500)
@@ -3035,12 +3252,36 @@ model TournamentEntry {
   finalTrades   Int?
   finalRank     Int?
 
-  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  user       User       @relation("TournamentEntrant", fields: [userId], references: [id], onDelete: Cascade)
-  account    User       @relation("TournamentAccount", fields: [accountId], references: [id], onDelete: Cascade)
+  tournament  Tournament             @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user        User                   @relation("TournamentEntrant", fields: [userId], references: [id], onDelete: Cascade)
+  account     User                   @relation("TournamentAccount", fields: [accountId], references: [id], onDelete: Cascade)
+  certificate TournamentCertificate?
 
   @@unique([tournamentId, userId])
   @@index([userId])
   @@index([tournamentId, status])
   @@map("tournament_entries")
+}
+
+/// A certificate (owner, 18 Dec 2026): everyone in a hosted tournament at
+/// its end gets one, with the organizer's name or logo beside ours. Its code
+/// is printed on it and in its QR code, and anyone can check it at
+/// stockvirtue.com/certificate/<code>. The tournament, the organizer and the
+/// result aren't copied here: they're read when it's shown, so a later
+/// correction (a removed participant, a new rank) is always what the check
+/// says.
+model TournamentCertificate {
+  id          String   @id @default(uuid()) @db.Uuid
+  entryId     String   @unique @db.Uuid
+  /// 12 letters and digits, shown as "7K2M-9QXR-4TWA". Can't be guessed.
+  code        String   @unique @db.VarChar(12)
+  /// The name on it: their name in the app when it was issued, which they
+  /// may correct a few times. Null: they had none and have yet to give one.
+  holderName  String?  @db.VarChar(60)
+  nameChanges Int      @default(0)
+  issuedAt    DateTime @default(now())
+
+  entry TournamentEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@map("tournament_certificates")
 }

@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -30,6 +31,7 @@ import {
   OrganizerTokenDto,
   OrganizerVerifyDto,
 } from './organizer.dto';
+import { OrganizerProfileService } from './organizer-profile.service';
 import { OrganizerTournamentsService } from './organizer-tournaments.service';
 
 /**
@@ -41,6 +43,7 @@ export class OrganizerController {
   constructor(
     private readonly auth: OrganizerAuthService,
     private readonly tournaments: OrganizerTournamentsService,
+    private readonly profile: OrganizerProfileService,
     private readonly config: ConfigService<AppConfig, true>,
   ) {}
 
@@ -116,6 +119,41 @@ export class OrganizerController {
   async logout(@CurrentOrganizer() organizer: OrganizerPrincipal) {
     await this.auth.logout(organizer);
     return { ok: true };
+  }
+
+  // ── Their page on the website, and their logo ───────────────────────
+
+  @UseGuards(OrganizerAuthGuard)
+  @Get('profile')
+  page(@CurrentOrganizer() organizer: OrganizerPrincipal) {
+    return this.profile.view(organizer.organizerId);
+  }
+
+  /** The words about them on their page: { about }. */
+  @UseGuards(OrganizerAuthGuard)
+  @Patch('profile')
+  saveAbout(
+    @CurrentOrganizer() organizer: OrganizerPrincipal,
+    @Body() body: { about?: unknown },
+  ) {
+    return this.profile.saveAbout(organizer.organizerId, body?.about);
+  }
+
+  /** The logo itself (the image's bytes as the request's body). */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseGuards(OrganizerAuthGuard)
+  @Put('profile/logo')
+  setLogo(
+    @CurrentOrganizer() organizer: OrganizerPrincipal,
+    @Req() req: Request,
+  ) {
+    return this.profile.setLogo(organizer.organizerId, req);
+  }
+
+  @UseGuards(OrganizerAuthGuard)
+  @Delete('profile/logo')
+  removeLogo(@CurrentOrganizer() organizer: OrganizerPrincipal) {
+    return this.profile.removeLogo(organizer.organizerId);
   }
 
   // ── Tournaments ─────────────────────────────────────────────────────

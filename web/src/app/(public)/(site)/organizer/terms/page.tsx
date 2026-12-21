@@ -21,7 +21,7 @@ export default function OrganizerTermsPage() {
   return (
     <LegalShell
       title="Organizer terms"
-      updated="9 December 2026"
+      updated="18 December 2026"
       summary="The rules for organizations that host trading tournaments on StockVirtue, on top of our Terms & Conditions."
       breadcrumbs={[
         { name: 'Host a competition', href: '/organizer' },
@@ -55,8 +55,8 @@ export default function OrganizerTermsPage() {
       <h2>Prizes and fees</h2>
       <ul>
         <li>
-          Any prizes, certificates or rewards are offered and delivered by you,
-          not by StockVirtue. We don’t hold or pay out prizes.
+          Any prizes or rewards are offered and delivered by you, not by
+          StockVirtue. We don’t hold or pay out prizes.
         </li>
         <li>
           If you offer prizes or charge anyone to take part, you are
@@ -92,11 +92,55 @@ export default function OrganizerTermsPage() {
         </li>
         <li>
           Public tournaments are listed in the StockVirtue app for everyone.
-          Private ones are shown to anyone who has the joining code.
+          Private ones are shown in the app to anyone who has the joining code.
         </li>
         <li>
           Apply the rules you publish fairly. You can remove a participant who
           breaks them, and you must give the reason.
+        </li>
+      </ul>
+
+      <h2>Your page on our website</h2>
+      <ul>
+        <li>
+          Each approved organizer has a public page. It shows your
+          organization’s name, type, city, website, logo and the words you
+          write about yourself, and it lists all your tournaments, public and
+          private, with their dates, capital and number of participants. It
+          never shows a joining code.
+        </li>
+        <li>
+          For each tournament you choose whether the website shows the
+          standings. If you turn this on, participants appear by first name
+          and initial, with their rank, return and number of trades, and the
+          app tells them. Leave it off if your participants wouldn’t want
+          that.
+        </li>
+        <li>
+          Upload only a logo your organization owns or may use. You allow us to
+          show it on your page, in the app and on certificates. We may remove a
+          logo or text that breaks these terms, and we’ll tell you why.
+        </li>
+      </ul>
+
+      <h2>Certificates</h2>
+      <ul>
+        <li>
+          When a tournament ends, StockVirtue gives everyone who is still in it
+          a certificate with your name or logo beside ours. The first three get
+          a certificate of achievement, and everyone else a certificate of
+          participation.
+        </li>
+        <li>
+          Anyone who has a certificate’s code can check it on our website. They
+          see the name on it, the result, the tournament and your
+          organization’s name. A certificate stops being valid if you remove
+          its holder from the tournament.
+        </li>
+        <li>
+          A certificate records a result in a game played with virtual money.
+          Don’t present it as a qualification, or as proof of real trading or
+          returns.
         </li>
       </ul>
 

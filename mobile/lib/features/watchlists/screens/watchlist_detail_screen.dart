@@ -8,6 +8,8 @@ import '../../../data/models/watchlist.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../../../widgets/fno_badge.dart';
 import '../../../widgets/ui/stock_logo.dart';
+import '../../home_widgets/home_widgets_native.dart';
+import '../../home_widgets/widgets/add_to_home_button.dart';
 import '../../market/screens/stock_search_screen.dart';
 import '../../symbol/screens/symbol_detail_screen.dart';
 import '../../ticks/ticks_providers.dart';
@@ -271,6 +273,10 @@ class _WatchlistDetailScreenState
                     ),
                   ]
                 : [
+                    AddToHomeScreenButton(
+                      kind: HomeWidgetKind.list,
+                      place: (widgets) => widgets.addList(wl),
+                    ),
                     IconButton(
                       icon: const Icon(Icons.delete_sweep_outlined),
                       tooltip: 'Delete watchlist',

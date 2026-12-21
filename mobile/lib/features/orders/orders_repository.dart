@@ -107,11 +107,8 @@ class OrdersRepository {
         'quantity': quantity,
         'type': _typeToString(type),
         'product': orderProductToWire(product),
-        if ((type == OrderType.limit || type == OrderType.stopLossLimit) &&
-            limitPrice != null)
-          'limitPrice': limitPrice,
-        if ((type == OrderType.stopLoss || type == OrderType.stopLossLimit) &&
-            triggerPrice != null)
+        if (_hasLimit(type) && limitPrice != null) 'limitPrice': limitPrice,
+        if (_hasTrigger(type) && triggerPrice != null)
           'triggerPrice': triggerPrice,
         if (type == OrderType.trailingStop && trailAmount != null)
           'trailAmount': trailAmount,
@@ -119,6 +116,18 @@ class OrdersRepository {
     );
     return OrderRecord.fromJson(res.data!);
   }
+
+  /// Types that carry a limit price (an OCO's target).
+  static bool _hasLimit(OrderType t) =>
+      t == OrderType.limit ||
+      t == OrderType.stopLossLimit ||
+      t == OrderType.oco;
+
+  /// Types that carry a trigger price (an OCO's stop-loss).
+  static bool _hasTrigger(OrderType t) =>
+      t == OrderType.stopLoss ||
+      t == OrderType.stopLossLimit ||
+      t == OrderType.oco;
 
   static String _typeToString(OrderType t) {
     switch (t) {
@@ -132,6 +141,8 @@ class OrdersRepository {
         return 'STOP_LOSS_LIMIT';
       case OrderType.trailingStop:
         return 'TRAILING_STOP';
+      case OrderType.oco:
+        return 'OCO';
     }
   }
 
@@ -149,13 +160,9 @@ class OrdersRepository {
             'quantity': leg.quantity,
             'type': _typeToString(leg.type),
             'product': orderProductToWire(leg.product),
-            if ((leg.type == OrderType.limit ||
-                    leg.type == OrderType.stopLossLimit) &&
-                leg.limitPrice != null)
+            if (_hasLimit(leg.type) && leg.limitPrice != null)
               'limitPrice': leg.limitPrice,
-            if ((leg.type == OrderType.stopLoss ||
-                    leg.type == OrderType.stopLossLimit) &&
-                leg.triggerPrice != null)
+            if (_hasTrigger(leg.type) && leg.triggerPrice != null)
               'triggerPrice': leg.triggerPrice,
             if (leg.type == OrderType.trailingStop && leg.trailAmount != null)
               'trailAmount': leg.trailAmount,

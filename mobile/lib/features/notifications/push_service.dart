@@ -3,24 +3,21 @@ import 'dart:async';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart'
-    show Color, MaterialPageRoute, WidgetsBinding;
+    show Color, MaterialPageRoute, Widget, WidgetsBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_front.dart';
 import '../../core/navigation.dart';
 import '../../core/preferences.dart';
-import '../../data/models/tournament.dart';
-import '../academy/bonus_quiz_models.dart';
-import '../academy/screens/bonus_quiz_screen.dart';
+import '../../data/models/challenge.dart';
 import '../auth/auth_controller.dart';
+import '../challenge/challenge_repository.dart';
 import '../news/screens/news_reader_screen.dart';
 import '../ticks/ticks_providers.dart';
-import '../tournaments/screens/tournament_detail_screen.dart';
+import 'notification_target.dart';
 import 'notifications_provider.dart';
 import 'notifications_repository.dart';
-import 'screens/trade_summary_screen.dart';
-import 'trade_summary.dart';
 
 // FCM tokens: firebase_messaging 17 deprecates getToken, deleteToken and
 // onTokenRefresh in favour of register() and onRegistered, which hand out a
@@ -47,6 +44,16 @@ const _newsChannel = AndroidNotificationChannel(
   importance: Importance.high,
 );
 
+/// The daily challenge's reminder and result (the server names it too): not
+/// urgent, so no pop-up over another app, and a switch of its own in
+/// Android's settings.
+const _challengeChannel = AndroidNotificationChannel(
+  'stockvirtue_challenge',
+  'Daily challenge',
+  description: 'The morning reminder and the day’s result.',
+  importance: Importance.defaultImportance,
+);
+
 /// A news push's story: from FCM data, or a local notification's payload.
 /// Every kind of news push (breaking news, an editor's pick, a stock you
 /// follow) carries the same data, {type: 'news', slug, articleId,
@@ -70,14 +77,6 @@ NewsTap? _newsFromPayload(String? payload) {
   );
 }
 
-/// A daily trade summary push's summary (FCM data: every value a string).
-TradeSummaryNote? _summaryFromData(Map<String, dynamic> data) =>
-    data['kind'] == tradeSummaryKind ? TradeSummaryNote.tryParse(data) : null;
-
-/// A bonus quiz prize push's quiz.
-String? _quizFromData(Map<String, dynamic> data) =>
-    data['kind'] == 'bonus-quiz' ? bonusQuizIdOf(data) : null;
-
 /// Shows OS notifications and manages the FCM device token. Transport only:
 /// the backend decides what/when to notify; this displays what arrives and
 /// keeps the device token registered so background pushes reach a closed app.
@@ -85,8 +84,10 @@ class PushService {
   final _local = FlutterLocalNotificationsPlugin();
   bool _localReady = false;
 
-  /// Called when the reader taps a news notification the app displayed.
+  /// Called when a notification the app displayed is tapped: a news one,
+  /// and any other that opens a screen.
   void Function(NewsTap tap)? onNewsTap;
+  void Function(Widget target)? onTargetTap;
 
   Future<void> _ensureLocal() async {
     if (_localReady) return;
@@ -100,13 +101,19 @@ class PushService {
       init,
       onDidReceiveNotificationResponse: (response) {
         final tap = _newsFromPayload(response.payload);
-        if (tap != null) onNewsTap?.call(tap);
+        if (tap != null) {
+          onNewsTap?.call(tap);
+          return;
+        }
+        final target = targetOfPayload(response.payload);
+        if (target != null) onTargetTap?.call(target);
       },
     );
     final android = _local.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     await android?.createNotificationChannel(_androidChannel);
     await android?.createNotificationChannel(_newsChannel);
+    await android?.createNotificationChannel(_challengeChannel);
     _localReady = true;
   }
 
@@ -120,14 +127,14 @@ class PushService {
     }
   }
 
-  /// A news notification tapped while the app was closed, if that is what
-  /// launched it.
-  Future<NewsTap?> launchedFromNews() async {
+  /// What a notification the app displayed carried, if tapping it is what
+  /// launched the app.
+  Future<String?> launchPayload() async {
     try {
       await _ensureLocal();
       final details = await _local.getNotificationAppLaunchDetails();
       if (details?.didNotificationLaunchApp != true) return null;
-      return _newsFromPayload(details?.notificationResponse?.payload);
+      return details?.notificationResponse?.payload;
     } catch (_) {
       return null;
     }
@@ -135,13 +142,28 @@ class PushService {
 
   /// Display an OS notification (used for realtime socket events while the app
   /// is in the foreground; background FCM messages are shown by the OS itself).
-  Future<void> show(String title, String body, {NewsTap? news}) async {
+  /// Tapped, it opens the story ([news]) or [payload]'s screen. The daily
+  /// [challenge] has one place in the shade: its result replaces the
+  /// morning's reminder, as the server's own pushes do.
+  Future<void> show(
+    String title,
+    String body, {
+    NewsTap? news,
+    String? payload,
+    bool challenge = false,
+  }) async {
     if (title.isEmpty) return;
     try {
       await _ensureLocal();
-      final channel = news == null ? _androidChannel : _newsChannel;
+      final channel = challenge
+          ? _challengeChannel
+          : news == null
+          ? _androidChannel
+          : _newsChannel;
       await _local.show(
-        DateTime.now().millisecondsSinceEpoch.remainder(1 << 31),
+        challenge
+            ? 0
+            : DateTime.now().millisecondsSinceEpoch.remainder(1 << 31),
         title,
         body,
         NotificationDetails(
@@ -149,15 +171,16 @@ class PushService {
             channel.id,
             channel.name,
             channelDescription: channel.description,
-            importance: Importance.high,
-            priority: Priority.high,
+            importance: channel.importance,
+            priority: challenge ? Priority.defaultPriority : Priority.high,
+            tag: challenge ? challengeKind : null,
             color: const Color(0xFF22D38A), // brand emerald accent
             styleInformation: news == null ? null : BigTextStyleInformation(body),
           ),
           iOS: const DarwinNotificationDetails(),
         ),
         payload: news == null
-            ? null
+            ? payload
             : 'news|${news.slug}|${news.campaignId ?? ''}',
       );
     } catch (e) {
@@ -251,11 +274,12 @@ void _openNews(NewsTap tap) {
   }
 }
 
-/// Opens a tapped daily trade summary push's screen, like [_openNews].
-void _openSummary(TradeSummaryNote note) {
+/// Opens the screen of a tapped notification ([notificationTarget]), like
+/// [_openNews].
+void _openTarget(Widget target) {
   void go() {
     rootNavigatorKey.currentState?.push(
-      MaterialPageRoute(builder: (_) => TradeSummaryScreen(note: note)),
+      MaterialPageRoute(builder: (_) => target),
     );
   }
 
@@ -266,35 +290,10 @@ void _openSummary(TradeSummaryNote note) {
   }
 }
 
-/// Opens the quiz of a tapped bonus quiz prize push, like [_openNews].
-void _openQuiz(String quizId) {
-  void go() {
-    rootNavigatorKey.currentState?.push(
-      MaterialPageRoute(builder: (_) => BonusQuizScreen(quizId: quizId)),
-    );
-  }
-
-  if (rootNavigatorKey.currentState == null) {
-    WidgetsBinding.instance.addPostFrameCallback((_) => go());
-  } else {
-    go();
-  }
-}
-
-/// Opens the tournament of a tapped tournament push, like [_openNews].
-void _openTournament(String id) {
-  void go() {
-    rootNavigatorKey.currentState?.push(
-      MaterialPageRoute(builder: (_) => TournamentDetailScreen(id: id)),
-    );
-  }
-
-  if (rootNavigatorKey.currentState == null) {
-    WidgetsBinding.instance.addPostFrameCallback((_) => go());
-  } else {
-    go();
-  }
-}
+/// The screen an FCM push opens (its data holds the kind, and every value as
+/// a string), or null.
+Widget? _targetOf(Map<String, dynamic> data) =>
+    notificationTarget(data['kind'] as String?, data);
 
 /// Wires push end-to-end while a user is signed in and has accepted the
 /// current privacy notice (until then the server refuses the device token,
@@ -305,18 +304,19 @@ void _openTournament(String id) {
 ///  • shows an OS notification + prepends to the inbox for realtime socket
 ///    `notification` events (foreground),
 ///  • refreshes the inbox when a foreground FCM message arrives, and shows
-///    news pushes (which only come by FCM) on the news channel,
-///  • opens the story when a news push is tapped (app closed, in the
-///    background, or showing), the Daily summary when a daily trade
-///    summary push is, and the quiz when a bonus quiz prize push is (app
-///    closed or in the background).
+///    the pushes that only come by FCM: news and the daily challenge, each
+///    on its own channel,
+///  • opens what a tapped push is about (app closed, in the background, or
+///    showing): the story of a news push, else [notificationTarget].
 /// Watch once from the widget tree, like [socketLifecycleProvider].
 final pushLifecycleProvider = Provider<void>((ref) {
   final push = ref.read(pushServiceProvider);
   final subs = <StreamSubscription<dynamic>>[];
   String? registeredToken;
   var launchChecked = false;
-  push.onNewsTap = _openNews;
+  push
+    ..onNewsTap = _openNews
+    ..onTargetTap = _openTarget;
 
   Future<void> registerToken() async {
     final token = await push.requestAndGetToken();
@@ -343,24 +343,20 @@ final pushLifecycleProvider = Provider<void>((ref) {
         _openNews(tap);
         return;
       }
-      final summary = initial == null ? null : _summaryFromData(initial.data);
-      if (summary != null) {
-        _openSummary(summary);
-        return;
-      }
-      final quiz = initial == null ? null : _quizFromData(initial.data);
-      if (quiz != null) {
-        _openQuiz(quiz);
-        return;
-      }
-      final tournament = tournamentIdOf(initial?.data);
-      if (tournament != null) {
-        _openTournament(tournament);
+      final target = initial == null ? null : _targetOf(initial.data);
+      if (target != null) {
+        _openTarget(target);
         return;
       }
     } catch (_) {}
-    final local = await push.launchedFromNews();
-    if (local != null) _openNews(local);
+    final payload = await push.launchPayload();
+    final news = _newsFromPayload(payload);
+    if (news != null) {
+      _openNews(news);
+      return;
+    }
+    final target = targetOfPayload(payload);
+    if (target != null) _openTarget(target);
   }
 
   void start() {
@@ -377,7 +373,8 @@ final pushLifecycleProvider = Provider<void>((ref) {
     } catch (_) {}
     // Foreground FCM: the socket already displays inbox notifications, so
     // just reconcile the inbox (covers the rare case the socket is
-    // momentarily disconnected). News pushes only come by FCM, so show them.
+    // momentarily disconnected). News and the daily challenge only come by
+    // FCM, so show them.
     try {
       subs.add(FirebaseMessaging.onMessage.listen((message) {
         final news = _newsFromData(message.data);
@@ -389,21 +386,30 @@ final pushLifecycleProvider = Provider<void>((ref) {
           );
           return;
         }
+        final kind = message.data['kind'] as String?;
+        if (kind == challengeKind) {
+          push.show(
+            message.notification?.title ?? '',
+            message.notification?.body ?? '',
+            payload: notificationPayload(kind, message.data),
+            challenge: true,
+          );
+          ref.read(challengeProvider.notifier).refresh();
+          return;
+        }
         ref.read(notificationsProvider.notifier).refresh();
       }));
     } catch (_) {}
-    // A news or daily summary push tapped while the app was in the
-    // background.
+    // A push tapped while the app was in the background.
     try {
       subs.add(FirebaseMessaging.onMessageOpenedApp.listen((message) {
         final news = _newsFromData(message.data);
-        if (news != null) _openNews(news);
-        final summary = _summaryFromData(message.data);
-        if (summary != null) _openSummary(summary);
-        final quiz = _quizFromData(message.data);
-        if (quiz != null) _openQuiz(quiz);
-        final tournament = tournamentIdOf(message.data);
-        if (tournament != null) _openTournament(tournament);
+        if (news != null) {
+          _openNews(news);
+          return;
+        }
+        final target = _targetOf(message.data);
+        if (target != null) _openTarget(target);
       }));
     } catch (_) {}
     // Realtime server notifications over the app's Socket.IO connection.
@@ -415,6 +421,7 @@ final pushLifecycleProvider = Provider<void>((ref) {
         push.show(
           (json['title'] as String?) ?? '',
           (json['body'] as String?) ?? '',
+          payload: notificationPayload(json['kind'] as String?, json['data']),
         );
       }
       ref.read(notificationsProvider.notifier).onRealtime(json);

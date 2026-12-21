@@ -10,8 +10,11 @@ import '../../achievements/achievements_provider.dart';
 import '../../achievements/screens/achievements_screen.dart';
 import '../../auth/auth_controller.dart';
 import '../../glossary/screens/glossary_screen.dart';
+import '../../home_widgets/home_widgets_native.dart';
+import '../../home_widgets/screens/home_widgets_screen.dart';
 import '../../leaderboard/screens/leaderboard_screen.dart';
 import '../../privacy/screens/privacy_screen.dart';
+import '../../report_card/screens/report_card_screen.dart';
 import '../../rooms/screens/rooms_landing_screen.dart';
 import '../../watchlists/screens/watchlists_screen.dart';
 import '../../settings/screens/settings_screen.dart';
@@ -60,8 +63,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           const SizedBox(height: 14),
           const _AchievementsTile(),
           const SizedBox(height: 14),
+          // Only against a server that has report cards.
+          if (user.weeklyReportInApp != null) ...[
+            const _ReportCardTile(),
+            const SizedBox(height: 14),
+          ],
           const _WatchlistsTile(),
           const SizedBox(height: 14),
+          if (HomeWidgetsNative.supported) ...[
+            const _HomeWidgetsTile(),
+            const SizedBox(height: 14),
+          ],
           const _RoomsTile(),
           const SizedBox(height: 14),
           const _LeaderboardTile(),
@@ -546,23 +558,27 @@ class _PreferencesCard extends ConsumerWidget {
               ),
             ],
           ),
-          SwitchListTile.adaptive(
-            value: isDark,
-            onChanged: (_) =>
-                ref.read(themeControllerProvider.notifier).toggle(),
-            title: const Text(
-              'Dark mode',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-            ),
-            subtitle: Text(
-              'Easier on the eyes during market hours',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: scheme.onSurface.withValues(alpha: 0.55),
+          // Its own Material: the card's colour would cover the ripple.
+          Material(
+            type: MaterialType.transparency,
+            child: SwitchListTile.adaptive(
+              value: isDark,
+              onChanged: (_) =>
+                  ref.read(themeControllerProvider.notifier).toggle(),
+              title: const Text(
+                'Dark mode',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
               ),
+              subtitle: Text(
+                'Easier on the eyes during market hours',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: scheme.onSurface.withValues(alpha: 0.55),
+                ),
+              ),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
             ),
-            contentPadding: EdgeInsets.zero,
-            dense: true,
           ),
         ],
       ),
@@ -882,6 +898,142 @@ class _AchievementsTile extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 6),
+            Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: scheme.onSurface.withValues(alpha: 0.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Profile entry to the weekly report card.
+class _ReportCardTile extends StatelessWidget {
+  const _ReportCardTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const ReportCardScreen()),
+      ),
+      child: Ink(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.3),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFF14B8A6).withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.assessment_outlined,
+                color: Color(0xFF14B8A6),
+                size: 18,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Weekly report card',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Win rate, best and worst trade, week by week',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: scheme.onSurface.withValues(alpha: 0.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Profile entry to the home-screen widgets (Android only).
+class _HomeWidgetsTile extends StatelessWidget {
+  const _HomeWidgetsTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => openHomeWidgets(context),
+      child: Ink(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: scheme.outlineVariant.withValues(alpha: 0.3),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFF6366F1).withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.widgets_outlined,
+                color: Color(0xFF6366F1),
+                size: 18,
+              ),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Home-screen widgets',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Prices and your day on your phone’s home screen',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
             Icon(
               Icons.chevron_right,
               size: 18,

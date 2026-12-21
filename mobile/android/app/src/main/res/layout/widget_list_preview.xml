@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the phone's widget list shows for widget_list: a ListView stays
+     empty there, so the sample rows are written out. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WidgetCard"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:paddingBottom="6dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="4dp">
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/widget_list"
+            android:textSize="15sp"/>
+
+        <TextView
+            style="@style/WidgetText.Soft"
+            android:layout_marginStart="8dp"
+            android:text="2:45 PM"/>
+
+        <include layout="@layout/widget_button_refresh"/>
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetSampleRow">
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="HDFCBANK"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:text="1,642.30"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Change"
+            android:layout_width="68dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/widget_pill_up"
+            android:gravity="center"
+            android:text="+0.84%"
+            android:textColor="@color/widget_up"/>
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetSampleRow">
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="INFY"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:text="1,498.75"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Change"
+            android:layout_width="68dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/widget_pill_down"
+            android:gravity="center"
+            android:text="-0.32%"
+            android:textColor="@color/widget_down"/>
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetSampleRow">
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="SBIN"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:text="842.10"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Change"
+            android:layout_width="68dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/widget_pill_up"
+            android:gravity="center"
+            android:text="+1.12%"
+            android:textColor="@color/widget_up"/>
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetSampleRow">
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="TCS"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:text="3,310.40"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Change"
+            android:layout_width="68dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/widget_pill_up"
+            android:gravity="center"
+            android:text="+0.27%"
+            android:textColor="@color/widget_up"/>
+    </LinearLayout>
+
+    <LinearLayout style="@style/WidgetSampleRow">
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="ITC"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Label"
+            android:text="418.65"
+            android:textSize="14sp"/>
+
+        <TextView
+            style="@style/WidgetText.Change"
+            android:layout_width="68dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/widget_pill_down"
+            android:gravity="center"
+            android:text="-0.18%"
+            android:textColor="@color/widget_down"/>
+    </LinearLayout>
+</LinearLayout>

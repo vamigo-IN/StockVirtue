@@ -46,6 +46,13 @@ export const QUEUES = {
    * order engine and live prices); see orders/fills.processor.ts.
    */
   fills: 'order-fills',
+  /**
+   * The daily challenge's pushes: the 8:45 reminder and the day's results
+   * (queued by the API once a day is settled). Worker only; see challenge/.
+   */
+  challenge: 'daily-challenge',
+  /** The weekly report card, at the weekend. Worker only; see report-card/. */
+  reportCard: 'report-card',
 } as const;
 
 /**

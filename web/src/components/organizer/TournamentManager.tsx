@@ -3,10 +3,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Award,
   Ban,
   Check,
   Copy,
   Download,
+  ExternalLink,
   EyeOff,
   Loader2,
   Lock,
@@ -126,6 +128,20 @@ export function TournamentManager({ id }: { id: string }) {
           <p className="mt-1 text-sm text-muted-foreground">
             {istDateTime(t.startsAt)} → {istDateTime(t.endsAt)} IST
           </p>
+          {t.webUrl && (
+            <p className="mt-1 text-sm">
+              <a
+                href={t.webUrl}
+                target="_blank"
+                rel="noopener"
+                className="inline-flex items-center gap-1.5 text-primary underline-offset-4 hover:underline"
+              >
+                <ExternalLink className="size-3.5" aria-hidden />
+                Its page on the website
+                {t.showStandings ? ' (with the standings)' : ''}
+              </a>
+            </p>
+          )}
         </div>
         <ExportButton id={id} />
       </div>
@@ -397,7 +413,7 @@ function Standings({
   } | null>(null);
   const canAct = t.phase !== 'cancelled';
   const note = s.frozen
-    ? `Final standings, stored ${istDateTime(s.valuedAt)} IST.`
+    ? `Final standings, stored ${istDateTime(s.valuedAt)} IST. Everyone who was in it at the end has a certificate in the app.`
     : s.valuedAt
       ? `Live: valued ${istDateTime(s.valuedAt)} IST at market prices. Updates every 30 seconds.`
       : 'Everyone holds the starting capital until it starts.';
@@ -447,6 +463,20 @@ function Standings({
                       </div>
                     )}
                     <RowStatus row={r} minTrades={t.minTrades} />
+                    {r.certificate && (
+                      <a
+                        href={r.certificate.url}
+                        target="_blank"
+                        rel="noopener"
+                        className="mt-0.5 inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline"
+                      >
+                        <Award className="size-3" aria-hidden />
+                        Certificate
+                        {r.certificate.name && r.certificate.name !== r.name
+                          ? ` (${r.certificate.name})`
+                          : ''}
+                      </a>
+                    )}
                   </TableCell>
                   <TableCell
                     className={cn(
@@ -491,6 +521,7 @@ function Standings({
       </CardContent>
       <ParticipantDialog
         tournamentId={t.id}
+        frozen={s.frozen}
         acting={acting}
         onClose={() => setActing(null)}
         onDone={(d) => {
@@ -518,11 +549,14 @@ function RowStatus({ row, minTrades }: { row: StandingRow; minTrades: number }) 
 
 function ParticipantDialog({
   tournamentId,
+  frozen,
   acting,
   onClose,
   onDone,
 }: {
   tournamentId: string;
+  /** It has ended: this changes the final result and a certificate. */
+  frozen: boolean;
   acting: { row: StandingRow; action: 'remove' | 'restore' } | null;
   onClose: () => void;
   onDone: (d: TournamentDetail) => void;
@@ -574,8 +608,12 @@ function ParticipantDialog({
           </DialogTitle>
           <DialogDescription>
             {removing
-              ? "They can't trade in it any more and aren't ranked. They're told the reason in the app. You can let them back in later."
-              : 'They can trade again and are ranked with everyone else.'}
+              ? frozen
+                ? "They lose their place and their certificate stops being valid. The others move up. They're told the reason in the app. You can let them back in later."
+                : "They can't trade in it any more and aren't ranked. They're told the reason in the app. You can let them back in later."
+              : frozen
+                ? 'They get their place and their certificate back.'
+                : 'They can trade again and are ranked with everyone else.'}
           </DialogDescription>
         </DialogHeader>
         {removing && (

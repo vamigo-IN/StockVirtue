@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen widgets: how the phone's widget list names them… -->
+    <string name="widget_stock">Stock or index</string>
+    <string name="widget_stock_about">One price, with its change for the day.</string>
+    <string name="widget_list">Your list</string>
+    <string name="widget_list_about">The prices in one of your watchlists.</string>
+    <string name="widget_market">Market and my day</string>
+    <string name="widget_market_about">Nifty 50, Sensex, and what your practice account made today.</string>
+
+    <!-- …and what they say. -->
+    <string name="widget_choose_stock">Tap to choose a stock or index</string>
+    <string name="widget_choose_list">Tap to choose a list</string>
+    <string name="widget_empty_list">No stocks in this list yet. Tap to add some.</string>
+    <string name="widget_open_app">Open StockVirtue to see prices here</string>
+    <string name="widget_my_day">My day</string>
+    <!-- The last trading day, when it isn't today: "My day, Fri". -->
+    <string name="widget_my_day_on">My day, %1$s</string>
+    <string name="widget_closed">Closed</string>
+    <string name="widget_refresh">Refresh prices</string>
+    <string name="widget_hide">Hide my amounts</string>
+    <string name="widget_show">Show my amounts</string>
+    <string name="widget_hidden">Hidden</string>
+    <string name="widget_no_price">No price yet</string>
+    <string name="widget_up">%1$s, up %2$s percent</string>
+    <string name="widget_down">%1$s, down %2$s percent</string>
+    <string name="widget_offline">No connection. These are the last prices.</string>
+    <string name="widget_offline_short">Offline</string>
+</resources>

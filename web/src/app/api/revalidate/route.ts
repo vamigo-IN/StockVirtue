@@ -18,6 +18,8 @@ const MAX_SKEW_MS = 5 * 60_000;
  * Tags this hook may refresh (W7 addendum §7.5, Appendix B); anything else
  * in the body is ignored:
  * - `news`, `market`: the newsroom and market data (unchanged);
+ * - `organizers`: the tournament organizers' pages (a change in the
+ *   organizer portal, or by an admin);
  * - `site-chrome`: menus, footer, 404 texts and the footer notice line;
  * - `site-pages`: the content index (the sitemap, custom pages' params);
  * - `site-settings`: the settings every page's layout reads, sent by a
@@ -26,7 +28,15 @@ const MAX_SKEW_MS = 5 * 60_000;
  * - `content:<key>` for the twelve designed, shared and legal keys;
  * - `custom:<slug>` for a custom page (at most 70 characters).
  */
-const EXACT_TAGS = new Set(['news', 'market', 'site-chrome', 'site-pages', 'site-settings', 'academy']);
+const EXACT_TAGS = new Set([
+  'news',
+  'market',
+  'site-chrome',
+  'site-pages',
+  'site-settings',
+  'academy',
+  'organizers',
+]);
 const CONTENT_TAG =
   /^content:(home|features|about|faq|download|contact|wont-do|privacy|privacy-hi|terms|disclaimer|privacy-requests)$/;
 const CUSTOM_TAG = /^custom:[a-z0-9]+(?:-[a-z0-9]+)*$/;

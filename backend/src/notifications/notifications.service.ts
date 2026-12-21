@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DeviceToken, Notification, Order, Prisma } from '@prisma/client';
 import { FirebaseAdminService } from '../firebase/firebase-admin.service';
+import { sideHit } from '../orders/stop-loss-rules';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeBusService } from '../ticks/realtime-bus.service';
 
@@ -347,10 +348,16 @@ export class NotificationsService {
     const price = order.fillPriceP
       ? `₹${(Number(order.fillPriceP) / 100).toFixed(2)}`
       : '?';
+    // A stop-loss + target order says which of its two prices sold.
+    const hit = sideHit(order);
     await this.create(order.userId, {
       kind: 'order',
-      title: `${order.side} filled — ${order.symbol}`,
-      body: `${order.quantity} @ ${price} (${order.type})`,
+      title: hit
+        ? `${hit === 'target' ? 'Target' : 'Stop-loss'} hit — ${order.symbol}`
+        : `${order.side} filled — ${order.symbol}`,
+      body: hit
+        ? `Sold ${order.quantity} @ ${price}. The ${hit === 'target' ? 'stop-loss' : 'target'} is cancelled.`
+        : `${order.quantity} @ ${price} (${order.type})`,
       data: {
         orderId: order.id,
         symbol: order.symbol,

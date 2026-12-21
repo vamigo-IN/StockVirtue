@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Lets the home-screen widgets (Android's own HTTP client, which
+         refuses plain http) fetch from a local backend, as the app does. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

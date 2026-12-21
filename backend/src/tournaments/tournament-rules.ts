@@ -165,6 +165,8 @@ export interface TournamentSettings {
   segments: Segment[];
   minTrades: number;
   joinQuestion: string | null;
+  /** The website shows the standings, by first name and initial. */
+  showStandings: boolean;
 }
 
 export interface SettingsProblem {
@@ -203,6 +205,7 @@ const EDITABLE: Record<
     'segments',
     'minTrades',
     'joinQuestion',
+    'showStandings',
   ]),
   // Once trading has begun, what people signed up for stays: the capital,
   // the start, what can be traded, the trades needed and the question.
@@ -216,8 +219,14 @@ const EDITABLE: Record<
     'endsAt',
     'joinUntil',
     'maxParticipants',
+    'showStandings',
   ]),
-  ended: new Set<keyof TournamentSettings>(['name', 'description', 'prizes']),
+  ended: new Set<keyof TournamentSettings>([
+    'name',
+    'description',
+    'prizes',
+    'showStandings',
+  ]),
   cancelled: new Set<keyof TournamentSettings>([
     'name',
     'description',
@@ -374,6 +383,11 @@ export function parseSettings(
     minTrades:
       minTrades !== null && Number.isInteger(minTrades) ? minTrades : 0,
     joinQuestion: joinQuestion || null,
+    // A portal page opened before this switch existed leaves it as it is.
+    showStandings:
+      b.showStandings === undefined
+        ? (ctx.current?.showStandings ?? false)
+        : b.showStandings === true || b.showStandings === 'true',
   };
 
   const current = ctx.current;
@@ -397,7 +411,7 @@ export function parseSettings(
     if (!sameValue(settings[key], current[key])) {
       const message =
         phase === 'ended' || phase === 'cancelled'
-          ? 'Only the name, description and prizes can change now.'
+          ? `Only the name, description${phase === 'ended' ? ', prizes and the standings on the website' : ' and prizes'} can change now.`
           : (LOCKED_MESSAGE[key] ??
             "This can't change once the tournament has started.");
       add(key === 'capitalP' ? 'capital' : key, message);

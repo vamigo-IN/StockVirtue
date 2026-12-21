@@ -111,6 +111,9 @@ class CapGainRow {
   /// "SHORT" | "LONG".
   final String term;
 
+  /// Bonus shares: for tax they cost nothing, and count from their ex-date.
+  final bool bonus;
+
   const CapGainRow({
     required this.symbol,
     required this.exchange,
@@ -121,6 +124,7 @@ class CapGainRow {
     required this.sellPrice,
     required this.gain,
     required this.term,
+    this.bonus = false,
   });
 
   factory CapGainRow.fromJson(Map<String, dynamic> json) => CapGainRow(
@@ -133,6 +137,7 @@ class CapGainRow {
         sellPrice: (json['sellPrice'] as num).toDouble(),
         gain: (json['gain'] as num).toDouble(),
         term: json['term'] as String,
+        bonus: json['bonus'] as bool? ?? false,
       );
 }
 
@@ -144,6 +149,9 @@ class CapGainsReport {
   final String? from;
   final String to;
 
+  /// A bonus issue is in it, so it can differ a lot from the P&L for a time.
+  final bool bonusShares;
+
   const CapGainsReport({
     required this.rows,
     required this.shortTermTotal,
@@ -151,6 +159,7 @@ class CapGainsReport {
     required this.total,
     required this.from,
     required this.to,
+    this.bonusShares = false,
   });
 
   factory CapGainsReport.fromJson(Map<String, dynamic> json) => CapGainsReport(
@@ -163,5 +172,6 @@ class CapGainsReport {
         total: (json['total'] as num).toDouble(),
         from: json['from'] as String?,
         to: json['to'] as String,
+        bonusShares: json['bonusShares'] as bool? ?? false,
       );
 }

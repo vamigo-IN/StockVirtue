@@ -1,6 +1,7 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { AlertCondition, AlertStatus, PriceAlert } from '@prisma/client';
 import { Exchange, isExchange } from '../common/exchange';
+import { CorporateActionHolds } from '../corporate-actions/corporate-action-holds';
 import { PrismaService } from '../prisma/prisma.service';
 import { SmartApiWsService } from '../ticks/smartapi-ws.service';
 import { TickBusService } from '../ticks/tick-bus.service';
@@ -29,6 +30,7 @@ export class AlertWatcherService implements OnModuleInit {
     private readonly tickBus: TickBusService,
     private readonly smartApiWs: SmartApiWsService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly actionHolds?: CorporateActionHolds,
   ) {}
 
   async onModuleInit() {
@@ -85,6 +87,9 @@ export class AlertWatcherService implements OnModuleInit {
     const key = `${tick.exchange}:${tick.token}`;
     const ids = this.byToken.get(key);
     if (!ids || ids.size === 0) return;
+    // A stock that splits today: its alerts wait until they are at the new
+    // price (corporate-action-holds.ts), or the split itself would fire them.
+    if (this.actionHolds?.of(tick.exchange, tick.token)) return;
     const toFire: TrackedAlert[] = [];
     for (const id of ids) {
       const a = this.tracked.get(id);

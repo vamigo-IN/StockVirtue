@@ -1,6 +1,6 @@
 'use client';
 
-import { LogOut, Plus, Trophy } from 'lucide-react';
+import { Building2, LogOut, Plus, Trophy } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { createContext, useContext, useState } from 'react';
@@ -22,6 +22,7 @@ export function useOrganizer(): OrganizerMe {
 const NAV = [
   { href: '/organizer/admin', label: 'Tournaments', icon: Trophy },
   { href: '/organizer/admin/tournaments/new', label: 'New tournament', icon: Plus },
+  { href: '/organizer/admin/profile', label: 'Your page', icon: Building2 },
 ] as const;
 
 /** The dashboard's frame: a top bar with the organization and sign-out. */

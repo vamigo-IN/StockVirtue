@@ -174,4 +174,40 @@ final allBadges = <AchievementBadge>[
     icon: Icons.school,
     color: _gold,
   ),
+  // ── Daily challenge: trading days answered in a row ─────────────
+  AchievementBadge(
+    id: 'streak_3',
+    name: 'Hat-trick',
+    hint: 'Answer the daily challenge 3 trading days in a row.',
+    icon: Icons.whatshot_outlined,
+    color: _gold,
+  ),
+  AchievementBadge(
+    id: 'streak_7',
+    name: 'Steady seven',
+    hint: 'Answer the daily challenge 7 trading days in a row.',
+    icon: Icons.event_repeat_outlined,
+    color: _green,
+  ),
+  AchievementBadge(
+    id: 'streak_15',
+    name: 'Fifteen and counting',
+    hint: 'Answer the daily challenge 15 trading days in a row.',
+    icon: Icons.event_available_outlined,
+    color: _cyan,
+  ),
+  AchievementBadge(
+    id: 'streak_30',
+    name: 'Thirty not out',
+    hint: 'Answer the daily challenge 30 trading days in a row.',
+    icon: Icons.calendar_month_outlined,
+    color: _purple,
+  ),
+  AchievementBadge(
+    id: 'streak_100',
+    name: 'Century',
+    hint: 'Answer the daily challenge 100 trading days in a row.',
+    icon: Icons.celebration_outlined,
+    color: _pink,
+  ),
 ];

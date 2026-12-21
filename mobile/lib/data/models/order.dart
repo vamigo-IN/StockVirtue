@@ -2,7 +2,9 @@ import '../../core/pnl.dart';
 
 enum OrderSide { buy, sell }
 
-enum OrderType { market, limit, stopLoss, stopLossLimit, trailingStop }
+/// [oco] ("one cancels the other") is a stop-loss and a target on the same
+/// holding in one sell order: whichever price comes first sells it.
+enum OrderType { market, limit, stopLoss, stopLossLimit, trailingStop, oco }
 
 enum OrderProduct { delivery, intraday }
 
@@ -27,6 +29,8 @@ OrderType _typeFromString(String s) {
       return OrderType.stopLossLimit;
     case 'TRAILING_STOP':
       return OrderType.trailingStop;
+    case 'OCO':
+      return OrderType.oco;
     default:
       return OrderType.market;
   }
@@ -58,7 +62,11 @@ class OrderRecord {
   /// square-off / settlement fills — they are never cancellable.
   final String origin;
   final int quantity;
+
+  /// The limit; on a stop-loss + target order, its target.
   final double? limitPrice;
+
+  /// The trigger; on a stop-loss + target order, its stop-loss.
   final double? triggerPrice;
   final double? trailAmount;
   final double? fillPrice;
@@ -113,8 +121,17 @@ class OrderRecord {
   bool get isIntraday => product == OrderProduct.intraday;
   bool get isStopLossLimit => type == OrderType.stopLossLimit;
   bool get isTrailingStop => type == OrderType.trailingStop;
+  bool get isOco => type == OrderType.oco;
   bool get isTriggered =>
-      isLimit || isStopLoss || isStopLossLimit || isTrailingStop;
+      isLimit || isStopLoss || isStopLossLimit || isTrailingStop || isOco;
+
+  /// On a filled stop-loss + target order: the target sold it (true) or the
+  /// stop-loss (false). Null for any other order.
+  bool? get targetHit {
+    final fill = fillPrice;
+    final target = limitPrice;
+    return !isOco || fill == null || target == null ? null : fill >= target;
+  }
 
   factory OrderRecord.fromJson(Map<String, dynamic> json) => OrderRecord(
         id: json['id'] as String,

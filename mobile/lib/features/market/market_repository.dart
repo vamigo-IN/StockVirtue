@@ -5,6 +5,7 @@ import '../../core/market_calendar.dart';
 import '../../data/api_client.dart';
 import '../../data/models/candle.dart';
 import '../../data/models/option_chain.dart';
+import '../symbol/corporate_actions.dart';
 
 class StockSearchResult {
   final String symbol;
@@ -661,6 +662,19 @@ class MarketRepository {
       queryParameters: {'exchange': exchange},
     );
     return res.data!;
+  }
+
+  /// A stock's coming (and today's) splits, bonuses and dividends. Empty
+  /// for most stocks, and from an older server.
+  Future<List<CorporateAction>> getCorporateActions(String symbol) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/corporate-actions/${Uri.encodeComponent(symbol)}',
+    );
+    final items = res.data?['items'];
+    return [
+      if (items is List)
+        for (final item in items) ?CorporateAction.tryParse(item),
+    ];
   }
 
   Future<List<String>> getExpiries(String underlying) async {

@@ -29,6 +29,9 @@ import { WatchlistsModule } from './watchlists/watchlists.module';
 import { TicksModule } from './ticks/ticks.module';
 import { WalletModule } from './wallet/wallet.module';
 import { OrdersModule } from './orders/orders.module';
+import { ChallengeModule } from './challenge/challenge.module';
+import { CorporateActionStateModule } from './corporate-actions/corporate-action-state.module';
+import { CorporateActionsModule } from './corporate-actions/corporate-actions.module';
 import { PortfolioModule } from './portfolio/portfolio.module';
 import { LeaderboardModule } from './leaderboard/leaderboard.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -36,6 +39,8 @@ import { NewsModule } from './news/news.module';
 import { HealthModule } from './health/health.module';
 import { RoomsModule } from './rooms/rooms.module';
 import { ReferralsModule } from './referrals/referrals.module';
+import { ReportCardModule } from './report-card/report-card.module';
+import { HomeWidgetsModule } from './home-widgets/home-widgets.module';
 import { AchievementsModule } from './achievements/achievements.module';
 import { LearnModule } from './learn/learn.module';
 import { AppAdsModule } from './app-ads/app-ads.module';
@@ -85,6 +90,10 @@ import { TournamentsModule } from './tournaments/tournaments.module';
     TicksModule,
     WalletModule,
     OrdersModule,
+    // Splits, bonuses and dividends on what people hold, and which stocks'
+    // orders and prices wait for one (read by the order engine and the feed).
+    CorporateActionStateModule,
+    CorporateActionsModule,
     PortfolioModule,
     LeaderboardModule,
     NotificationsModule,
@@ -96,6 +105,12 @@ import { TournamentsModule } from './tournaments/tournaments.module';
     ReferralsModule,
     AchievementsModule,
     LearnModule,
+    // The daily Nifty 50 challenge: question, streak and the month's board.
+    ChallengeModule,
+    // The weekly report card (the worker sends it at the weekend).
+    ReportCardModule,
+    // What the app's Android home-screen widgets fetch in the background.
+    HomeWidgetsModule,
     // AdMob in the app: ad settings, rewarded-ad tickets, SSV callback.
     AppAdsModule,
     // Public announcements in the app's Home banner.

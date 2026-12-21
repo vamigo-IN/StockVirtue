@@ -452,7 +452,9 @@ export class TradeSummaryService {
       .reverse()
       .map(toFill)
       .filter((f): f is Fill => f !== null);
-    const closes = closesInWindow(history, window);
+    const adjustments =
+      (await this.pnl?.adjustments(userId, [...keys.values()])) ?? [];
+    const closes = closesInWindow(history, window, adjustments);
 
     const openWhere = { userId, quantity: { not: 0 } };
     const [openRows, openCount] = await Promise.all([

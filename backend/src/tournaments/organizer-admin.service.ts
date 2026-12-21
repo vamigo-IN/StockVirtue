@@ -6,6 +6,10 @@ import { AppConfig } from '../config/configuration';
 import { escapeHtml, MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrganizerAuthService } from './organizer-auth.service';
+import {
+  type LogoView,
+  OrganizerProfileService,
+} from './organizer-profile.service';
 import { OrganizerTournamentsService } from './organizer-tournaments.service';
 import { phaseOf, type TournamentPhase } from './tournament-rules';
 
@@ -99,6 +103,7 @@ export class OrganizerAdminService {
     private readonly prisma: PrismaService,
     private readonly auth: OrganizerAuthService,
     private readonly hosted: OrganizerTournamentsService,
+    private readonly profile: OrganizerProfileService,
     private readonly mail: MailService,
     config: ConfigService<AppConfig, true>,
   ) {
@@ -183,6 +188,9 @@ export class OrganizerAdminService {
   async find(id: string): Promise<{
     organizer: Organizer;
     tournaments: HostedTournamentRow[];
+    logo: LogoView | null;
+    /** Their page on the website (approved organizers only). */
+    pageUrl: string | null;
   } | null> {
     if (!isUuid(id)) return null;
     const organizer = await this.prisma.organizer.findUnique({
@@ -190,7 +198,56 @@ export class OrganizerAdminService {
     });
     if (!organizer) return null;
     const tournaments = await this.tournamentRows({ organizerId: id }, 200);
-    return { organizer, tournaments };
+    return {
+      organizer,
+      tournaments,
+      logo: this.profile.logoOf(organizer),
+      pageUrl:
+        organizer.status === 'APPROVED'
+          ? this.profile.pageUrl(await this.profile.slugOf(organizer))
+          : null,
+    };
+  }
+
+  /**
+   * Takes an organizer's logo and/or the words about them off their page
+   * (and the logo off certificates). They're emailed why, and can put up
+   * others.
+   */
+  async clearPage(
+    id: string,
+    what: { logo: boolean; about: boolean },
+    reason: string,
+  ): Promise<Organizer> {
+    const o = await this.must(id);
+    const logo = what.logo && o.logoKey !== null;
+    const about = what.about && o.publicAbout !== null;
+    if (!logo && !about) {
+      throw new OrganizerActionError('There’s nothing there to take away.');
+    }
+    await this.profile.clear(id, { logo, about });
+    const gone =
+      logo && about
+        ? 'your logo and the words about you'
+        : logo
+          ? 'your logo'
+          : 'the words about you';
+    this.tell(
+      o,
+      'We changed your page on StockVirtue',
+      'Your page was changed',
+      [
+        `We took ${gone} off your page on our website${logo ? ' and off certificates' : ''}.`,
+        `<b>Why:</b> ${escapeHtml(reason)}`,
+        'You can add new ones in the organizer portal. Reply to this email if you have questions.',
+      ],
+      `We took ${gone} off your page on our website${logo ? ' and off certificates' : ''}. Why: ${reason}. You can add new ones in the organizer portal: ${this.siteUrl}/organizer/admin/profile`,
+      {
+        label: 'Open your page',
+        url: `${this.siteUrl}/organizer/admin/profile`,
+      },
+    );
+    return o;
   }
 
   /**
@@ -294,6 +351,7 @@ export class OrganizerAdminService {
       },
     });
     await this.auth.revokeAll(id, 'suspended');
+    this.profile.refreshSite('organizer suspended');
     this.tell(
       saved,
       'Your StockVirtue organizer access is suspended',
@@ -324,6 +382,7 @@ export class OrganizerAdminService {
         reviewedBy: adminEmail,
       },
     });
+    this.profile.refreshSite('organizer restored');
     await this.sendAccess(saved, true);
     return saved;
   }
@@ -512,10 +571,11 @@ export class OrganizerAdminService {
         select: CHANGED,
       });
     });
+    if (rows.length) this.profile.refreshSite('tournaments unpublished');
     this.tellOrganizers(rows, reason, (what, many) => ({
       subject: `Off the public list: ${what}`,
       heading: `Taken off the app’s public list`,
-      text: `StockVirtue took ${what} off the app’s public list. The people in ${many ? 'them keep them, and they' : 'it keep it, and it'} can still be joined with ${many ? 'their join codes' : 'its join code'} while joining is open.`,
+      text: `StockVirtue took ${what} off the app’s public list and your page on the website. The people in ${many ? 'them keep them, and they' : 'it keep it, and it'} can still be joined with ${many ? 'their join codes' : 'its join code'} while joining is open.`,
     }));
     return rows.map(changedOf);
   }
@@ -537,10 +597,11 @@ export class OrganizerAdminService {
         select: CHANGED,
       });
     });
+    if (rows.length) this.profile.refreshSite('tournaments published');
     this.tellOrganizers(rows, '', (what, many) => ({
       subject: `Back on the public list: ${what}`,
       heading: 'Back on the app’s public list',
-      text: `StockVirtue put ${what} back on the app’s public list. Your own “List it in the app” switch decides again whether ${many ? 'they’re' : 'it’s'} shown.`,
+      text: `StockVirtue put ${what} back on the app’s public list and your page on the website. Your own “List it in the app” switch decides again whether ${many ? 'they’re' : 'it’s'} shown.`,
     }));
     return rows.map(changedOf);
   }

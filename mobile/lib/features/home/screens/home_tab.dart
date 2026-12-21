@@ -12,6 +12,8 @@ import '../../announcements/announcements_repository.dart';
 import '../../announcements/widgets/home_banners.dart';
 import '../../bookmarks/bookmarks_storage.dart';
 import '../../bookmarks/widgets/bookmarks_rail.dart';
+import '../../challenge/challenge_repository.dart';
+import '../../challenge/widgets/home_challenge_card.dart';
 import '../../ipo/ipo_repository.dart';
 import '../../ipo/widgets/ipo_home_section.dart';
 import '../../market/screens/stock_search_screen.dart';
@@ -123,6 +125,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     await Future.wait([
       ref.read(homeIndicesProvider.future),
       ref.read(homeTrendingProvider.future),
+      ref.read(challengeProvider.notifier).refresh(),
     ]);
   }
 
@@ -166,6 +169,8 @@ class _HomeTabState extends ConsumerState<HomeTab> {
             const KeptSection(child: PortfolioHeroCard()),
             const SizedBox(height: AppSpace.xs),
             const MarketStatusCard(),
+            // Will Nifty 50 close higher or lower? (nothing while it's off)
+            const KeptSection(child: HomeChallengeCard()),
             const SizedBox(height: AppSpace.md),
             const QuickActions(),
             SectionHeader(

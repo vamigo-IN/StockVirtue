@@ -11,6 +11,11 @@ import { AiRunner } from '../ai/ai-runner.service';
 import { AiSettingsService } from '../ai/ai-settings.service';
 import { AiProcessor, AiScheduler } from '../ai/ai.processor';
 import { AuditModule } from '../audit/audit.module';
+import { ChallengePushService } from '../challenge/challenge-push.service';
+import {
+  ChallengeProcessor,
+  ChallengeScheduler,
+} from '../challenge/challenge.processor';
 import { SecretBoxService } from '../common/secret-box';
 import configuration from '../config/configuration';
 import { validationSchema } from '../config/validation.schema';
@@ -53,6 +58,12 @@ import { PnlModule } from '../pnl/pnl.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { QueueModule, QUEUES } from '../queue/queue.module';
 import { RedisModule } from '../redis/redis.module';
+import { ReportCardSendService } from '../report-card/report-card-send.service';
+import {
+  ReportCardProcessor,
+  ReportCardScheduler,
+} from '../report-card/report-card.processor';
+import { ReportCardService } from '../report-card/report-card.service';
 import { SocialClients } from '../social/networks/clients';
 import { SocialAccountsService } from '../social/social-accounts.service';
 import { SocialPostsService } from '../social/social-posts.service';
@@ -92,9 +103,11 @@ import {
  * (PnlModule: Prisma only) and, for its in-app channel, NotificationsService
  * with just what it needs (Firebase for the push, RealtimeBusService to
  * reach an open app through the API's sockets over Redis), not the
- * notifications module, which belongs to the API. The worker also sends all
- * bulk email, including the admin console's "finish signing up" reminders
- * (Prisma and mail only, not the admin module).
+ * notifications module, which belongs to the API. The daily challenge's
+ * pushes need the same calendar and Firebase only: the API settles the day.
+ * The weekly report card uses what the daily summary does. The worker also
+ * sends all bulk email, including the admin console's "finish signing up"
+ * reminders (Prisma and mail only, not the admin module).
  */
 @Module({
   imports: [
@@ -123,6 +136,8 @@ import {
     BullModule.registerQueue({ name: QUEUES.searchConsole }),
     BullModule.registerQueue({ name: QUEUES.tradeSummary }),
     BullModule.registerQueue({ name: QUEUES.signupReminders }),
+    BullModule.registerQueue({ name: QUEUES.challenge }),
+    BullModule.registerQueue({ name: QUEUES.reportCard }),
   ],
   providers: [
     MaintenanceProcessor,
@@ -202,6 +217,15 @@ import {
     // one email per person on the bulk lane, counted in signup_reminders.
     SignupRemindersService,
     SignupRemindersProcessor,
+    // The daily challenge's reminder (8:45 IST) and results.
+    ChallengePushService,
+    ChallengeProcessor,
+    ChallengeScheduler,
+    // The weekly report card (9:30 IST, Saturday or Sunday).
+    ReportCardService,
+    ReportCardSendService,
+    ReportCardProcessor,
+    ReportCardScheduler,
   ],
 })
 export class WorkerModule {}

@@ -139,6 +139,10 @@ class PortfolioSummary {
   /// Referral bonuses & promos received — money in, not trading profit.
   final double totalCredits;
 
+  /// Dividends received, all time: part of the realised P&L (0 from an
+  /// older server).
+  final double totalDividends;
+
   /// The whole book, all time: realised (before charges), charges, net
   /// realised, unrealised and net incl. open. Rebuilt from the old fields
   /// (not [PnlBreakdown.exact]) when the server is older.
@@ -158,6 +162,7 @@ class PortfolioSummary {
     required this.totalEquity,
     required this.positionsCount,
     this.totalCredits = 0,
+    this.totalDividends = 0,
     PnlBreakdown? pnl,
     this.realizedPositions,
     this.winningPositions,
@@ -179,6 +184,7 @@ class PortfolioSummary {
       totalEquity: (json['totalEquity'] as num).toDouble(),
       positionsCount: (json['positionsCount'] as num).toInt(),
       totalCredits: (json['totalCredits'] as num?)?.toDouble() ?? 0,
+      totalDividends: (json['totalDividends'] as num?)?.toDouble() ?? 0,
       // Older servers send no `pnl`: the constructor rebuilds it from the
       // old fields.
       pnl: PnlBreakdown.tryParse(pnl),

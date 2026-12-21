@@ -5,7 +5,7 @@ import '../../data/api_client.dart';
 import '../../data/models/tournament.dart';
 
 /// Hosted tournaments (`/tournaments`): the lists, one by its code, the
-/// detail with its leaderboard, joining and leaving.
+/// detail with its leaderboard, joining, leaving and the certificate.
 class TournamentsRepository {
   TournamentsRepository(this._dio);
   final Dio _dio;
@@ -58,6 +58,21 @@ class TournamentsRepository {
 
   Future<void> leave(String id) async {
     await _dio.post<Map<String, dynamic>>('/tournaments/$id/leave');
+  }
+
+  /// Puts [name] on the person's certificate. The server allows a few
+  /// changes, and says so in words when they're used up.
+  Future<TournamentCertificate> renameCertificate(
+    String id,
+    String name,
+  ) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/tournaments/$id/certificate/name',
+      data: {'name': name},
+    );
+    final c = TournamentCertificate.tryParse(res.data?['certificate']);
+    if (c == null) throw StateError('No certificate came back');
+    return c;
   }
 
   static List<TournamentSummary> _list(Map<String, dynamic>? data) => [

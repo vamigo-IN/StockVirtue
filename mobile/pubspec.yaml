@@ -1,7 +1,7 @@
 name: stockvirtue
 description: "StockVirtue — Indian stock market simulator with virtual money."
 publish_to: 'none'
-version: 1.5.9+23
+version: 1.7.0+24
 
 environment:
   sdk: ^3.11.5
@@ -36,6 +36,9 @@ dependencies:
 
   # Trade-history export sharing (native share sheet / Web Share API)
   share_plus: ^13.1.0
+
+  # The QR code on tournament certificates (pure Dart; the app draws it)
+  qr: ^3.0.2
 
   # Open external links (Play Store "Rate us", etc.)
   url_launcher: ^6.3.1

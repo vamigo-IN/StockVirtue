@@ -124,12 +124,13 @@ export class NotificationsController {
     return { ok: true };
   }
 
-  // ── Daily trade summary preferences ──────────────────────────────
+  // ── Summary and report card preferences ──────────────────────────
 
-  // The daily trade summary's channels: `tradeEmails` (email; the account's
-  // `tradeEmailsOptIn`) and `tradeSummaryInApp` (inbox + push). Either or
-  // both per call; the answer has both. Open while the notice gate is on,
-  // withdraw-only: switching a channel off is withdrawing consent (DPDP
+  // The daily trade summary's channels, `tradeEmails` (email; the account's
+  // `tradeEmailsOptIn`) and `tradeSummaryInApp` (inbox + push), and the
+  // weekly report card's, `weeklyReportEmail` and `weeklyReportInApp`. Any
+  // of them per call; the answer has them all. Open while the notice gate is
+  // on, withdraw-only: switching a channel off is withdrawing consent (DPDP
   // s.6(4)); switching one on is gated (W7 addendum §5.11.3).
   @Patch('preferences')
   @NoticeGateExempt()
@@ -143,26 +144,31 @@ export class NotificationsController {
         'tradeEmails and tradeEmailsOptIn disagree: send one of them',
       );
     }
-    const email = dto.tradeEmails ?? dto.tradeEmailsOptIn;
-    const inApp = dto.tradeSummaryInApp;
-    if (email === undefined && inApp === undefined) {
+    // Those left out stay as they are.
+    const changes = {
+      tradeEmailsOptIn: dto.tradeEmails ?? dto.tradeEmailsOptIn,
+      tradeSummaryInApp: dto.tradeSummaryInApp,
+      weeklyReportInApp: dto.weeklyReportInApp,
+      weeklyReportEmail: dto.weeklyReportEmail,
+    };
+    const values = Object.values(changes);
+    if (values.every((v) => v === undefined)) {
       throw new BadRequestException(
-        'Send tradeEmails or tradeSummaryInApp (true or false)',
+        'Send tradeEmails, tradeSummaryInApp, weeklyReportInApp or weeklyReportEmail (true or false)',
       );
     }
-    if (email === true || inApp === true) this.gate.assertOpen(user);
-    const updated = await this.prisma.user.update({
+    if (values.includes(true)) this.gate.assertOpen(user);
+    const { tradeEmailsOptIn, ...saved } = await this.prisma.user.update({
       where: { id: user.id },
-      data: {
-        ...(email !== undefined ? { tradeEmailsOptIn: email } : {}),
-        ...(inApp !== undefined ? { tradeSummaryInApp: inApp } : {}),
+      data: changes,
+      select: {
+        tradeEmailsOptIn: true,
+        tradeSummaryInApp: true,
+        weeklyReportInApp: true,
+        weeklyReportEmail: true,
       },
-      select: { tradeEmailsOptIn: true, tradeSummaryInApp: true },
     });
-    return {
-      tradeEmails: updated.tradeEmailsOptIn,
-      tradeSummaryInApp: updated.tradeSummaryInApp,
-    };
+    return { tradeEmails: tradeEmailsOptIn, ...saved };
   }
 
   // ── Price alerts ─────────────────────────────────────────────────

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A widget with nothing to show yet: what to do about it. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WidgetCard"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:gravity="center"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp">
+
+    <!-- Left out of a narrow widget (WidgetViews.message): beside it, the
+         words broke inside "StockVirtue". -->
+    <ImageView
+        android:id="@+id/logo"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:importantForAccessibility="no"
+        android:src="@mipmap/ic_launcher"/>
+
+    <TextView
+        android:id="@+id/message"
+        style="@style/WidgetText.Soft"
+        android:layout_marginStart="10dp"
+        android:maxLines="3"
+        android:textSize="13sp"/>
+</LinearLayout>

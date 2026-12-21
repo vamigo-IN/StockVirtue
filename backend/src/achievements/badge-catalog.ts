@@ -4,7 +4,10 @@
 /// what's earned. Every id here MUST exist in the client catalog (and vice
 /// versa) — the API returns ids + unlocked flags, the client renders them.
 
-export type BadgeCategory = 'TRADING' | 'MILESTONE' | 'SOCIAL' | 'LEARNING';
+import { STREAK_BADGES } from '../challenge/challenge-rules';
+
+export type BadgeCategory =
+  'TRADING' | 'MILESTONE' | 'SOCIAL' | 'LEARNING' | 'CHALLENGE';
 
 /// Authoritative metrics computed from the database, fed to badge predicates.
 export interface UserStats {
@@ -29,6 +32,8 @@ export interface UserStats {
   totalLessons: number;
   /** True if the user has ever passed a lesson quiz with a perfect score. */
   hasPerfectQuiz: boolean;
+  /** The most trading days in a row they answered the daily challenge. */
+  bestStreak: number;
 }
 
 export interface BadgeDef {
@@ -190,6 +195,14 @@ export const BADGES: BadgeDef[] = [
     category: 'LEARNING',
     test: (s) => s.totalLessons > 0 && s.lessonsCompleted >= s.totalLessons,
   },
+  // ── Daily challenge: trading days answered in a row ──────────────
+  ...STREAK_BADGES.map((b): BadgeDef => ({
+    id: b.id,
+    name: b.name,
+    hint: `Answer the daily challenge ${b.days} trading days in a row.`,
+    category: 'CHALLENGE',
+    test: (s) => s.bestStreak >= b.days,
+  })),
 ];
 
 export const BADGE_BY_ID: Record<string, BadgeDef> = Object.fromEntries(

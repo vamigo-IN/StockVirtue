@@ -16,7 +16,8 @@ import {
  *    header and keeps the raw token out of every response body;
  *  - forwards nothing but /api/v1/organizer/... and never the browser's
  *    own headers.
- * The API checks the session and ownership on every call.
+ * The API checks the session and ownership on every call. A logo's bytes
+ * (PUT organizer/profile/logo) pass through unchanged.
  */
 export const dynamic = 'force-dynamic';
 
@@ -25,6 +26,10 @@ type Ctx = { params: Promise<{ path: string[] }> };
 const SEGMENT = /^[A-Za-z0-9_-]{1,100}$/;
 /** The largest request is a tournament with 5,000 characters of rules. */
 const MAX_BODY_BYTES = 64 * 1024;
+/** The organizer's logo, as an image. The API has the same limit. */
+const LOGO_ROUTE = 'organizer/profile/logo';
+const MAX_LOGO_BYTES = 5 * 1024 * 1024;
+const IMAGE_TYPE = /^image\/(jpeg|png|webp)$/;
 
 function fail(status: number, message: string) {
   return NextResponse.json(
@@ -93,27 +98,63 @@ async function handle(req: NextRequest, ctx: Ctx) {
   }
   const route = path.join('/');
   const token = req.cookies.get(ORGANIZER_COOKIE)?.value;
+  const logo = req.method === 'PUT';
+  if (logo && route !== LOGO_ROUTE) return fail(404, 'Not found.');
   const hasBody = req.method !== 'GET' && req.method !== 'DELETE';
-  if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) {
-    return fail(413, 'That request is too large.');
-  }
-  const body = hasBody ? await req.text() : undefined;
-  if (body && body.length > MAX_BODY_BYTES) {
-    return fail(413, 'That request is too large.');
+  const headers = organizerHeaders(
+    token,
+    clientFromHeaders(req.headers),
+    hasBody && !logo,
+  );
+  let body: string | ArrayBuffer | undefined;
+  if (logo) {
+    // No session, no reason to take the file in.
+    if (!token) {
+      return NextResponse.json(
+        {
+          statusCode: 401,
+          message: {
+            message: 'Sign in to continue.',
+            code: 'organizer_session_required',
+          },
+        },
+        { status: 401, headers: { 'cache-control': 'no-store' } },
+      );
+    }
+    const declared = Number(req.headers.get('content-length'));
+    if (!Number.isFinite(declared) || declared <= 0) {
+      return fail(411, 'Send the file with its size.');
+    }
+    if (declared > MAX_LOGO_BYTES) {
+      return fail(413, 'A logo can be up to 5 MB.');
+    }
+    const type = (req.headers.get('content-type') ?? '').toLowerCase();
+    if (!IMAGE_TYPE.test(type)) {
+      return fail(415, 'Upload a JPEG, PNG or WebP picture of your logo.');
+    }
+    body = await req.arrayBuffer();
+    if (body.byteLength !== declared) {
+      return fail(400, 'The upload was cut short. Try again.');
+    }
+    headers['content-type'] = type;
+  } else {
+    if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) {
+      return fail(413, 'That request is too large.');
+    }
+    body = hasBody ? await req.text() : undefined;
+    if (body && body.length > MAX_BODY_BYTES) {
+      return fail(413, 'That request is too large.');
+    }
   }
 
   let upstream: Response;
   try {
     upstream = await fetch(`${API_V1}/${route}${req.nextUrl.search}`, {
       method: req.method,
-      headers: organizerHeaders(
-        token,
-        clientFromHeaders(req.headers),
-        hasBody,
-      ),
+      headers,
       body: body || undefined,
       cache: 'no-store',
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(logo ? 60_000 : 20_000),
     });
   } catch {
     return fail(
@@ -174,5 +215,6 @@ export {
   handle as GET,
   handle as POST,
   handle as PATCH,
+  handle as PUT,
   handle as DELETE,
 };

@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nifty 50, Sensex and the person's own day. The words here are the sample
+     shown in the phone's widget list; WidgetViews.kt replaces them all. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WidgetCard"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:gravity="center_vertical"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp">
+
+        <LinearLayout
+            android:id="@+id/nifty"
+            style="@style/WidgetColumn">
+
+            <TextView
+                android:id="@+id/nifty_label"
+                style="@style/WidgetText.Soft"
+                android:text="Nifty 50"/>
+
+            <TextView
+                android:id="@+id/nifty_value"
+                style="@style/WidgetText.Price"
+                android:layout_width="match_parent"
+                android:layout_height="23dp"
+                android:autoSizeMaxTextSize="17sp"
+                android:autoSizeMinTextSize="9sp"
+                android:autoSizeTextType="uniform"
+                android:gravity="center_vertical"
+                android:text="24,812.30"
+                android:textSize="15sp"/>
+
+            <TextView
+                android:id="@+id/nifty_change"
+                style="@style/WidgetText.Change"
+                android:text="+0.42%"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/sensex"
+            style="@style/WidgetColumn">
+
+            <TextView
+                android:id="@+id/sensex_label"
+                style="@style/WidgetText.Soft"
+                android:text="Sensex"/>
+
+            <TextView
+                android:id="@+id/sensex_value"
+                style="@style/WidgetText.Price"
+                android:layout_width="match_parent"
+                android:layout_height="23dp"
+                android:autoSizeMaxTextSize="17sp"
+                android:autoSizeMinTextSize="9sp"
+                android:autoSizeTextType="uniform"
+                android:gravity="center_vertical"
+                android:text="81,224.75"
+                android:textSize="15sp"/>
+
+            <TextView
+                android:id="@+id/sensex_change"
+                style="@style/WidgetText.Change"
+                android:text="+0.38%"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/day"
+            style="@style/WidgetColumn">
+
+            <TextView
+                android:id="@+id/day_label"
+                style="@style/WidgetText.Soft"
+                android:text="@string/widget_my_day"/>
+
+            <TextView
+                android:id="@+id/day_value"
+                style="@style/WidgetText.Price"
+                android:layout_width="match_parent"
+                android:layout_height="23dp"
+                android:autoSizeMaxTextSize="17sp"
+                android:autoSizeMinTextSize="9sp"
+                android:autoSizeTextType="uniform"
+                android:gravity="center_vertical"
+                android:text="+₹1,240"
+                android:textSize="15sp"/>
+
+            <TextView
+                android:id="@+id/day_change"
+                style="@style/WidgetText.Change"
+                android:text="+0.12%"/>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Left out where the widget is too low for it. -->
+    <LinearLayout
+        android:id="@+id/foot"
+        android:layout_width="match_parent"
+        android:layout_height="30dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="6dp">
+
+        <TextView
+            android:id="@+id/time"
+            style="@style/WidgetText.Soft"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="2:45 PM"/>
+
+        <FrameLayout
+            android:id="@+id/eye"
+            style="@style/WidgetButton"
+            android:layout_height="match_parent">
+
+            <ImageView
+                android:id="@+id/eye_icon"
+                style="@style/WidgetButton.Icon"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_widget_hide"/>
+        </FrameLayout>
+
+        <include
+            layout="@layout/widget_button_refresh"
+            android:layout_width="40dp"
+            android:layout_height="match_parent"/>
+    </LinearLayout>
+</LinearLayout>

@@ -129,6 +129,7 @@ Map<String, dynamic> _portfolioToJson(PortfolioSnapshot s) => {
         'totalEquity': s.summary.totalEquity,
         'positionsCount': s.summary.positionsCount,
         'totalCredits': s.summary.totalCredits,
+        'totalDividends': s.summary.totalDividends,
         if (s.summary.pnl.exact)
           'pnl': {
             ...?s.summary.pnl.toJson(),

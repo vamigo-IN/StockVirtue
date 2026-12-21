@@ -21,7 +21,8 @@
  *   3. Shares held for sell orders: positions.reservedQty should equal the
  *      quantity of the PENDING SELL orders that close it.
  *   4. Position size: positions.quantity should equal the account's FILLED
- *      BUY quantity minus its FILLED SELL quantity in that instrument. Too
+ *      BUY quantity minus its FILLED SELL quantity in that instrument, plus
+ *      the shares splits and bonuses added (corporate_action_entries). Too
  *      much or too little points to a double fill (or to a position changed
  *      outside the order flow, such as seeded test data).
  *   5. Currency fills in the wrong units: until the currency fix, a resting
@@ -157,13 +158,23 @@ const SELL_SHARES_SQL = Prisma.sql`
    ORDER BY ABS(COALESCE(p."reservedQty", 0) - COALESCE(o.qty, 0)) DESC`;
 
 const POSITIONS_SQL = Prisma.sql`
-  WITH filled AS (
-    SELECT "userId", "symboltoken", "exchange", "product",
-           MAX("tradingsymbol") AS tradingsymbol,
-           SUM(CASE WHEN "side" = 'BUY' THEN "quantity" ELSE -"quantity" END)::bigint AS qty,
-           COUNT(*)::int AS orders
+  WITH changes AS (
+    SELECT "userId", "symboltoken", "exchange", "product", "tradingsymbol",
+           CASE WHEN "side" = 'BUY' THEN "quantity" ELSE -"quantity" END AS qty,
+           1 AS orders
       FROM "orders"
      WHERE "status" = 'FILLED'
+    UNION ALL
+    SELECT "userId", "symboltoken", "exchange", "product", NULL,
+           "qtyAfter" - "qtyBefore", 0
+      FROM "corporate_action_entries"
+  ),
+  filled AS (
+    SELECT "userId", "symboltoken", "exchange", "product",
+           MAX("tradingsymbol") AS tradingsymbol,
+           SUM(qty)::bigint AS qty,
+           SUM(orders)::int AS orders
+      FROM changes
      GROUP BY "userId", "symboltoken", "exchange", "product"
   )
   SELECT COALESCE(p."userId", f."userId") AS "userId",

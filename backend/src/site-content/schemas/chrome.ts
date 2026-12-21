@@ -44,6 +44,8 @@ export const MENU_FIXED_PATHS = [
   '/organizer/apply',
   '/organizer/login',
   '/organizer/terms',
+  // where anyone checks a tournament certificate
+  '/certificate',
   '/news',
   '/news/latest',
   '/news/search',

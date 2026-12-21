@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A watchlist's prices. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WidgetCard"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:paddingBottom="6dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="4dp">
+
+        <TextView
+            android:id="@+id/title"
+            style="@style/WidgetText.Label"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:textSize="15sp"/>
+
+        <TextView
+            android:id="@+id/time"
+            style="@style/WidgetText.Soft"
+            android:layout_marginStart="8dp"/>
+
+        <include layout="@layout/widget_button_refresh"/>
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginStart="@dimen/widget_list_side"
+        android:layout_marginEnd="@dimen/widget_list_side">
+
+        <ListView
+            android:id="@+id/rows"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="@color/widget_border"
+            android:dividerHeight="1px"
+            android:scrollbars="none"/>
+
+        <TextView
+            android:id="@+id/empty"
+            style="@style/WidgetText.Soft"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:maxLines="3"
+            android:padding="12dp"
+            android:text="@string/widget_empty_list"
+            android:textSize="13sp"
+            android:visibility="gone"/>
+    </FrameLayout>
+</LinearLayout>

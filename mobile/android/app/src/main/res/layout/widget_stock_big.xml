@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- widget_stock made larger by its owner. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WidgetCard"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp">
+
+        <TextView
+            android:id="@+id/label"
+            style="@style/WidgetText.Label"
+            android:layout_marginEnd="18dp"
+            android:textSize="16sp"/>
+
+        <TextView
+            android:id="@+id/detail"
+            style="@style/WidgetText.Soft"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="18dp"
+            android:textSize="13sp"
+            android:visibility="gone"/>
+
+        <TextView
+            android:id="@+id/price"
+            style="@style/WidgetText.Price"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="6dp"
+            android:autoSizeMaxTextSize="32sp"
+            android:autoSizeMinTextSize="14sp"
+            android:autoSizeTextType="uniform"
+            android:gravity="center_vertical"
+            android:textSize="28sp"/>
+
+        <TextView
+            android:id="@+id/change"
+            style="@style/WidgetText.Change"
+            android:layout_marginTop="4dp"
+            android:textSize="15sp"/>
+
+        <TextView
+            android:id="@+id/time"
+            style="@style/WidgetText.Soft"
+            android:layout_marginTop="8dp"
+            android:textSize="12sp"/>
+    </LinearLayout>
+
+    <include
+        layout="@layout/widget_button_refresh"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="4dp"/>
+</FrameLayout>

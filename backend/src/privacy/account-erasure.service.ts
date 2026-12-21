@@ -131,6 +131,8 @@ export class AccountErasureService {
           referralCode: null,
           tradeEmailsOptIn: false,
           tradeSummaryInApp: false,
+          weeklyReportInApp: false,
+          weeklyReportEmail: false,
           achievementEmails: false,
           analyticsConsent: false,
           inactivityNoticeAt: null,

@@ -246,6 +246,13 @@ const _sections = <_GlossarySection>[
         acronym: 'SL-L',
       ),
       _GlossaryTerm(
+        'Stop-loss + target',
+        'One sell order with two prices: a stop-loss below the price and a '
+            'target above it. Whichever is reached first sells your holding '
+            'and cancels the other ("one cancels the other").',
+        acronym: 'OCO',
+      ),
+      _GlossaryTerm(
         'Trailing stop',
         'A stop whose trigger ratchets with the market (up for longs, '
             'down for shorts) so you lock in gains as the trend continues.',
@@ -264,7 +271,8 @@ const _sections = <_GlossarySection>[
       ),
       _GlossaryTerm(
         'GTC — Good Till Cancelled',
-        'A pending LIMIT / SL / SL-L / TRAIL order on the DELIVERY product '
+        'A pending LIMIT / SL / SL-L / TRAIL / SL + TARGET order on the '
+            'DELIVERY product '
             'that survives the daily close — it lives until it triggers or '
             'you cancel.',
         acronym: 'GTC',
@@ -419,6 +427,28 @@ const _sections = <_GlossarySection>[
         'Trailing net profit divided by share count. The denominator in '
             'P/E.',
         acronym: 'EPS',
+      ),
+      _GlossaryTerm(
+        'Dividend',
+        'Part of a company’s profit, paid for every share you hold. Here it '
+            'goes to your virtual wallet and counts as profit; the share '
+            'price often falls by about as much that day.',
+      ),
+      _GlossaryTerm(
+        'Ex-date',
+        'The first day a share trades without its next dividend, bonus or '
+            'split. Hold it before this day to get them; shares bought on '
+            'the day or later don’t.',
+      ),
+      _GlossaryTerm(
+        'Stock split',
+        'One share becomes several and the price falls to match: one at '
+            '₹1,000 becomes five at ₹200. What you hold is worth the same.',
+      ),
+      _GlossaryTerm(
+        'Bonus shares',
+        'Free shares for the ones you hold: 1:1 gives one for every one. '
+            'The price falls to match, so what you hold is worth the same.',
       ),
       _GlossaryTerm(
         'STT — Securities Transaction Tax',

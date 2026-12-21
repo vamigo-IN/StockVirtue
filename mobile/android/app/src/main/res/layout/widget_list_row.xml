@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One stock of widget_list. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/row"
+    android:layout_width="match_parent"
+    android:layout_height="38dp"
+    android:background="?android:attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="@dimen/widget_row_start"
+    android:paddingEnd="@dimen/widget_row_end">
+
+    <!-- The name, and under it what tells it apart: "BSE", or a contract's
+         expiry and strike (beside the name, its end, CE or PE, was cut). -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/label"
+            style="@style/WidgetText.Label"
+            android:layout_width="match_parent"
+            android:textSize="14sp"/>
+
+        <TextView
+            android:id="@+id/detail"
+            style="@style/WidgetText.Soft"
+            android:layout_width="match_parent"
+            android:layout_marginTop="1dp"
+            android:visibility="gone"/>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/price"
+        style="@style/WidgetText.Label"
+        android:layout_marginStart="6dp"
+        android:textSize="14sp"/>
+
+    <TextView
+        android:id="@+id/change"
+        style="@style/WidgetText.Change"
+        android:layout_width="68dp"
+        android:layout_height="22dp"
+        android:layout_marginStart="10dp"
+        android:gravity="center"/>
+</LinearLayout>

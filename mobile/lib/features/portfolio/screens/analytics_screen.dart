@@ -490,7 +490,7 @@ class _CapGainsTab extends ConsumerWidget {
                 const SizedBox(height: 8),
               ],
               const SizedBox(height: 6),
-              _CapGainsDisclaimer(),
+              _CapGainsDisclaimer(bonusShares: report.bonusShares),
             ],
           );
         },
@@ -704,7 +704,8 @@ class _CapGainRowTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 1),
                 Text(
-                  '${formatInr(row.buyPrice)} → ${formatInr(row.sellPrice)}',
+                  '${row.bonus ? 'Bonus shares' : formatInr(row.buyPrice)}'
+                  ' → ${formatInr(row.sellPrice)}',
                   style: TextStyle(
                     fontSize: 11,
                     color: scheme.onSurface.withValues(alpha: 0.55),
@@ -728,6 +729,9 @@ class _CapGainRowTile extends StatelessWidget {
 }
 
 class _CapGainsDisclaimer extends StatelessWidget {
+  const _CapGainsDisclaimer({required this.bonusShares});
+  final bool bonusShares;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -740,7 +744,12 @@ class _CapGainsDisclaimer extends StatelessWidget {
       child: Text(
         'FIFO allocation. Indian-tax classification: equity delivery > 365 '
         'days = LONG; MIS + F&O are always SHORT. Numbers are net of '
-        'brokerage and statutory charges from each leg. Not tax advice.',
+        'brokerage and statutory charges from each leg. Not tax advice.'
+        // After a 1:1 bonus the price halves, so the first sale shows a loss.
+        '${bonusShares ? '\n\nAfter a bonus issue, tax counts the shares you bought at their '
+                  'full price and the bonus shares at ₹0. The first ones sold can '
+                  'show a loss here while your P&L, which spreads the cost over '
+                  'all of them, shows a gain.' : ''}',
         style: TextStyle(
           fontSize: 11,
           color: scheme.onSurface.withValues(alpha: 0.55),

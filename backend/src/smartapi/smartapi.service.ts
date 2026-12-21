@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { AppConfig, SmartApiConfig } from '../config/configuration';
+import { PriceBasis } from '../corporate-actions/price-basis';
 import { RedisService } from '../redis/redis.service';
 import { AccountLogger, BrokerAccount, BrokerHttp } from './broker-account';
 import {
@@ -273,6 +274,8 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
     private readonly limiter: SmartApiRateLimiter,
     /** The saved accounts; without it (unit tests) only the .env account is used. */
     @Optional() private readonly registry?: BrokerAccountsService,
+    /** Stocks that split lately, whose price may still be the old one. */
+    @Optional() private readonly basis?: PriceBasis,
   ) {
     this.cfg = config.get('smartapi', { infer: true });
     let primary: BrokerAccount | null = null;
@@ -897,7 +900,10 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
   // ─── The calls ──────────────────────────────────────────────────
 
   async getLtp(req: LtpRequest): Promise<LtpData> {
-    return this.callAuthed('ltp', (jwt, http) => this.ltpCall(jwt, http, req));
+    const data = await this.callAuthed('ltp', (jwt, http) =>
+      this.ltpCall(jwt, http, req),
+    );
+    return this.basis?.quote(req.exchange, req.symboltoken, data) ?? data;
   }
 
   private async ltpCall(
@@ -918,7 +924,13 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
     return data.data;
   }
 
+  /** Candles, with those from before a split in the new shares (PriceBasis). */
   async getCandles(req: CandleRequest): Promise<CandleRow[]> {
+    const rows = await this.candles(req);
+    return this.basis?.candles(req.exchange, req.symboltoken, rows) ?? rows;
+  }
+
+  private candles(req: CandleRequest): Promise<CandleRow[]> {
     const sig =
       `c:${req.exchange}:${req.symboltoken}:${req.interval}` +
       `:${req.fromdate}:${req.todate}`;
@@ -968,10 +980,24 @@ export class SmartApiService implements OnModuleInit, OnModuleDestroy {
 
   // Bulk quote — up to ~50 tokens per call, grouped by exchange. `cache`
   // defaults on; pass false where a fresh price matters (e.g. an order fill).
+  // A stock that split today and hasn't traded since comes back at the new
+  // price (PriceBasis), read after the cache so a split shows at once.
   async getMultiQuote(
     exchangeTokens: Record<string, string[]>,
     mode: QuoteMode = 'OHLC',
     cache = true,
+  ): Promise<MultiQuoteFetched[]> {
+    const rows = await this.multiQuote(exchangeTokens, mode, cache);
+    const basis = this.basis;
+    return basis && basis.size > 0
+      ? rows.map((q) => basis.quote(q.exchange, q.symbolToken, q))
+      : rows;
+  }
+
+  private async multiQuote(
+    exchangeTokens: Record<string, string[]>,
+    mode: QuoteMode,
+    cache: boolean,
   ): Promise<MultiQuoteFetched[]> {
     const nonEmpty = Object.fromEntries(
       Object.entries(exchangeTokens).filter(([, v]) => v.length > 0),

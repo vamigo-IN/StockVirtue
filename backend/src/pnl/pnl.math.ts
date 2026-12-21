@@ -40,6 +40,31 @@ export interface PnlFill {
   tradingsymbol?: string;
 }
 
+/**
+ * A corporate action on a holding (corporate-actions/): a split or bonus
+ * that changed its quantity and average, or a dividend it was paid. Not a
+ * trade, so it carries no charges; what it booked counts as realised P&L.
+ */
+export interface PnlAdjustment {
+  /** When it took effect: the start of the ex-date (IST). */
+  at: Date;
+  kind: 'DIVIDEND' | 'SPLIT' | 'BONUS';
+  exchange: string;
+  symboltoken: string;
+  product: string;
+  symbol?: string;
+  tradingsymbol?: string;
+  /** Shares after = shares before × ratioNum / ratioDen (1 / 1: a dividend). */
+  ratioNum: number;
+  ratioDen: number;
+  /** What it did to the holding the engine keeps. */
+  qtyBefore: number;
+  qtyAfter: number;
+  avgAfterP: bigint;
+  /** Realised P&L it booked: the dividend, or a fraction of a share paid. */
+  bookedP: bigint;
+}
+
 /** One position as the engine keys it (per user): exchange, token, product. */
 export function positionKey(f: {
   exchange: string;
@@ -92,6 +117,15 @@ export interface PositionState {
   avgPriceP: bigint;
 }
 
+/** What one corporate action did to its position in a replay. */
+export interface AdjustmentEffect {
+  adjustment: PnlAdjustment;
+  /** Realised P&L it booked. */
+  grossP: bigint;
+  quantityAfter: number;
+  avgPriceAfterP: bigint;
+}
+
 /**
  * Replays ONE position's fills, oldest first, with the order engine's rules
  * (orders.service.ts): a buy into a long (or from flat) moves the average to
@@ -101,15 +135,56 @@ export interface PositionState {
  * when a position goes flat and a reopening fill starts a fresh one. The
  * engine never lets a fill cross zero; if one did, the rest opens at its
  * price.
+ *
+ * `adjustments` are the position's corporate actions, oldest first, each
+ * applied before the fills from its time on: a split or bonus sets the
+ * quantity and average it recorded (or, when the fills before it don't
+ * reproduce the quantity it started from, scales what they give), and a
+ * dividend books its cash.
  */
-export function replayPosition(fills: readonly PnlFill[]): {
+export function replayPosition(
+  fills: readonly PnlFill[],
+  adjustments: readonly PnlAdjustment[] = [],
+): {
   effects: FillEffect[];
+  adjustments: AdjustmentEffect[];
   state: PositionState;
 } {
+  const adjusted: AdjustmentEffect[] = [];
+  let upcoming = 0;
   const effects: FillEffect[] = [];
   let qty = 0;
   let avg = 0n;
+  const adjustUntil = (before: number) => {
+    while (
+      upcoming < adjustments.length &&
+      adjustments[upcoming].at.getTime() <= before
+    ) {
+      const a = adjustments[upcoming++];
+      // An entry that changed no shares (only pending orders) has nothing to
+      // replay.
+      if (a.ratioNum !== a.ratioDen && a.qtyBefore !== 0 && qty !== 0) {
+        if (qty === a.qtyBefore) {
+          qty = a.qtyAfter;
+          avg = a.avgAfterP;
+        } else {
+          const num = BigInt(a.ratioNum);
+          const den = BigInt(a.ratioDen);
+          const scaled = (BigInt(Math.abs(qty)) * num) / den;
+          qty = qty < 0 ? -Number(scaled) : Number(scaled);
+          avg = (avg * den * 2n + num) / (num * 2n);
+        }
+      }
+      adjusted.push({
+        adjustment: a,
+        grossP: a.bookedP,
+        quantityAfter: qty,
+        avgPriceAfterP: avg,
+      });
+    }
+  };
   for (const f of fills) {
+    adjustUntil(f.filledAt.getTime());
     const q = f.quantity;
     const price = f.fillPriceP;
     let closedQty = 0;
@@ -157,7 +232,29 @@ export function replayPosition(fills: readonly PnlFill[]): {
       avgPriceAfterP: avg,
     });
   }
-  return { effects, state: { quantity: qty, avgPriceP: avg } };
+  adjustUntil(Number.POSITIVE_INFINITY);
+  return {
+    effects,
+    adjustments: adjusted,
+    state: { quantity: qty, avgPriceP: avg },
+  };
+}
+
+/** Corporate actions by position key, each group oldest first. */
+export function adjustmentsByPosition(
+  adjustments: readonly PnlAdjustment[],
+): Map<string, PnlAdjustment[]> {
+  const out = new Map<string, PnlAdjustment[]>();
+  const sorted = [...adjustments].sort(
+    (a, b) => a.at.getTime() - b.at.getTime(),
+  );
+  for (const a of sorted) {
+    const key = positionKey(a);
+    const list = out.get(key);
+    if (list) list.push(a);
+    else out.set(key, [a]);
+  }
+  return out;
 }
 
 /** Fills in the order the engine applied them: by fill time, ties as given. */
@@ -280,6 +377,8 @@ export interface PnlReport extends PnlTotals {
   window: { start: number | null; end: number | null };
   /** Fills in the scope. */
   fills: number;
+  /** Dividends paid in the scope (part of realizedGrossP). */
+  dividendsP: bigint;
   positions: PositionPnl[];
   /** Positions that realised something in the scope, and how many of them
    *  finished it net positive (after their charges). */
@@ -293,6 +392,11 @@ export interface PnlInput {
    * end (the average at a close depends on every earlier fill).
    */
   fills: readonly PnlFill[];
+  /**
+   * The corporate actions (splits, bonuses, dividends) on the positions in
+   * scope, their whole history up to the scope's end like the fills.
+   */
+  adjustments?: readonly PnlAdjustment[];
   /** [start, end) in ms. Absent: all time. */
   window?: { start?: number | null; end?: number | null };
   /**
@@ -325,16 +429,32 @@ export function computePnl(input: PnlInput): PnlReport {
       ? input.fills
       : input.fills.filter((f) => f.filledAt.getTime() < end);
   const byKey = fillsByPosition(history);
+  const actions = adjustmentsByPosition(
+    end === null
+      ? (input.adjustments ?? [])
+      : (input.adjustments ?? []).filter((a) => a.at.getTime() < end),
+  );
   const stored = new Map<string, StoredPosition>();
   for (const p of input.positions ?? []) stored.set(positionKey(p), p);
-  const keys = new Set<string>([...byKey.keys(), ...stored.keys()]);
+  const keys = new Set<string>([
+    ...byKey.keys(),
+    ...stored.keys(),
+    ...actions.keys(),
+  ]);
+  let dividendsP = 0n;
 
   const positions: PositionPnl[] = [];
   for (const key of keys) {
     const fills = byKey.get(key) ?? [];
     const row = stored.get(key);
-    const { effects, state } = replayPosition(fills);
+    const replay = replayPosition(fills, actions.get(key));
+    const { effects, state } = replay;
     let realizedGrossP = 0n;
+    for (const a of replay.adjustments) {
+      if (!inScope(a.adjustment.at.getTime())) continue;
+      realizedGrossP += a.grossP;
+      if (a.adjustment.kind === 'DIVIDEND') dividendsP += a.grossP;
+    }
     let chargesP = 0n;
     let closedQuantity = 0;
     let count = 0;
@@ -357,10 +477,11 @@ export function computePnl(input: PnlInput): PnlReport {
     let avgPriceP = state.avgPriceP;
     let reconciled = true;
     if (row && allTime) {
-      const booked = effects.reduce(
-        (s, e) => s + e.grossP - (e.closedQty > 0 ? e.chargesP : 0n),
-        0n,
-      );
+      const booked =
+        effects.reduce(
+          (s, e) => s + e.grossP - (e.closedQty > 0 ? e.chargesP : 0n),
+          0n,
+        ) + replay.adjustments.reduce((s, a) => s + a.grossP, 0n);
       reconciled =
         state.quantity === row.quantity && booked === row.realizedPnLP;
       if (
@@ -384,7 +505,7 @@ export function computePnl(input: PnlInput): PnlReport {
       // Nothing in scope (an untouched flat row, or a window it missed).
       continue;
     }
-    const names = namesOf(row, fills);
+    const names = namesOf(row, fills, actions.get(key));
     const ltpP =
       quantity === 0 ? null : (input.prices?.get(priceKey(names)) ?? null);
     positions.push({
@@ -431,6 +552,7 @@ export function computePnl(input: PnlInput): PnlReport {
   return {
     window: { start, end },
     fills,
+    dividendsP,
     positions,
     realizedPositions,
     winningPositions,
@@ -442,6 +564,7 @@ export function computePnl(input: PnlInput): PnlReport {
 function namesOf(
   row: StoredPosition | undefined,
   fills: readonly PnlFill[],
+  adjustments?: readonly PnlAdjustment[],
 ): Pick<
   PositionPnl,
   'exchange' | 'symboltoken' | 'product' | 'symbol' | 'tradingsymbol'
@@ -455,7 +578,7 @@ function namesOf(
       tradingsymbol: row.tradingsymbol,
     };
   }
-  const f = fills[fills.length - 1];
+  const f = fills[fills.length - 1] ?? adjustments![adjustments!.length - 1];
   return {
     exchange: f.exchange,
     symboltoken: f.symboltoken,
@@ -525,15 +648,18 @@ export function tradingSeries(
 
 /**
  * Per-fill P&L for these fill ids, from the full history of their positions
- * (`history` must hold every fill of those positions up to the latest one).
+ * (`history` must hold every fill of those positions up to the latest one,
+ * and `adjustments` their corporate actions).
  */
 export function fillPnls(
   history: readonly PnlFill[],
   ids?: ReadonlySet<string>,
+  adjustments: readonly PnlAdjustment[] = [],
 ): Map<string, FillPnl> {
   const out = new Map<string, FillPnl>();
-  for (const fills of fillsByPosition(history).values()) {
-    for (const e of replayPosition(fills).effects) {
+  const actions = adjustmentsByPosition(adjustments);
+  for (const [key, fills] of fillsByPosition(history)) {
+    for (const e of replayPosition(fills, actions.get(key)).effects) {
       if (!ids || ids.has(e.fill.id)) out.set(e.fill.id, fillPnlOf(e));
     }
   }

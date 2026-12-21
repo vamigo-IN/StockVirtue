@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home-screen widgets in dark mode: see values/widget_colors.xml. -->
+<resources>
+    <color name="widget_background">#121821</color>
+    <color name="widget_border">#1E2733</color>
+    <color name="widget_text">#E8EDF4</color>
+    <color name="widget_text_soft">#97A1B2</color>
+    <color name="widget_up">#2BD67B</color>
+    <color name="widget_up_soft">#1F2BD67B</color>
+    <color name="widget_down">#FF5C5C</color>
+    <color name="widget_down_soft">#1FFF5C5C</color>
+</resources>

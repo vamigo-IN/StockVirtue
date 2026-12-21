@@ -2,19 +2,25 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/config.dart';
+import '../../../core/design/tokens.dart';
 import '../../../core/error_mapper.dart';
 import '../../../core/money_format.dart';
 import '../../../core/trading_account.dart';
 import '../../../data/models/tournament.dart';
 import '../../../widgets/error_retry_view.dart';
+import '../../../widgets/ui/market_widgets.dart';
 import '../../../widgets/ui/skeletons.dart';
+import '../certificate_words.dart';
 import '../tournaments_repository.dart';
 import '../widgets/tournament_bits.dart';
+import 'certificate_screen.dart';
 
 /// A hosted tournament: what it is, where the person stands, joining and
-/// leaving, trading in its account, the rules and the leaderboard.
+/// leaving, trading in its account, the rules and the leaderboard, and after
+/// the end their certificate.
 ///
 /// A private tournament found by its code arrives as [preview] (with the
 /// [code]): the server shows its detail only to participants, so the
@@ -221,6 +227,10 @@ class _TournamentDetailScreenState
               const SizedBox(height: 12),
               _Standing(me: d.me!, t: t, ranked: d.ranked, frozen: d.frozen),
             ],
+            if (d.certificate != null) ...[
+              const SizedBox(height: 12),
+              _CertificateCard(t: t, c: d.certificate!),
+            ],
             const SizedBox(height: 16),
             ..._actions(context, d, active),
             if (t.description != null)
@@ -250,6 +260,18 @@ class _TournamentDetailScreenState
                   ? const _Body('Join to see the leaderboard.')
                   : _Leaderboard(rows: d.leaderboard),
             ),
+            if (d.webUrl != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => launchUrl(
+                    Uri.parse(d.webUrl!),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  label: const Text('Also on our website'),
+                ),
+              ),
           ],
         ),
       ),
@@ -375,6 +397,10 @@ class _Header extends StatelessWidget {
                 ),
             ],
           ),
+          if (t.organizer.logoUrl != null) ...[
+            const SizedBox(height: 12),
+            _OrganizerLogo(url: t.organizer.logoUrl!),
+          ],
           const SizedBox(height: 8),
           Text(
             t.name,
@@ -418,6 +444,101 @@ class _Header extends StatelessWidget {
               style: TextStyle(fontSize: 12.5, color: muted),
             ),
           ],
+          if (t.phase == TournamentPhase.upcoming ||
+              t.phase == TournamentPhase.live) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Everyone in it at the end gets a certificate.',
+              style: TextStyle(fontSize: 12.5, color: muted),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The organizer's logo as they uploaded it. It's drawn for white, so it
+/// sits on white in the dark theme too. Nothing when it can't be loaded.
+class _OrganizerLogo extends StatelessWidget {
+  const _OrganizerLogo({required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) => Image.network(
+    url,
+    height: 44,
+    fit: BoxFit.contain,
+    alignment: Alignment.centerLeft,
+    filterQuality: FilterQuality.medium,
+    frameBuilder: (_, child, frame, sync) => frame == null && !sync
+        ? const SizedBox(height: 60)
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(AppRadius.xs),
+            ),
+            child: child,
+          ),
+    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+  );
+}
+
+/// Opens the certificate: gold for the first three.
+class _CertificateCard extends StatelessWidget {
+  const _CertificateCard({required this.t, required this.c});
+
+  final TournamentSummary t;
+  final TournamentCertificate c;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = c.winner ? context.market.gold : context.market.up;
+    final rank = c.rank;
+    return AppCard(
+      radius: 14,
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      color: color.withValues(alpha: 0.08),
+      borderColor: color.withValues(alpha: 0.4),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CertificateScreen(t: t, c: c),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.workspace_premium_rounded, color: color, size: 32),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Your certificate',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  rank == null
+                      ? 'For taking part. Share it or save it.'
+                      : 'You finished ${ordinal(rank)} of '
+                            '${grouped(c.ranked)}. Share it or save it.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            Icons.chevron_right,
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
+          ),
         ],
       ),
     );
@@ -877,6 +998,15 @@ class _JoinSheetState extends ConsumerState<_JoinSheet> {
               'email address or phone number.',
               style: TextStyle(fontSize: 12, height: 1.4, color: muted),
             ),
+            if (t.showStandings) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Its standings are on stockvirtue.com too, where everyone '
+                'sees your first name and initial, return and number of '
+                'trades.',
+                style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 10),
               Text(

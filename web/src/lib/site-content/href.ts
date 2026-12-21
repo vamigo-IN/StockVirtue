@@ -147,6 +147,7 @@ const FIXED_ROUTES = new Set([
   '/organizer/apply',
   '/organizer/login',
   '/organizer/terms',
+  '/certificate',
   '/news',
   '/news/markets',
   '/news/ipo',

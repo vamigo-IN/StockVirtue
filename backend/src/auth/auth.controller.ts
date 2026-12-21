@@ -91,6 +91,8 @@ export class AuthController {
       tradeEmailsOptIn: user.tradeEmailsOptIn,
       // The daily trade summary in the app (the email one is tradeEmailsOptIn).
       tradeSummaryInApp: user.tradeSummaryInApp,
+      weeklyReportInApp: user.weeklyReportInApp,
+      weeklyReportEmail: user.weeklyReportEmail,
       // An email when a badge unlocks (off unless turned on).
       achievementEmails: user.achievementEmails,
       status: user.status,

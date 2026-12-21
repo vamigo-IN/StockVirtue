@@ -5,6 +5,7 @@ import { Exchange } from '../common/exchange';
 import { addDays, istDate, istInstant } from '../common/market-calendar';
 import { paiseToRupees, rupeesToPaise } from '../common/money';
 import { valuePosition } from '../common/valuation';
+import { PriceBasis } from '../corporate-actions/price-basis';
 import { CompanyDirectoryService } from '../market/company-directory.service';
 import { ScripMasterService } from '../market/scrip-master.service';
 import {
@@ -87,6 +88,7 @@ export class PortfolioService {
     private readonly directory: CompanyDirectoryService,
     private readonly pnl: PnlService,
     @Optional() private readonly live?: LivePricesService,
+    @Optional() private readonly basis?: PriceBasis,
   ) {}
 
   /// The portfolio, with P&L from the centralised calculation (pnl/): for
@@ -209,6 +211,8 @@ export class PortfolioService {
         totalEquity: paiseToRupees(equityP),
         // Referral bonuses & promos received — money in, not trading profit.
         totalCredits: paiseToRupees(totalCreditsP),
+        // Dividends received, all time: part of the realised P&L.
+        totalDividends: paiseToRupees(report.dividendsP),
         positionsCount: positions.length,
         // The broker-style split, all time. net = realizedNet + unrealized
         // = totalEquity − starting balance − totalCredits.
@@ -482,7 +486,11 @@ export class PortfolioService {
       if (last === undefined) {
         priced.unpriced.add(key);
       } else {
-        priced.prices.set(key, last);
+        // Kept from before a split today: in today's shares (PriceBasis).
+        priced.prices.set(
+          key,
+          this.basis?.price(exchange, token, last) ?? last,
+        );
         priced.stale.add(key);
       }
     }

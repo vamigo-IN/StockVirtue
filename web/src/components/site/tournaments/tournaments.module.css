@@ -1,0 +1,276 @@
+/* Hosted tournaments on the website: an organizer's page, a tournament's
+   page with its standings, and the certificate check. White cards on the
+   site's mint ground, as the other site pages. */
+
+/* ── An organizer's page ─────────────────────────────────────────────── */
+
+.logoCard {
+  display: grid;
+  place-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 18px 22px;
+  border-radius: var(--sv-r-md);
+  background: #fff;
+}
+
+.logoCard img {
+  width: auto;
+  max-width: min(220px, 100%);
+  height: auto;
+  max-height: 96px;
+  object-fit: contain;
+}
+
+.bandLinks {
+  margin: 18px 0 0;
+}
+
+.group + .group,
+.after {
+  margin-top: 44px;
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The whole card opens the tournament; its name is the link. */
+.item {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--sv-rule);
+  border-radius: var(--sv-r-md);
+  background: var(--sv-surface);
+  box-shadow: var(--sv-shadow-1);
+}
+
+.item:focus-within {
+  border-color: var(--sv-green-700);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .item:hover {
+    border-color: var(--sv-green-700);
+  }
+}
+
+.itemName {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.itemName a {
+  color: var(--sv-fg);
+  text-decoration: none;
+}
+
+.itemName a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag {
+  padding: 3px 9px;
+  border-radius: var(--sv-r-pill);
+  background: var(--sv-eod-bg);
+  color: var(--sv-eod-fg);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.tag[data-tone='live'] {
+  background: var(--sv-live-bg);
+  color: var(--sv-live-fg);
+}
+
+.tag[data-tone='soon'] {
+  background: var(--sv-delayed-bg);
+  color: var(--sv-delayed-fg);
+}
+
+.itemFacts {
+  margin: 0;
+  color: var(--sv-fg-2);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.itemMore {
+  margin: 0;
+  color: var(--sv-green-700);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+/* ── A tournament's page ─────────────────────────────────────────────── */
+
+.columns {
+  display: grid;
+  gap: 24px;
+}
+
+@media (min-width: 1024px) {
+  .columns {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+    align-items: start;
+  }
+}
+
+.columns > * {
+  min-width: 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 16px 24px;
+  margin: 14px 0 0;
+}
+
+.facts > div {
+  min-width: 0;
+}
+
+.facts dt {
+  color: var(--sv-fg-3);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  color: var(--sv-fg);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* Text an organizer typed, with their line breaks. */
+.words {
+  margin: 8px 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: 10px 0 0;
+}
+
+.stack {
+  display: grid;
+  gap: 24px;
+}
+
+.tableCard {
+  overflow: hidden;
+  border: 1px solid var(--sv-rule);
+  border-radius: var(--sv-r-md);
+  background: var(--sv-surface);
+  box-shadow: var(--sv-shadow-card);
+}
+
+.tableHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 18px 18px 8px;
+}
+
+.tableHead p {
+  margin: 0;
+}
+
+.trader {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rank {
+  width: 3.5em;
+}
+
+.up {
+  color: var(--sv-up);
+}
+
+.down {
+  color: var(--sv-down);
+}
+
+.tableNote {
+  margin: 0;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--sv-rule);
+  color: var(--sv-fg-2);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.tableEmpty {
+  margin: 0;
+  padding: 4px 18px 18px;
+}
+
+/* ── Checking a certificate ──────────────────────────────────────────── */
+
+.checkForm {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  max-width: 420px;
+}
+
+.checkForm > :first-child {
+  width: 100%;
+}
+
+.checkForm p {
+  margin: 0;
+}
+
+.codeInput {
+  font-family: var(--font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.checkGrid {
+  display: grid;
+  gap: 28px;
+}
+
+.more {
+  margin: 28px 0 0;
+}

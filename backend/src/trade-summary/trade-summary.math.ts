@@ -5,7 +5,9 @@ import {
   MarketSegment,
 } from '../common/market-calendar';
 import {
+  adjustmentsByPosition,
   fillsByPosition,
+  PnlAdjustment,
   positionKey as pnlPositionKey,
   replayPosition,
   totalsOf,
@@ -155,9 +157,12 @@ export interface Close {
  * `(exit − average) × qty − that fill's charges`, and the summary lists all
  * the day's charges once, on their own line.
  */
-export function replayCloses(fills: readonly Fill[]): Close[] {
+export function replayCloses(
+  fills: readonly Fill[],
+  adjustments: readonly PnlAdjustment[] = [],
+): Close[] {
   const closes: Close[] = [];
-  for (const e of replayPosition(fills).effects) {
+  for (const e of replayPosition(fills, adjustments).effects) {
     if (e.closedQty === 0 || e.direction === null) continue;
     closes.push({
       fillId: e.fill.id,
@@ -174,16 +179,19 @@ export function replayCloses(fills: readonly Fill[]): Close[] {
 
 /**
  * The closes inside a window, from each position's full history up to the
- * window's end (the average price at a close depends on every earlier fill).
+ * window's end (the average price at a close depends on every earlier fill,
+ * and on every split and bonus before it: `adjustments`).
  */
 export function closesInWindow(
   history: readonly Fill[],
   window: { start: number; end: number },
+  adjustments: readonly PnlAdjustment[] = [],
 ): Map<string, Close[]> {
   const byKey = fillsByPosition(history);
+  const actions = adjustmentsByPosition(adjustments);
   const out = new Map<string, Close[]>();
   for (const [key, fills] of byKey) {
-    const closes = replayCloses(fills).filter(
+    const closes = replayCloses(fills, actions.get(key)).filter(
       (c) => c.at >= window.start && c.at < window.end,
     );
     if (closes.length) out.set(key, closes);

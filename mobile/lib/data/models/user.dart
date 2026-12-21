@@ -99,6 +99,14 @@ class AppUser {
   /// the switch.
   final bool? tradeSummaryInApp;
 
+  /// The weekly report card in the app (an inbox notification with a push,
+  /// at the weekend). On unless they turn it off. Null when the server is
+  /// older and has no report card: its screen and switches stay hidden.
+  final bool? weeklyReportInApp;
+
+  /// The weekly report card by email. Off unless they turn it on.
+  final bool weeklyReportEmail;
+
   /// An email when a badge unlocks. Off unless they turn it on; every unlock
   /// still gets its notification in the app. Null when the server is older
   /// and doesn't offer it: Settings then hides the switch.
@@ -145,6 +153,8 @@ class AppUser {
     required this.avatarUrl,
     required this.tradeEmailsOptIn,
     this.tradeSummaryInApp,
+    this.weeklyReportInApp,
+    this.weeklyReportEmail = false,
     this.achievementEmails,
     required this.status,
     required this.profileComplete,
@@ -168,6 +178,8 @@ class AppUser {
     String? avatarUrl,
     bool? tradeEmailsOptIn,
     bool? tradeSummaryInApp,
+    bool? weeklyReportInApp,
+    bool? weeklyReportEmail,
     bool? achievementEmails,
     bool? profileComplete,
     String? referredById,
@@ -187,6 +199,8 @@ class AppUser {
         avatarUrl: avatarUrl ?? this.avatarUrl,
         tradeEmailsOptIn: tradeEmailsOptIn ?? this.tradeEmailsOptIn,
         tradeSummaryInApp: tradeSummaryInApp ?? this.tradeSummaryInApp,
+        weeklyReportInApp: weeklyReportInApp ?? this.weeklyReportInApp,
+        weeklyReportEmail: weeklyReportEmail ?? this.weeklyReportEmail,
         achievementEmails: achievementEmails ?? this.achievementEmails,
         status: status,
         profileComplete: profileComplete ?? this.profileComplete,
@@ -215,6 +229,8 @@ class AppUser {
         avatarUrl: avatarUrl,
         tradeEmailsOptIn: tradeEmailsOptIn,
         tradeSummaryInApp: tradeSummaryInApp,
+        weeklyReportInApp: weeklyReportInApp,
+        weeklyReportEmail: weeklyReportEmail,
         achievementEmails: achievementEmails,
         status: status,
         profileComplete: profileComplete,
@@ -244,6 +260,9 @@ class AppUser {
       tradeEmailsOptIn: json['tradeEmailsOptIn'] as bool? ?? false,
       // Absent from older servers: null keeps the in-app switch hidden.
       tradeSummaryInApp: json['tradeSummaryInApp'] as bool?,
+      // Absent from older servers: null keeps the report card hidden.
+      weeklyReportInApp: json['weeklyReportInApp'] as bool?,
+      weeklyReportEmail: json['weeklyReportEmail'] as bool? ?? false,
       // Absent from older servers: null keeps the badge email switch hidden.
       achievementEmails: json['achievementEmails'] as bool?,
       status: json['status'] as String? ?? 'ACTIVE',

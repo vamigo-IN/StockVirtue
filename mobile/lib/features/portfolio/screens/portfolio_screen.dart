@@ -672,6 +672,12 @@ class _MetricsCard extends ConsumerWidget {
                   : (row.value >= 0 ? _upColor : _downColor),
               strong: row.kind == PnlRowKind.net,
             ),
+          if (s.totalDividends > 0)
+            _MetricRow(
+              label: 'Dividends received (in realized P&L)',
+              value: formatInr(s.totalDividends, sign: true),
+              valueColor: _upColor,
+            ),
           if (snap.wallet.marginReserved > 0)
             _MetricRow(
               label: 'Margin blocked (futures)',

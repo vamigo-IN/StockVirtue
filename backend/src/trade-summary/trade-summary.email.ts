@@ -84,6 +84,7 @@ const TYPES: Record<string, string> = {
   STOP_LOSS: 'SL-M',
   STOP_LOSS_LIMIT: 'SL-L',
   TRAILING_STOP: 'Trailing stop',
+  OCO: 'SL + target',
 };
 
 const ORIGINS: Record<string, string> = {

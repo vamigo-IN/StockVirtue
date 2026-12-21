@@ -29,11 +29,16 @@ import '../../market/market_repository.dart';
 import '../../orders/widgets/trade_sheet.dart';
 import '../../portfolio/portfolio_providers.dart';
 import '../../home/widgets/recently_viewed_carousel.dart';
+import '../../home_widgets/home_widgets_native.dart';
+import '../../home_widgets/widget_listing.dart';
+import '../../home_widgets/widgets/add_to_home_button.dart';
 import '../../news/news_repository.dart';
 import '../../news/widgets/news_section.dart';
 import '../../ticks/ticks_providers.dart';
 import '../../ticks/ticks_service.dart';
+import '../corporate_actions.dart';
 import '../widgets/about_company.dart';
+import '../widgets/corporate_action_card.dart';
 import '../widgets/price_chart.dart';
 import '../widgets/similar_stocks.dart';
 import '../widgets/trading_info_card.dart';
@@ -95,6 +100,10 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
   /// reader gets there, so the list is in place before anyone scrolls past
   /// it. Empty until it comes, and for an index that has no list.
   List<IndexMember> _members = const [];
+
+  /// The stock's coming (and today's) split, bonus or dividend: asked for as
+  /// the page opens, like [_members].
+  List<CorporateAction> _actions = const [];
 
   /// Only ~200 stocks (and a handful of indices) have listed options — the
   /// option-chain entry points stay hidden for everything else.
@@ -190,6 +199,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     _ticks = ref.read(ticksServiceProvider);
     _attachToCurrentSymbol();
     _loadMembers();
+    _loadActions();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _maybeResolveCounterpart();
       // Record this view for the home "Recently viewed" carousel. Fire-and-
@@ -260,6 +270,18 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     }
   }
 
+  Future<void> _loadActions() async {
+    if (!_isEquityExchange || _isIndex) return;
+    try {
+      final actions = await ref
+          .read(marketRepositoryProvider)
+          .getCorporateActions(widget.symbol);
+      if (mounted) setState(() => _actions = actions);
+    } catch (_) {
+      // Best-effort: the page is whole without it (an older server).
+    }
+  }
+
   /// Pull to refresh: everything on the page again, in place.
   Future<void> _refresh() async {
     ref.invalidate(portfolioProvider);
@@ -276,9 +298,10 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     ref.invalidate(recentQuotesProvider);
     refreshSimilarStocks(ref, widget.symbol);
     final portfolio = ref.read(portfolioProvider.future);
-    final (ok, _, _) = await (
+    final (ok, _, _, _) = await (
       _loadQuote(),
       _loadMembers(),
+      _loadActions(),
       portfolio.then<void>((_) {}, onError: (Object _) {}),
     ).wait;
     if (ok || !mounted || _quoteRaw == null) return;
@@ -380,8 +403,8 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     });
   }
 
-  /// The order ticket; [type] opens it on that order type (a stop, from the
-  /// position card's "Set stop-loss").
+  /// The order ticket; [type] opens it on that order type, for the whole
+  /// holding (a stop-loss, or one with a target, from the position card).
   Future<void> _openTrade(
     OrderSide side,
     Quote? quote,
@@ -437,6 +460,7 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
       product: exitProduct,
       lockProduct: exitProduct != null,
       initialType: type,
+      initialQuantity: type == null ? null : position?.quantity.abs(),
     );
     if (order != null && mounted) {
       final (text, color) = _orderFeedback(side, order);
@@ -482,6 +506,31 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
     }
   }
 
+  /// This page's stock or index, for a home-screen widget.
+  Map<String, Object?> _widgetListing() => widgetListing(
+        symbol: widget.symbol,
+        tradingsymbol: _tradingsymbol,
+        symboltoken: _symboltoken,
+        exchange: _exchange,
+      );
+
+  /// The price on the screen, so a new widget shows it at once.
+  Map<String, Object?>? _widgetSeed() {
+    final raw = _quoteRaw;
+    final quote = Quote.fromJson(raw == null || raw.isEmpty ? null : raw);
+    final price = ref.read(latestTicksProvider)[_key]?.ltp ?? quote?.ltp;
+    final close = quote?.close;
+    if (price == null || close == null || close <= 0) return null;
+    return widgetSeed(
+      exchange: _exchange,
+      symboltoken: _symboltoken,
+      price: price,
+      change: price - close,
+      changePct: (price - close) / close * 100,
+      open: isMarketOpen(null, _exchange),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final portfolio = ref.watch(portfolioProvider);
@@ -524,6 +573,11 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
                 ),
               ),
             ),
+          ),
+          AddToHomeScreenButton(
+            kind: HomeWidgetKind.stock,
+            place: (widgets) =>
+                widgets.addStock(_widgetListing(), seed: _widgetSeed()),
           ),
         ],
       ),
@@ -633,6 +687,13 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
             ),
             gap: 24,
           ),
+          section(
+            CorporateActionCard(
+              actions: _actions,
+              today: IstMoment.at(ref.read(marketClockProvider)()).date,
+            ),
+            gap: _actions.isEmpty ? 0 : 16,
+          ),
           section(_StatsGrid(quote: quote), gap: 16),
           section(_ActivityGrid(quote: quote)),
           section(_spacingIfActivity(quote)),
@@ -717,6 +778,15 @@ class _SymbolDetailScreenState extends ConsumerState<SymbolDetailScreen> {
                                 position,
                                 portfolio!.wallet.available,
                                 type: OrderType.stopLoss,
+                              )
+                          : null,
+                      onStopTarget: position.quantity > 0
+                          ? () => _openTrade(
+                                OrderSide.sell,
+                                null,
+                                position,
+                                portfolio!.wallet.available,
+                                type: OrderType.oco,
                               )
                           : null,
                     ),
@@ -1208,11 +1278,15 @@ class _PositionCard extends StatelessWidget {
     required this.position,
     this.liveLtp,
     this.onStopLoss,
+    this.onStopTarget,
   });
   final PortfolioPosition position;
 
   /// Opens a stop-loss for this holding; null for a (legacy) short.
   final VoidCallback? onStopLoss;
+
+  /// The same with a target, as one order.
+  final VoidCallback? onStopTarget;
 
   /// The symbol's live price: the card moves with it, like the portfolio
   /// tile (same shared formula, [LivePosition]).
@@ -1320,19 +1394,65 @@ class _PositionCard extends StatelessWidget {
           ],
           if (onStopLoss != null) ...[
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: onStopLoss,
-                icon: const Icon(Icons.shield_outlined, size: 18),
-                label: const Text('Set stop-loss'),
-              ),
+            Row(
+              children: [
+                Expanded(
+                  flex: 4,
+                  child: _ExitButton(
+                    icon: Icons.shield_outlined,
+                    label: 'Stop-loss',
+                    onPressed: onStopLoss,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 5,
+                  child: _ExitButton(
+                    icon: Icons.flag_outlined,
+                    label: 'Stop-loss + target',
+                    onPressed: onStopTarget,
+                  ),
+                ),
+              ],
             ),
           ],
         ],
       ),
     );
   }
+}
+
+/// A way out of the position, on its card. The label shrinks to stay on one
+/// line (narrow phones, large text).
+class _ExitButton extends StatelessWidget {
+  const _ExitButton({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18),
+              const SizedBox(width: 6),
+              Text(label, maxLines: 1),
+            ],
+          ),
+        ),
+      );
 }
 
 class _MiniMetric extends StatelessWidget {

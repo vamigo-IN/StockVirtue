@@ -7,6 +7,7 @@ import type {
 } from '../tournaments/organizer-admin.service';
 import { ORGANIZER_LIMITS } from '../tournaments/organizer-admin.service';
 import { ORG_TYPE_LABELS } from '../tournaments/organizer.dto';
+import type { LogoView } from '../tournaments/organizer-profile.service';
 import {
   SEGMENT_LABELS,
   isSegment,
@@ -284,9 +285,50 @@ function actions(g: Organizer): string {
   return out.join('');
 }
 
+/** Their public page: what's on it, and taking the logo or words off it. */
+function websiteCard(
+  g: Organizer,
+  logo: LogoView | null,
+  pageUrl: string | null,
+): string {
+  if (!pageUrl && !logo && !g.publicAbout) return '';
+  const tick = (name: string, label: string) =>
+    `<label class="flex items-center gap-2 text-sm"><input type="checkbox" name="${name}" value="1" class="accent-indigo-500 w-4 h-4" /> ${esc(label)}</label>`;
+  return `<div class="${CARD} p-5 space-y-4">
+      <div class="font-bold">On the website</div>
+      <p class="text-sm text-zinc-400">${
+        pageUrl
+          ? `<a href="${esc(pageUrl)}" target="_blank" rel="noopener noreferrer" class="${LINK}">Their page</a> lists all their tournaments, without join codes.`
+          : 'Their page shows only while they’re approved.'
+      } The logo is also on their certificates.</p>
+      ${
+        logo
+          ? `<div class="bg-white rounded-xl p-4 flex justify-center"><img src="${esc(logo.url)}" alt="${esc(g.orgName)} logo" class="max-h-20 max-w-full" /></div>`
+          : '<p class="text-sm text-zinc-500">No logo: certificates show their name.</p>'
+      }
+      ${
+        g.publicAbout
+          ? `<div class="text-sm whitespace-pre-wrap break-words bg-zinc-950 border border-zinc-800 rounded-xl p-3">${esc(g.publicAbout)}</div>`
+          : '<p class="text-sm text-zinc-500">They haven’t written anything about themselves there.</p>'
+      }
+      ${
+        logo || g.publicAbout
+          ? `<form method="post" action="/admin/organizers/${esc(g.id)}/page" class="space-y-3 border-t border-zinc-800 pt-4" data-confirm="Take this off their page? They're emailed why, and can add another.">
+        ${logo ? tick('logo', 'Take the logo off') : ''}
+        ${g.publicAbout ? tick('about', 'Take their words off') : ''}
+        ${reasonField('reason', 'Why', 'e.g. The logo belongs to another organization.')}
+        <button class="${BTN_DANGER}" type="submit">Take off their page</button>
+      </form>`
+          : ''
+      }
+    </div>`;
+}
+
 export function organizerBody(o: {
   organizer: Organizer;
   tournaments: HostedTournamentRow[];
+  logo: LogoView | null;
+  pageUrl: string | null;
   notice: Notice | null;
 }): string {
   const g = o.organizer;
@@ -352,6 +394,7 @@ export function organizerBody(o: {
     </div>
     <div class="space-y-6">
       ${actions(g)}
+      ${websiteCard(g, o.logo, o.pageUrl)}
       ${settings}
     </div>
   </div>
@@ -475,6 +518,8 @@ export interface HostedDetail {
     segments: string[];
     minTrades: number;
     joinQuestion: string | null;
+    showStandings: boolean;
+    webUrl: string | null;
     phase: TournamentPhase;
     cancelReason: string | null;
     cancelledAt: string | null;
@@ -537,7 +582,7 @@ export function hostedBody(o: {
     : t.isPublic && t.phase !== 'cancelled'
       ? `<form method="post" action="${base}/unpublish" class="${CARD} p-5 space-y-4" data-confirm="Take this tournament off the app's public list? The organizer is emailed why.">
       <div class="font-bold">Unpublish</div>
-      <p class="text-sm text-zinc-400">It leaves the app’s public list and carries on for the people in it. Others can still join with its code. The organizer can’t list it again; you can.</p>
+      <p class="text-sm text-zinc-400">It leaves the app’s public list and the website, and carries on for the people in it. Others can still join with its code. The organizer can’t list it again; you can.</p>
       ${reasonField('reason', 'Why', 'e.g. The prizes need checking before it’s shown to everyone.', max)}
       <button class="${BTN_WARN}" type="submit">↓ Unpublish</button>
     </form>`
@@ -611,6 +656,7 @@ export function hostedBody(o: {
           ${fact('Can trade', esc(segments))}
           ${fact('Trades to be ranked', esc(t.minTrades || 'None'))}
           ${fact('Joining question', esc(t.joinQuestion ?? ''))}
+          ${fact('On the website', `${t.webUrl ? `<a href="${esc(t.webUrl)}" target="_blank" rel="noopener noreferrer" class="${LINK}">Its page</a>` : 'Hidden'}, standings ${t.showStandings ? 'shown' : 'not shown'}`)}
           ${fact('Created', `${esc(when(t.createdAt))} IST`)}
         </div>
         ${t.description ? `<div class="mt-6"><div class="${LABEL}">About</div><div class="text-sm whitespace-pre-wrap">${esc(t.description)}</div></div>` : ''}

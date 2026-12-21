@@ -68,8 +68,10 @@ function endSession(code: string) {
 export async function orgApi<T>(
   path: string,
   opts: {
-    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
     body?: unknown;
+    /** A picture to send as it is (the logo), instead of a JSON body. */
+    upload?: Blob;
     /** Sign-in pages handle session errors themselves. */
     signInFlow?: boolean;
   } = {},
@@ -80,11 +82,15 @@ export async function orgApi<T>(
       method: opts.method ?? 'GET',
       headers: {
         'x-sv-organizer': '1',
-        ...(opts.body !== undefined
-          ? { 'content-type': 'application/json' }
-          : {}),
+        ...(opts.upload
+          ? { 'content-type': opts.upload.type }
+          : opts.body !== undefined
+            ? { 'content-type': 'application/json' }
+            : {}),
       },
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      body:
+        opts.upload ??
+        (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
       cache: 'no-store',
       credentials: 'same-origin',
     });

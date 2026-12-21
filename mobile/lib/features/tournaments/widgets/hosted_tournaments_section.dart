@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/tokens.dart';
 import '../../../core/money_format.dart';
 import '../../../core/trading_account.dart';
 import '../../../data/models/tournament.dart';
@@ -236,6 +237,28 @@ class TournamentCard extends ConsumerWidget {
                           ],
                         ),
                       ),
+                      if (t.hasCertificate) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.workspace_premium_rounded,
+                              size: 15,
+                              color: context.market.gold,
+                            ),
+                            const SizedBox(width: 4),
+                            const Expanded(
+                              child: Text(
+                                'Your certificate is ready',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ] else if (me != null && me.status == 'REMOVED')
                       Padding(
                         padding: const EdgeInsets.only(top: 4),

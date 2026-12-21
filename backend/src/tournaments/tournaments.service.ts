@@ -11,6 +11,8 @@ import { paiseToRupees } from '../common/money';
 import { OrdersService } from '../orders/orders.service';
 import { PortfolioService } from '../portfolio/portfolio.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { OrganizerProfileService } from './organizer-profile.service';
+import { TournamentCertificatesService } from './tournament-certificates.service';
 import {
   CODE_RE,
   joinOpen,
@@ -27,6 +29,7 @@ import {
   TOURNAMENT_SELECT,
   type TournamentRow,
 } from './tournament-view';
+import { tournamentKey } from './tournament-web';
 
 /** How long a tournament's valuation is shared between its viewers. */
 export const VALUATION_TTL_MS = 15_000;
@@ -73,6 +76,8 @@ export class TournamentsService {
     private readonly prisma: PrismaService,
     private readonly portfolio: PortfolioService,
     private readonly orders: OrdersService,
+    private readonly profile: OrganizerProfileService,
+    private readonly certificates: TournamentCertificatesService,
   ) {}
 
   // ─── The app ──────────────────────────────────────────────────────
@@ -101,7 +106,7 @@ export class TournamentsService {
     return {
       tournaments: rows
         .map((t) =>
-          summaryView(t, { joined: joined.has(t.id), showCode: true, now }),
+          this.summary(t, { joined: joined.has(t.id), showCode: true, now }),
         )
         .sort((a, b) => order[a.phase] - order[b.phase]),
     };
@@ -122,7 +127,7 @@ export class TournamentsService {
     const now = new Date();
     const tournaments = await Promise.all(
       entries.map(async (e) => ({
-        ...summaryView(e.tournament, { joined: true, showCode: true, now }),
+        ...this.summary(e.tournament, { joined: true, showCode: true, now }),
         me: await this.myStanding(e.tournament, userId).catch((err) => {
           this.logger.warn(
             `Standing in ${e.tournament.id} unavailable: ${(err as Error).message}`,
@@ -147,7 +152,7 @@ export class TournamentsService {
     if (!t) throw new NotFoundException('No tournament has that code.');
     const joined = (await this.joinedIds(userId, [t.id])).has(t.id);
     return {
-      ...summaryView(t, { joined, showCode: true }),
+      ...this.summary(t, { joined, showCode: true }),
       rules: t.rules,
       joinQuestion: t.joinQuestion,
     };
@@ -175,15 +180,56 @@ export class TournamentsService {
     if (mine && mine.status === 'ACTIVE' && !top.includes(mine)) {
       leaderboard.push(leaderboardRow(mine, userId));
     }
+    const certificate =
+      t.finalizedAt && entry?.status === 'ACTIVE'
+        ? await this.certificates.mine(userId, t.id).catch((err) => {
+            this.logger.warn(
+              `Certificate in ${t.id} unavailable: ${(err as Error).message}`,
+            );
+            return null;
+          })
+        : null;
     return {
-      ...summaryView(t, { joined: !!entry, showCode: !!entry || isListed(t) }),
+      ...this.summary(t, {
+        joined: !!entry,
+        showCode: !!entry || isListed(t),
+      }),
       rules: t.rules,
       joinQuestion: t.joinQuestion,
       frozen: standings.frozen,
       ranked: listed.filter((r) => r.rank !== null).length,
       leaderboard,
       me: entry && mine ? this.meView(mine, t.minTrades) : null,
+      certificate,
+      webUrl: t.showStandings ? await this.webUrl(t) : null,
     };
+  }
+
+  /** Corrects the name on my certificate: the app's certificate screen. */
+  async renameCertificate(userId: string, id: string, name: unknown) {
+    return {
+      certificate: await this.certificates.rename(userId, id, name),
+    };
+  }
+
+  /** Its page on the website; null while it has none. */
+  async webUrl(
+    t: Pick<TournamentRow, 'id' | 'name' | 'status' | 'unpublishedAt'> & {
+      organizer: Pick<
+        TournamentRow['organizer'],
+        'id' | 'slug' | 'orgName' | 'status'
+      >;
+    },
+  ): Promise<string | null> {
+    if (
+      t.status !== 'ACTIVE' ||
+      t.unpublishedAt ||
+      t.organizer.status !== 'APPROVED'
+    ) {
+      return null;
+    }
+    const slug = await this.profile.slugOf(t.organizer);
+    return `${this.profile.pageUrl(slug)}/${tournamentKey(t)}`;
   }
 
   /**
@@ -457,6 +503,13 @@ export class TournamentsService {
   }
 
   // ─── Internals ────────────────────────────────────────────────────
+
+  private summary(
+    t: TournamentRow,
+    opts: { joined: boolean; showCode: boolean; now?: Date },
+  ) {
+    return summaryView(t, { ...opts, logo: this.profile.logoOf(t.organizer) });
+  }
 
   private async find(id: string): Promise<TournamentRow> {
     const t = /^[0-9a-f-]{36}$/i.test(id)

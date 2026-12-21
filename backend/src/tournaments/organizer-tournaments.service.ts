@@ -9,6 +9,9 @@ import { Prisma, Tournament } from '@prisma/client';
 import { paiseToRupees } from '../common/money';
 import { uniqueViolationTargets } from '../common/prisma-errors';
 import { PrismaService } from '../prisma/prisma.service';
+import { showCertificateCode } from './certificate-rules';
+import { OrganizerProfileService } from './organizer-profile.service';
+import { TournamentCertificatesService } from './tournament-certificates.service';
 import { TournamentNoticesService } from './tournament-notices.service';
 import {
   istText,
@@ -58,6 +61,8 @@ export class OrganizerTournamentsService {
     private readonly prisma: PrismaService,
     private readonly tournaments: TournamentsService,
     private readonly notices: TournamentNoticesService,
+    private readonly profile: OrganizerProfileService,
+    private readonly certificates: TournamentCertificatesService,
   ) {}
 
   async list(organizerId: string) {
@@ -120,6 +125,7 @@ export class OrganizerTournamentsService {
         const t = await this.prisma.tournament.create({
           data: { organizerId, ...this.data(settings), code },
         });
+        this.profile.refreshSite('tournament created');
         return this.detail(organizerId, t.id);
       } catch (err) {
         if (!isCodeTaken(err)) throw err;
@@ -151,7 +157,7 @@ export class OrganizerTournamentsService {
     if (!t) return null;
     const { organizer, ...row } = t;
     const standings = await this.tournaments.standings(row);
-    return { organizer, ...this.view(row, standings) };
+    return { organizer, ...(await this.view(row, standings)) };
   }
 
   async update(organizerId: string, id: string, body: Record<string, unknown>) {
@@ -199,6 +205,7 @@ export class OrganizerTournamentsService {
       throw err;
     }
     this.tournaments.forget(id);
+    this.profile.refreshSite('tournament changed');
     const changes = changeNotes(t, settings);
     if (changes.length) {
       const people = await this.notices.people(id);
@@ -273,6 +280,7 @@ export class OrganizerTournamentsService {
     );
     if (!people) return false;
     this.tournaments.forget(t.id);
+    this.profile.refreshSite('tournament deleted');
     this.notices.tellAll(t.id, people, `${t.name} was called off`, told);
     return true;
   }
@@ -321,6 +329,7 @@ export class OrganizerTournamentsService {
     });
     await this.tournaments.cancelPendingOrders(entries.map((e) => e.accountId));
     this.tournaments.forget(t.id);
+    this.profile.refreshSite('tournament cancelled');
     this.notices.tellAll(
       t.id,
       entries.filter((e) => e.status === 'ACTIVE').map((e) => e.userId),
@@ -386,6 +395,7 @@ export class OrganizerTournamentsService {
     }
     if (t.finalizedAt) await this.rerankFinal(t);
     this.tournaments.forget(id);
+    if (t.showStandings) this.profile.refreshSite('tournament participant');
     return this.detail(organizerId, id);
   }
 
@@ -393,6 +403,9 @@ export class OrganizerTournamentsService {
   async exportCsv(organizerId: string, id: string) {
     const t = await this.owned(organizerId, id);
     const { rows, frozen } = await this.tournaments.standings(t);
+    const certificates = frozen
+      ? await this.certificates.byEntry(id)
+      : new Map<string, never>();
     const header = [
       'Rank',
       'Name',
@@ -404,6 +417,7 @@ export class OrganizerTournamentsService {
       t.minTrades > 0 ? `Made ${t.minTrades} trades` : 'Qualified',
       'Joined (IST)',
       'Removed because',
+      ...(frozen ? ['Name on certificate', 'Certificate'] : []),
     ];
     const lines = [
       header,
@@ -418,6 +432,7 @@ export class OrganizerTournamentsService {
         r.qualified ? 'Yes' : 'No',
         istText(r.joinedAt),
         r.removedReason ?? '',
+        ...(frozen ? this.certificateCells(certificates.get(r.entryId)) : []),
       ]),
     ].map((cells) => cells.map(csvCell).join(','));
     const day = new Date().toISOString().slice(0, 10);
@@ -434,6 +449,13 @@ export class OrganizerTournamentsService {
   }
 
   // ─── Internals ────────────────────────────────────────────────────
+
+  /** The name on someone's certificate and its link, for the spreadsheet. */
+  private certificateCells(
+    c: { code: string; holderName: string | null } | undefined,
+  ): string[] {
+    return c ? [c.holderName ?? '', this.certificates.url(c.code)] : ['', ''];
+  }
 
   /** After a late removal: the stored final ranks, worked out again. */
   private async rerankFinal(t: Tournament): Promise<void> {
@@ -468,6 +490,18 @@ export class OrganizerTournamentsService {
         }),
       ),
     );
+  }
+
+  private certificateLink(
+    c: { code: string; holderName: string | null } | undefined,
+  ) {
+    return c
+      ? {
+          code: showCertificateCode(c.code),
+          url: this.certificates.url(c.code),
+          name: c.holderName,
+        }
+      : null;
   }
 
   private async approved(organizerId: string) {
@@ -515,11 +549,19 @@ export class OrganizerTournamentsService {
       segments: s.segments,
       minTrades: s.minTrades,
       joinQuestion: s.joinQuestion,
+      showStandings: s.showStandings,
     } satisfies Prisma.TournamentUncheckedUpdateInput;
   }
 
-  private view(t: Tournament, standings: Standings) {
+  private async view(t: Tournament, standings: Standings) {
     const phase = phaseOf(t);
+    const [organizer, certificates] = await Promise.all([
+      this.prisma.organizer.findUniqueOrThrow({
+        where: { id: t.organizerId },
+        select: { id: true, slug: true, orgName: true, status: true },
+      }),
+      standings.frozen ? this.certificates.byEntry(t.id) : null,
+    ]);
     const counts = { active: 0, left: 0, removed: 0 };
     for (const r of standings.rows) {
       if (r.status === 'ACTIVE') counts.active++;
@@ -546,6 +588,9 @@ export class OrganizerTournamentsService {
         segments: t.segments,
         minTrades: t.minTrades,
         joinQuestion: t.joinQuestion,
+        showStandings: t.showStandings,
+        // Its page on the website (null while cancelled or unpublished).
+        webUrl: await this.tournaments.webUrl({ ...t, organizer }),
         status: t.status,
         phase,
         cancelReason: t.cancelReason,
@@ -561,6 +606,7 @@ export class OrganizerTournamentsService {
         valuedAt: standings.valuedAt?.toISOString() ?? null,
         rows: standings.rows.map((r) => ({
           entryId: r.entryId,
+          certificate: this.certificateLink(certificates?.get(r.entryId)),
           rank: r.rank,
           name: r.name,
           answer: r.answer,
@@ -594,10 +640,11 @@ function settingsOf(t: Tournament): TournamentSettings {
     segments: t.segments as TournamentSettings['segments'],
     minTrades: t.minTrades,
     joinQuestion: t.joinQuestion,
+    showStandings: t.showStandings,
   };
 }
 
-/** What participants are told changed (times and money only). */
+/** What participants are told changed: times, money, and what others see. */
 function changeNotes(before: Tournament, after: TournamentSettings): string[] {
   const notes: string[] = [];
   if (before.startsAt.getTime() !== after.startsAt.getTime()) {
@@ -612,6 +659,11 @@ function changeNotes(before: Tournament, after: TournamentSettings): string[] {
     );
   }
   if (before.rules !== after.rules) notes.push('the rules changed');
+  if (after.showStandings && !before.showStandings) {
+    notes.push(
+      'the standings now show on stockvirtue.com, with first names and initials only',
+    );
+  }
   return notes;
 }
 

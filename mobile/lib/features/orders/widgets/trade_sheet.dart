@@ -226,8 +226,12 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
   bool get _isStopLoss => _type == OrderType.stopLoss;
   bool get _isStopLossLimit => _type == OrderType.stopLossLimit;
   bool get _isTrailing => _type == OrderType.trailingStop;
-  bool get _needsLimit => _isLimit || _isStopLossLimit;
-  bool get _needsTrigger => _isStopLoss || _isStopLossLimit;
+
+  /// A stop-loss and a target in one sell: the trigger is the stop-loss,
+  /// the limit the target.
+  bool get _isOco => _type == OrderType.oco;
+  bool get _needsLimit => _isLimit || _isStopLossLimit || _isOco;
+  bool get _needsTrigger => _isStopLoss || _isStopLossLimit || _isOco;
   bool get _needsTrail => _isTrailing;
   bool get _isDerivative => isFnoExchange(widget.exchange);
 
@@ -249,6 +253,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     // the order shape they actually use most.
     final prefs = ref.read(prefsProvider);
     _type = widget.initialType ?? prefs.defaultOrderType;
+    if (_isBuy && _isOco) _type = OrderType.market; // it only sells
     _product = widget.product ?? prefs.defaultProduct;
     _qty = widget.initialQuantity ?? (widget.lotSize > 1 ? widget.lotSize : 1);
     // An exit opens on the whole holding; a sell that can't take the units
@@ -264,7 +269,11 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
         ? _stopDefault(ref0).toStringAsFixed(2)
         : defaultStr;
     _limitController = TextEditingController(
-      text: _isStopLossLimit ? stopStr : defaultStr,
+      text: _isStopLossLimit
+          ? stopStr
+          : _isOco && ref0 != null && ref0 > 0
+              ? _targetDefault(ref0).toStringAsFixed(2)
+              : defaultStr,
     );
     _triggerController = TextEditingController(
       text: _needsTrigger ? stopStr : defaultStr,
@@ -284,9 +293,14 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
   double _stopDefault(double price) =>
       _onTick(price * (_isBuy ? 1.05 : 0.95), up: _isBuy);
 
+  /// Where a new target starts: 10% above [price], twice the stop-loss's
+  /// distance.
+  double _targetDefault(double price) => _onTick(price * 1.1, up: true);
+
   /// Another order type. A trigger or limit the person hasn't touched
   /// moves to suit it: a stop's to its default distance, a stop-loss
-  /// limit's limit to its trigger, a plain limit's back to the price.
+  /// limit's limit to its trigger, a target's to its default distance, a
+  /// plain limit's back to the price.
   void _setType(OrderType type, double live) {
     HapticFeedback.selectionClick();
     setState(() {
@@ -301,13 +315,17 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
         _triggerController.text = _stopDefault(live).toStringAsFixed(2);
       }
       if (!_limitEdited) {
-        _limitController.text =
-            (_isStopLossLimit ? _triggerPrice : live).toStringAsFixed(2);
+        final limit = switch (type) {
+          OrderType.stopLossLimit => _triggerPrice,
+          OrderType.oco => _targetDefault(live),
+          _ => live,
+        };
+        _limitController.text = limit.toStringAsFixed(2);
       }
     });
   }
 
-  /// A quick stop level ([_StopPicks]).
+  /// A quick stop level ([_PricePicks]).
   void _pickTrigger(double price) {
     HapticFeedback.selectionClick();
     setState(() {
@@ -319,12 +337,36 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     });
   }
 
+  /// A quick target level ([_PricePicks]).
+  void _pickTarget(double price) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _limitEdited = true;
+      _limitController.text = _onTick(price, up: true).toStringAsFixed(2);
+    });
+  }
+
   /// What's wrong with the stop as entered, or null. The server applies the
   /// same rules: a stop on the near side of the price would trigger at once.
   String? _stopProblem(double live) {
     if (!_needsTrigger) return null;
     final trigger = _triggerPrice;
     if (trigger <= 0) return null;
+    if (_isOco) {
+      final target = _limitPrice;
+      if (live > 0 && trigger >= live) {
+        return 'The stop-loss sells when the price falls to it, so it must '
+            'be below the price now (${formatInr(live)}).';
+      }
+      if (live > 0 && target > 0 && target <= live) {
+        return 'The target sells when the price rises to it, so it must be '
+            'above the price now (${formatInr(live)}).';
+      }
+      if (target > 0 && trigger >= target) {
+        return 'The stop-loss must be below the target.';
+      }
+      return null;
+    }
     if (live > 0 && !_isBuy && trigger >= live) {
       return 'A sell stop-loss triggers when the price falls to it, so it '
           'must be below the price now (${formatInr(live)}). To sell '
@@ -365,6 +407,15 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     return 'If the price falls to $at ($pct% below now), it $does.';
   }
 
+  /// What the target will do, in words, once both prices are valid.
+  String? _targetHelp(double live) {
+    final target = _limitPrice;
+    if (target <= 0 || live <= 0 || _stopProblem(live) != null) return null;
+    final pct = ((target - live) / live * 100).toStringAsFixed(1);
+    return 'If the price rises to ${formatInr(target)} ($pct% above now), it '
+        'sells at that price or better.';
+  }
+
   @override
   void dispose() {
     _limitController.dispose();
@@ -382,7 +433,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
 
   /// Price the user effectively commits to for reservation / value preview.
   double _orderPrice(double live) {
-    if (_isLimit || _isStopLossLimit) return _limitPrice;
+    if (_isLimit || _isStopLossLimit || _isOco) return _limitPrice;
     if (_isStopLoss) return _triggerPrice;
     return live > 0 ? live : (widget.referencePrice ?? 0);
   }
@@ -487,8 +538,12 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
                 ? 'Market is closed — this order will execute at the '
                     'open price when the market reopens'
                     '${reopens == null ? '.' : ' ($reopens).'}'
-                : '${_typeLabelFor(_type)} order on ${widget.exchange} — '
-                    'waiting for trigger',
+                : _isOco
+                    ? 'Stop-loss ${formatInr(_triggerPrice)} and target '
+                        '${formatInr(_limitPrice)} are set. Whichever comes '
+                        'first sells, and the other is cancelled.'
+                    : '${_typeLabelFor(_type)} order on ${widget.exchange} — '
+                        'waiting for trigger',
           ),
         );
       }
@@ -550,6 +605,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
         OrderType.stopLoss => 'SL',
         OrderType.stopLossLimit => 'SL-L',
         OrderType.trailingStop => 'TRAIL',
+        OrderType.oco => 'SL + TARGET',
       };
 
   String _productLabel(OrderProduct p, {bool short = false}) {
@@ -617,6 +673,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
     final verb = _isBuy ? 'Buy' : 'Sell';
     if (_isTrailing) return '$verb with trailing stop ₹$trail';
     if (_isStopLossLimit) return '$verb · SL ₹$ts → limit ₹$ls';
+    if (_isOco) return '$verb · SL ₹$ts or target ₹$ls';
     if (_isStopLoss) return '$verb · SL trigger ₹$ts';
     if (_isLimit) return 'Place $verb limit @ ₹$ls';
     final unit = _isLotted ? '$_lots ${_lots == 1 ? 'lot' : 'lots'}' : '$_qty';
@@ -647,6 +704,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
         stopProblem == null &&
         (!_needsLimit || _limitController.text.trim().isNotEmpty) &&
         (!_needsTrigger || _triggerController.text.trim().isNotEmpty) &&
+        (!_isOco || _triggerPrice > 0) &&
         (!_needsTrail ||
             (_trailController.text.trim().isNotEmpty && _trailAmount > 0));
 
@@ -717,13 +775,14 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
           ),
           const SizedBox(height: 16),
           const _FieldLabel('Order type'),
-          // Chips (not a SegmentedButton): five options + large system fonts
-          // would otherwise squash each label.
+          // Chips (not a SegmentedButton): this many options + large system
+          // fonts would otherwise squash each label.
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final ot in OrderType.values)
+              for (final ot in OrderType.values
+                  .where((ot) => !_isBuy || ot != OrderType.oco))
                 ChoiceChip(
                   label: Text(switch (ot) {
                     OrderType.market => 'Market',
@@ -731,6 +790,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
                     OrderType.stopLoss => 'Stop-loss',
                     OrderType.stopLossLimit => 'SL-Limit',
                     OrderType.trailingStop => 'Trailing',
+                    OrderType.oco => 'Stop-loss + target',
                   }),
                   selected: _type == ot,
                   onSelected: (_) => _setType(ot, livePrice),
@@ -741,18 +801,27 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
           if (_needsTrigger) ...[
             _PriceField(
               controller: _triggerController,
-              label: 'Trigger price',
+              label: _isOco ? 'Stop-loss price' : 'Trigger price',
               helper: _triggerHelp(livePrice),
               onChanged: () => setState(() => _triggerEdited = true),
             ),
-            _StopPicks(
-              isBuy: _isBuy,
+            _PricePicks(
+              above: _isBuy,
               livePrice: livePrice,
               // An exit can stop out at what it cost: no loss.
               avgPrice: _isBuy ? null : widget.contract.positionAvgPrice,
               onPick: _pickTrigger,
             ),
           ],
+          // A sell stop-loss can carry a target too, as one order.
+          if (!_isBuy && (_isStopLoss || _isOco))
+            _TargetSwitch(
+              value: _isOco,
+              onChanged: (on) => _setType(
+                on ? OrderType.oco : OrderType.stopLoss,
+                livePrice,
+              ),
+            ),
           if (_needsTrail)
             _PriceField(
               controller: _trailController,
@@ -765,8 +834,16 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
           if (_needsLimit)
             _PriceField(
               controller: _limitController,
-              label: 'Limit price',
+              label: _isOco ? 'Target price' : 'Limit price',
+              helper: _isOco ? _targetHelp(livePrice) : null,
               onChanged: () => setState(() => _limitEdited = true),
+            ),
+          if (_isOco)
+            _PricePicks(
+              above: true,
+              percents: const [5, 10, 20],
+              livePrice: livePrice,
+              onPick: _pickTarget,
             ),
           if (stopProblem != null)
             Padding(
@@ -908,6 +985,7 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
         _CostRow('Blocked from wallet', formatInr(margin + fees), total: true),
       ];
     }
+    if (_isOco) return _twoWayRows();
     // Selling out of a long: the estimated realised P&L at this price, by
     // the shared formula, before charges; then the charges; then net.
     final avg = widget.contract.positionAvgPrice;
@@ -951,6 +1029,36 @@ class _TradeSheetState extends ConsumerState<_TradeSheet> {
       _CostRow('Order value', formatInr(notional)),
       ...estRows,
       _CostRow('You receive', formatInr(notional - fees), total: true),
+    ];
+  }
+
+  /// A stop-loss + target order ends one of two ways: what each would
+  /// bring, after charges, so the two can be weighed against each other.
+  List<_CostRow> _twoWayRows() {
+    final avg = widget.contract.positionAvgPrice;
+    final cost = avg != null && widget.ownedQuantity > 0 ? avg : null;
+    _CostRow at(String side, double price) {
+      final label = cost == null
+          ? 'You receive at the $side'
+          : 'Est. net P&L at the $side';
+      if (price <= 0) return _CostRow(label, '—');
+      final value = price * _qty;
+      final charges = _fees(value).total;
+      if (cost == null) return _CostRow(label, formatInr(value - charges));
+      final net =
+          unrealizedPnl(avgPrice: cost, ltp: price, quantity: _qty) - charges;
+      return _CostRow(
+        label,
+        formatInr(net, sign: true),
+        color: context.market.changeColor(net),
+      );
+    }
+
+    return [
+      if (cost != null)
+        _CostRow('Your average price', formatInr(cost), muted: true),
+      at('target', _limitPrice),
+      at('stop-loss', _triggerPrice),
     ];
   }
 }
@@ -1061,18 +1169,64 @@ class _FieldLabel extends StatelessWidget {
   }
 }
 
-/// Quick stop levels, a few percent from the price: below it for a sell,
-/// above for a buy. An exit also gets its buy price ([avgPrice]) while the
-/// price is above it, a stop that can't turn the trade into a loss.
-class _StopPicks extends StatelessWidget {
-  const _StopPicks({
-    required this.isBuy,
+/// "Also set a target", under a sell stop-loss: turns it into one order with
+/// both prices, and back.
+class _TargetSwitch extends StatelessWidget {
+  const _TargetSwitch({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: MergeSemantics(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          onTap: () => onChanged(!value),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Also set a target', style: t.titleSmall),
+                    const SizedBox(height: 2),
+                    Text(
+                      'One order, two exits: whichever price comes first '
+                      'sells, and the other is cancelled.',
+                      style: t.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Switch(value: value, onChanged: onChanged),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Quick price levels, a few percent from the price now: [above] it (a buy
+/// stop, a target) or below (a sell stop). An exit's stop also gets its buy
+/// price ([avgPrice]) while the price is above it, a stop that can't turn
+/// the trade into a loss.
+class _PricePicks extends StatelessWidget {
+  const _PricePicks({
+    required this.above,
     required this.livePrice,
     required this.onPick,
+    this.percents = const [2, 5, 10],
     this.avgPrice,
   });
 
-  final bool isBuy;
+  final bool above;
+  final List<int> percents;
   final double livePrice;
   final double? avgPrice;
   final ValueChanged<double> onPick;
@@ -1087,14 +1241,14 @@ class _StopPicks extends StatelessWidget {
         spacing: 8,
         runSpacing: 6,
         children: [
-          for (final pct in const [2, 5, 10])
+          for (final pct in percents)
             ActionChip(
               visualDensity: VisualDensity.compact,
-              label: Text('${isBuy ? '+' : '−'}$pct%'),
+              label: Text('${above ? '+' : '−'}$pct%'),
               onPressed: () =>
-                  onPick(livePrice * (1 + (isBuy ? pct : -pct) / 100)),
+                  onPick(livePrice * (1 + (above ? pct : -pct) / 100)),
             ),
-          if (!isBuy && avg != null && avg > 0 && avg < livePrice)
+          if (!above && avg != null && avg > 0 && avg < livePrice)
             ActionChip(
               visualDensity: VisualDensity.compact,
               label: Text('At buy price ${formatInr(avg)}'),

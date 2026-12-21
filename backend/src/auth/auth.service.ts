@@ -596,6 +596,8 @@ export class AuthService {
       avatarUrl: user.avatarUrl,
       tradeEmailsOptIn: user.tradeEmailsOptIn,
       tradeSummaryInApp: user.tradeSummaryInApp,
+      weeklyReportInApp: user.weeklyReportInApp,
+      weeklyReportEmail: user.weeklyReportEmail,
       achievementEmails: user.achievementEmails,
       status: user.status,
       profileComplete: this.users.isProfileComplete(user),

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="widget_radius">20dp</dimen>
+
+    <!-- Text in the home-screen widgets: one line each, digits in columns. -->
+    <style name="WidgetText">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/widget_text</item>
+    </style>
+    <style name="WidgetText.Label">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <style name="WidgetText.Price">
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="WidgetText.Change">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/widget_up</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+    <style name="WidgetText.Soft">
+        <item name="android:textColor">@color/widget_text_soft</item>
+        <item name="android:textSize">11sp</item>
+    </style>
+
+    <!-- One of the market widget's three. -->
+    <style name="WidgetColumn">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
+    </style>
+
+    <!-- A row of widget_list_preview, like widget_list_row. -->
+    <style name="WidgetSampleRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">38dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">12dp</item>
+    </style>
+
+    <!-- The refresh and eye buttons: a small picture, a wide place to tap. -->
+    <style name="WidgetButton">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+    </style>
+    <style name="WidgetButton.Icon">
+        <item name="android:layout_width">18dp</item>
+        <item name="android:layout_height">18dp</item>
+        <item name="android:layout_gravity">center</item>
+    </style>
+
+    <!-- The root of every widget. From Android 12 it keeps what it holds
+         inside its own rounded corners (values-v31); before that, the list's
+         rows stand clear of them (widget_list_side). -->
+    <style name="WidgetCard"/>
+
+    <!-- widget_list's rows: in from the sides by this much, so a divider low
+         in the list stays inside the rounded corners; their own padding less
+         the same, so the names still line up with the title. -->
+    <dimen name="widget_list_side">6dp</dimen>
+    <dimen name="widget_row_start">10dp</dimen>
+    <dimen name="widget_row_end">6dp</dimen>
+</resources>

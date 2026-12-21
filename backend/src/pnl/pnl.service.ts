@@ -1,10 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { OrderStatus, Prisma } from '@prisma/client';
+import { CorporateActionKind, OrderStatus, Prisma } from '@prisma/client';
+import { addDays, istDate, istInstant } from '../common/market-calendar';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   computePnl,
   FillPnl,
   fillPnls,
+  PnlAdjustment,
   PnlFill,
   PnlReport,
   positionKey,
@@ -30,6 +32,29 @@ const FILL_SELECT = {
 } satisfies Prisma.OrderSelect;
 
 type FillRow = Prisma.OrderGetPayload<{ select: typeof FILL_SELECT }>;
+
+const ADJUSTMENT_SELECT = {
+  exchange: true,
+  symboltoken: true,
+  product: true,
+  qtyBefore: true,
+  qtyAfter: true,
+  avgAfterP: true,
+  bookedP: true,
+  action: {
+    select: {
+      symbol: true,
+      kind: true,
+      exDate: true,
+      ratioNum: true,
+      ratioDen: true,
+    },
+  },
+} satisfies Prisma.CorporateActionEntrySelect;
+
+type AdjustmentRow = Prisma.CorporateActionEntryGetPayload<{
+  select: typeof ADJUSTMENT_SELECT;
+}>;
 
 /** A position, as the engine keys it. */
 type Key = { exchange: string; symboltoken: string; product: string };
@@ -59,8 +84,9 @@ export class PnlService {
     userId: string,
     opts: { prices?: PriceMap; positions?: readonly StoredPosition[] } = {},
   ): Promise<PnlReport> {
-    const [fills, positions] = await Promise.all([
+    const [fills, adjustments, positions] = await Promise.all([
       this.history(userId),
+      this.adjustments(userId),
       opts.positions ??
         this.prisma.position.findMany({
           where: { userId },
@@ -76,7 +102,12 @@ export class PnlService {
           },
         }),
     ]);
-    const report = computePnl({ fills, positions, prices: opts.prices });
+    const report = computePnl({
+      fills,
+      adjustments,
+      positions,
+      prices: opts.prices,
+    });
     const off = report.positions.filter((p) => !p.reconciled);
     if (off.length > 0) {
       this.logger.debug(
@@ -90,31 +121,58 @@ export class PnlService {
 
   /**
    * P&L of the window [start, end): the closes and charges of the fills in
-   * it, each close at the average from the position's full history. Its
-   * positions are the ones traded in the window, open quantity as at `end`,
-   * valued at `prices` if given (unrealised is 0 without them).
+   * it, each close at the average from the position's full history, and the
+   * dividends paid in it. Its positions are the ones traded or paid in the
+   * window, open quantity as at `end`, valued at `prices` if given
+   * (unrealised is 0 without them).
    */
   async window(
     userId: string,
     window: { start: Date; end: Date },
     opts: { prices?: PriceMap } = {},
   ): Promise<PnlReport> {
-    const traded = await this.prisma.order.findMany({
-      where: {
-        userId,
-        status: OrderStatus.FILLED,
-        filledAt: { gte: window.start, lt: window.end },
-      },
-      select: { exchange: true, symboltoken: true, product: true },
-      distinct: ['exchange', 'symboltoken', 'product'],
-    });
-    const fills =
-      traded.length === 0 ? [] : await this.history(userId, traded, window.end);
     return computePnl({
-      fills,
+      ...(await this.windowHistory(userId, window)),
       window: { start: window.start.getTime(), end: window.end.getTime() },
       prices: opts.prices,
     });
+  }
+
+  /**
+   * What the P&L of [start, end) is worked out from: of each position traded
+   * or paid in it, every fill up to `end` and every corporate action.
+   */
+  async windowHistory(
+    userId: string,
+    window: { start: Date; end: Date },
+  ): Promise<{ fills: PnlFill[]; adjustments: PnlAdjustment[] }> {
+    const [traded, acted] = await Promise.all([
+      this.prisma.order.findMany({
+        where: {
+          userId,
+          status: OrderStatus.FILLED,
+          filledAt: { gte: window.start, lt: window.end },
+        },
+        select: { exchange: true, symboltoken: true, product: true },
+        distinct: ['exchange', 'symboltoken', 'product'],
+      }),
+      this.prisma.corporateActionEntry.findMany({
+        where: {
+          userId,
+          action: { exDate: exDatesIn(window.start, window.end) },
+        },
+        select: { exchange: true, symboltoken: true, product: true },
+        distinct: ['exchange', 'symboltoken', 'product'],
+      }),
+    ]);
+    const keys = new Map<string, Key>();
+    for (const k of [...traded, ...acted]) keys.set(positionKey(k), k);
+    if (keys.size === 0) return { fills: [], adjustments: [] };
+    const [fills, adjustments] = await Promise.all([
+      this.history(userId, [...keys.values()], window.end),
+      this.adjustments(userId, [...keys.values()]),
+    ]);
+    return { fills, adjustments };
   }
 
   /**
@@ -138,8 +196,11 @@ export class PnlService {
     if (filled.length === 0) return new Map();
     const keys = new Map<string, Key>();
     for (const o of filled) keys.set(positionKey(o), o);
-    const history = await this.history(userId, [...keys.values()]);
-    return fillPnls(history, new Set(filled.map((o) => o.id)));
+    const [history, adjustments] = await Promise.all([
+      this.history(userId, [...keys.values()]),
+      this.adjustments(userId, [...keys.values()]),
+    ]);
+    return fillPnls(history, new Set(filled.map((o) => o.id)), adjustments);
   }
 
   /**
@@ -150,8 +211,9 @@ export class PnlService {
     userId: string,
     keys?: readonly Key[],
     end?: Date,
+    db: Pick<Prisma.TransactionClient, 'order'> = this.prisma,
   ): Promise<PnlFill[]> {
-    const rows = await this.prisma.order.findMany({
+    const rows = await db.order.findMany({
       where: {
         userId,
         status: OrderStatus.FILLED,
@@ -182,6 +244,84 @@ export class PnlService {
     }
     return out;
   }
+
+  /** Every fill of one position, oldest first (in `db`'s transaction). */
+  async fillsOf(
+    position: Key & { userId: string },
+    db?: Pick<Prisma.TransactionClient, 'order'>,
+  ): Promise<PnlFill[]> {
+    return this.history(position.userId, [position], undefined, db);
+  }
+
+  /**
+   * A person's corporate actions (splits, bonuses, dividends), oldest first:
+   * all of them, or those on the given positions.
+   */
+  async adjustments(
+    userId: string,
+    keys?: readonly Key[],
+    db: Pick<Prisma.TransactionClient, 'corporateActionEntry'> = this.prisma,
+  ): Promise<PnlAdjustment[]> {
+    if (keys && keys.length === 0) return [];
+    const rows = await db.corporateActionEntry.findMany({
+      where: {
+        userId,
+        ...(keys
+          ? {
+              OR: keys.map((k) => ({
+                exchange: k.exchange,
+                symboltoken: k.symboltoken,
+                product: k.product as FillRow['product'],
+              })),
+            }
+          : {}),
+      },
+      orderBy: { createdAt: 'asc' },
+      select: ADJUSTMENT_SELECT,
+    });
+    return rows
+      .map(toAdjustment)
+      .sort((a, b) => a.at.getTime() - b.at.getTime());
+  }
+}
+
+/**
+ * The ex-dates (plain dates, stored at UTC midnight) that take effect in
+ * [start, end): those whose IST day starts in it.
+ */
+function exDatesIn(start: Date, end: Date): { gte: Date; lte: Date } {
+  const first = addDays(istDate(start.getTime() - 1), 1);
+  const last = istDate(end.getTime() - 1);
+  return {
+    gte: new Date(`${first}T00:00:00Z`),
+    lte: new Date(`${last}T00:00:00Z`),
+  };
+}
+
+/** When an action on this ex-date took effect: that day's 00:00 IST. */
+export function effectiveAt(exDate: Date): Date {
+  return new Date(istInstant(exDate.toISOString().slice(0, 10), 0));
+}
+
+/** A stored corporate action on a holding, as the P&L replays it. */
+export function toAdjustment(r: AdjustmentRow): PnlAdjustment {
+  const split = r.action.kind !== CorporateActionKind.DIVIDEND;
+  return {
+    // Before every fill of the ex-date and after every earlier one, however
+    // late the action was applied.
+    at: effectiveAt(r.action.exDate),
+    kind: r.action.kind,
+    exchange: r.exchange,
+    symboltoken: r.symboltoken,
+    product: r.product,
+    symbol: r.action.symbol,
+    ratioNum: split ? (r.action.ratioNum ?? 1) : 1,
+    ratioDen: split ? (r.action.ratioDen ?? 1) : 1,
+    qtyBefore: r.qtyBefore,
+    qtyAfter: r.qtyAfter,
+    avgAfterP: r.avgAfterP,
+    bookedP: r.bookedP,
+  };
 }
 
 /** A filled order as a fill; one without a price isn't one. */

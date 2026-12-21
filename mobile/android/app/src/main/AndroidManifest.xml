@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Android 13+ runtime permission for showing notifications (FCM + local). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- The home-screen widgets' timed refresh waits for a network
+         (WidgetRefreshJob.kt); from Android 14 that takes this. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- Ads read the advertising ID (owner, 9 Dec 2026: personalised ads;
          Play Console's advertising ID declaration says "Yes", for
          advertising). Without it Android 13+ hands the ads SDK zeros.
@@ -124,6 +127,49 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Home-screen widgets (widgets/HomeWidgets.kt). Launchers keep
+             the three by class name: never rename them. -->
+        <receiver
+            android:name=".widgets.StockWidget"
+            android:exported="false"
+            android:label="@string/widget_stock">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_stock"/>
+        </receiver>
+        <receiver
+            android:name=".widgets.ListWidget"
+            android:exported="false"
+            android:label="@string/widget_list">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_list"/>
+        </receiver>
+        <receiver
+            android:name=".widgets.MarketWidget"
+            android:exported="false"
+            android:label="@string/widget_market">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_market"/>
+        </receiver>
+        <service
+            android:name=".widgets.WidgetListService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS"/>
+        <service
+            android:name=".widgets.WidgetRefreshJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

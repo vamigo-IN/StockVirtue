@@ -16,12 +16,22 @@ import '../../watchlists/watchlists_providers.dart';
 import '../../watchlists/watchlists_repository.dart';
 import '../market_repository.dart';
 
+/// A stock, index or contract chosen in [StockSearchScreen]'s pick mode.
+typedef StockPick = ({
+  String symbol,
+  String tradingsymbol,
+  String symboltoken,
+  String exchange,
+});
+
 class StockSearchScreen extends ConsumerStatefulWidget {
   /// When [watchlistId] is provided, tapping a result adds it to that list.
-  /// When null (e.g., launched from the home search pill), tapping opens the
-  /// symbol detail screen instead.
-  const StockSearchScreen({super.key, this.watchlistId});
+  /// When [pick] is set, tapping a result closes the screen with it (a
+  /// [StockPick]). Otherwise (e.g., launched from the home search pill),
+  /// tapping opens the symbol detail screen.
+  const StockSearchScreen({super.key, this.watchlistId, this.pick = false});
   final String? watchlistId;
+  final bool pick;
 
   @override
   ConsumerState<StockSearchScreen> createState() => _StockSearchScreenState();
@@ -109,14 +119,22 @@ class _StockSearchScreenState extends ConsumerState<StockSearchScreen> {
     );
   }
 
-  /// Add to the watchlist (add-mode) or open the detail screen otherwise.
+  /// Add to the watchlist (add-mode), hand it back (pick mode) or open the
+  /// detail screen otherwise.
   void _select({
     required String symbol,
     required String tradingsymbol,
     required String symboltoken,
     required String exchange,
   }) {
-    if (_addMode) {
+    if (widget.pick) {
+      Navigator.of(context).pop<StockPick>((
+        symbol: symbol,
+        tradingsymbol: tradingsymbol,
+        symboltoken: symboltoken,
+        exchange: exchange,
+      ));
+    } else if (_addMode) {
       _addFor(symbol, exchange, symboltoken);
     } else {
       _openDetailFor(symbol, tradingsymbol, symboltoken, exchange);

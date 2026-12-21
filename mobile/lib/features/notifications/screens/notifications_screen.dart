@@ -4,16 +4,11 @@ import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../data/models/tournament.dart';
 import '../../../widgets/error_retry_view.dart';
-import '../../academy/bonus_quiz_models.dart';
-import '../../academy/screens/bonus_quiz_screen.dart';
-import '../../tournaments/screens/tournament_detail_screen.dart';
+import '../notification_target.dart';
 import '../notifications_provider.dart';
 import '../push_service.dart';
 import '../../../widgets/ui/skeletons.dart';
-import '../trade_summary.dart';
-import 'trade_summary_screen.dart';
 import '../../ads/ad_places.dart';
 import '../../ads/widgets/bottom_ad_banner.dart';
 
@@ -270,27 +265,24 @@ class _NotificationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final (icon, color) = _stylingFor(notification.kind);
-    // A daily trade summary opens its screen; it says so with a label and a
-    // chevron.
-    final summary = notification.kind == AppNotificationKind.tradeSummary
-        ? TradeSummaryNote.tryParse(notification.data)
-        : null;
-    // A bonus quiz's prize note opens the quiz (its results).
-    final quizId = summary == null ? bonusQuizIdOf(notification.data) : null;
-    // A hosted tournament's note (or a fill in its account) opens it.
-    final tournamentId = summary == null && quizId == null
-        ? tournamentIdOf(notification.data)
-        : null;
+    // One that opens a screen says so with a chevron; a daily trade summary
+    // with a label and a tint too.
+    final target = notificationTarget(
+      notification.serverKind,
+      notification.data,
+    );
+    final summary =
+        target != null && notification.kind == AppNotificationKind.tradeSummary;
     // Ink, not Container: the tap ripple shows over the tile's background.
     final tile = Ink(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: summary != null
+        color: summary
             ? color.withValues(alpha: 0.08)
             : scheme.surfaceContainerHighest.withValues(alpha: 0.4),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: summary != null
+          color: summary
               ? color.withValues(alpha: 0.35)
               : scheme.outlineVariant.withValues(alpha: 0.3),
         ),
@@ -313,7 +305,7 @@ class _NotificationTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (summary != null) ...[
+                if (summary) ...[
                   Text(
                     'DAILY SUMMARY',
                     style: TextStyle(
@@ -360,7 +352,7 @@ class _NotificationTile extends StatelessWidget {
               ],
             ),
           ),
-          if (summary != null || quizId != null || tournamentId != null)
+          if (target != null)
             Padding(
               padding: const EdgeInsets.only(left: 6, top: 8),
               child: Icon(
@@ -372,19 +364,11 @@ class _NotificationTile extends StatelessWidget {
         ],
       ),
     );
-    if (summary == null && quizId == null && tournamentId == null) {
-      return tile;
-    }
+    if (target == null) return tile;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => summary != null
-              ? TradeSummaryScreen(note: summary)
-              : quizId != null
-                  ? BonusQuizScreen(quizId: quizId)
-                  : TournamentDetailScreen(id: tournamentId!),
-        ),
+        MaterialPageRoute<void>(builder: (_) => target),
       ),
       child: tile,
     );
@@ -424,6 +408,12 @@ class _NotificationTile extends StatelessWidget {
           (Icons.info_outline, const Color(0xFF6366F1)),
         AppNotificationKind.tradeSummary =>
           (Icons.summarize_outlined, const Color(0xFF14B8A6)),
+        AppNotificationKind.corporateAction => (
+            Icons.account_balance_outlined,
+            const Color(0xFF0EA5E9)
+          ),
+        AppNotificationKind.reportCard =>
+          (Icons.assessment_outlined, const Color(0xFF14B8A6)),
       };
 
   static String _relativeTime(DateTime at) {

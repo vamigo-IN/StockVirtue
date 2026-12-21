@@ -15,7 +15,8 @@ import { traderTag } from './badge-tag';
  * lives in code (badge-catalog.ts); unlock *events* are persisted to
  * UserAchievement so they survive reinstall, sync across devices, and can be
  * trusted. Evaluation is triggered on order fills, referral credits, daily
- * snapshots, and lesson/quiz completion — and on demand via GET /achievements.
+ * snapshots, lesson/quiz completion and daily challenge streaks — and on
+ * demand via GET /achievements.
  */
 @Injectable()
 export class AchievementsService {
@@ -46,6 +47,7 @@ export class AchievementsService {
       openPositions,
       lessonsCompleted,
       perfectQuiz,
+      challenge,
     ] = await Promise.all([
       this.prisma.order.count({
         where: { userId, status: 'FILLED' },
@@ -87,6 +89,10 @@ export class AchievementsService {
         where: { userId, passed: true, total: { gt: 0 } },
         select: { id: true },
       }),
+      this.prisma.challengePlayer.findUnique({
+        where: { userId },
+        select: { bestStreak: true },
+      }),
     ]);
 
     return {
@@ -101,6 +107,7 @@ export class AchievementsService {
       lessonsCompleted,
       totalLessons: lessonIds.length,
       hasPerfectQuiz: perfectQuiz !== null,
+      bestStreak: challenge?.bestStreak ?? 0,
     };
   }
 
