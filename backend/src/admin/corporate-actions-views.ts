@@ -59,7 +59,7 @@ const TAB_LABEL: Record<ActionTab, string> = {
 
 const HELP: Record<ActionTab, string> = {
   upcoming:
-    'Applied by themselves on the ex-date: splits and bonuses just after midnight, dividends at 8:30 AM. Holders are told in their inbox at 8:30 AM.',
+    'Applied by themselves on the ex-date: splits and bonuses just after midnight, dividends at 8:30 AM. Holders are told in their inbox at 8:30 AM. Dividends are paid in virtual money only, into players’ wallets in the app, like every trade here: no real money is ever paid.',
   splits:
     'The ones that change how many shares people hold, their average price, pending orders and price alerts.',
   applied: 'What each one did to people’s holdings, in the last 30 days.',
@@ -141,7 +141,7 @@ function didText(a: CorporateAction): string {
   if (!r) return '';
   const parts = [n(r.holdings, 'holding')];
   if (a.kind === 'DIVIDEND' || Number(r.cashP) > 0) {
-    parts.push(`${inr(Number(r.cashP) / 100)} paid`);
+    parts.push(`${inr(Number(r.cashP) / 100)} paid in virtual money`);
   }
   if (r.ordersChanged) parts.push(`${n(r.ordersChanged, 'order')} changed`);
   if (r.ordersCancelled) {

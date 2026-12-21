@@ -547,7 +547,7 @@ export class CorporateActionsService
       return;
     }
     this.logger.log(
-      `${actionTitle(a)} (ex-date ${ymd})${late ? ', found late,' : ''} applied: ${result.holdings} holding(s), ${result.ordersChanged} pending order(s) changed, ${result.ordersCancelled} cancelled, ₹${Number(done._sum.cashP ?? 0n) / 100} paid${mismatch.length ? `, ${mismatch.length} left alone` : ''}`,
+      `${actionTitle(a)} (ex-date ${ymd})${late ? ', found late,' : ''} applied: ${result.holdings} holding(s), ${result.ordersChanged} pending order(s) changed, ${result.ordersCancelled} cancelled, ₹${Number(done._sum.cashP ?? 0n) / 100} paid in virtual money${mismatch.length ? `, ${mismatch.length} left alone` : ''}`,
     );
   }
 

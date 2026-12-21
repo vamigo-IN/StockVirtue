@@ -23,11 +23,15 @@ export interface EntryFigures {
 const count = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
 
-/** "BOSCHLTD split: 1 share is now 5", "GAIL dividend: ₹500.00", … */
+/**
+ * "BOSCHLTD split: 1 share is now 5", "GAIL virtual dividend: ₹500.00", …
+ * What a holder got always says "virtual": a push on a lock screen reading
+ * "GAIL dividend: ₹500.00" could pass for a real payment from a broker.
+ */
 export function actionTitle(a: ActionTerms, e?: EntryFigures): string {
   if (a.kind === 'DIVIDEND') {
     return e
-      ? `${a.symbol} dividend: ${rupees(e.cashP)}`
+      ? `${a.symbol} virtual dividend: ${rupees(e.cashP)}`
       : `${a.symbol}: ${describeAction(a)}`;
   }
   const num = a.ratioNum ?? 1;
@@ -48,7 +52,7 @@ export function actionNotice(
   if (a.kind === 'DIVIDEND') {
     return {
       title,
-      body: `${rupees(a.amountP ?? 0n)} a share on your ${count(e.qtyBefore, 'share')}. It’s in your wallet and counts as profit. A share’s price often falls by about its dividend on this day.`,
+      body: `${rupees(a.amountP ?? 0n)} a share on your ${count(e.qtyBefore, 'share')}. It’s in your virtual wallet and counts as profit. A share’s price often falls by about its dividend on this day.`,
     };
   }
   const parts: string[] = [];
@@ -62,7 +66,7 @@ export function actionNotice(
     );
     if (e.cashP > 0n) {
       parts.push(
-        `${rupees(e.cashP)} for the part of a share left over is in your wallet.`,
+        `${rupees(e.cashP)} for the part of a share left over is in your virtual wallet.`,
       );
     }
     parts.push(
