@@ -169,7 +169,8 @@ class _HomeTabState extends ConsumerState<HomeTab> {
             const KeptSection(child: PortfolioHeroCard()),
             const SizedBox(height: AppSpace.xs),
             const MarketStatusCard(),
-            // Will Nifty 50 close higher or lower? (nothing while it's off)
+            // The daily challenge, opening the Quiz tab (nothing while
+            // it's off).
             const KeptSection(child: HomeChallengeCard()),
             const SizedBox(height: AppSpace.md),
             const QuickActions(),

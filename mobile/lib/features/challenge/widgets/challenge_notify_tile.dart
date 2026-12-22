@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/error_mapper.dart';
 import '../challenge_repository.dart';
 
-/// The switch for the challenge's notifications, on its own screen and in
+/// The switch for the challenge's notifications, in the Quiz tab and in
 /// Settings. Saved on the account (the server sends them), so it holds on
 /// every phone the person is signed in on.
 class ChallengeNotifyTile extends ConsumerWidget {
@@ -34,8 +34,8 @@ class ChallengeNotifyTile extends ConsumerWidget {
         style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
       ),
       subtitle: Text(
-        'A reminder at 8:45\u00a0am if you haven’t answered, and your result '
-        'after the close.',
+        'A last call at 8:45\u00a0am if you haven’t answered, and your '
+        'result at 9:15\u00a0am, when the market opens.',
         style: TextStyle(
           fontSize: 11.5,
           color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),

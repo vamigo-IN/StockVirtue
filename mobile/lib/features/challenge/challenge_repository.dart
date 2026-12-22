@@ -6,17 +6,17 @@ import '../../data/api_client.dart';
 import '../../data/models/challenge.dart';
 import '../auth/auth_controller.dart';
 
-/// The daily challenge (`/challenge`): the question, answering it, the
-/// month's board and its notifications.
+/// The daily challenge (`/challenge/daily`): the question, answering it, the
+/// month's board, its notifications and the bonus wallet.
 class ChallengeRepository {
   ChallengeRepository(this._dio);
   final Dio _dio;
 
   /// Null while the challenge is switched off, and on a server from before
-  /// it existed (404).
+  /// the question bank (404).
   Future<Challenge?> load() async {
     try {
-      final res = await _dio.get<Map<String, dynamic>>('/challenge');
+      final res = await _dio.get<Map<String, dynamic>>('/challenge/daily');
       return Challenge.tryParse(res.data, DateTime.now());
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) return null;
@@ -24,19 +24,19 @@ class ChallengeRepository {
     }
   }
 
-  /// Answers [day]'s question, or changes the answer. After the lock the
-  /// server refuses, in words.
-  Future<Challenge?> answer(String day, ChallengeChoice choice) async {
+  /// Answers [day]'s question with option [pick], or changes the answer.
+  /// After the lock the server refuses, in words.
+  Future<Challenge?> answer(String day, int pick) async {
     final res = await _dio.post<Map<String, dynamic>>(
-      '/challenge/answer',
-      data: {'day': day, 'choice': choice.wire},
+      '/challenge/daily/answer',
+      data: {'day': day, 'pick': pick},
     );
     return Challenge.tryParse(res.data, DateTime.now());
   }
 
   Future<Challenge?> setNotify(bool on) async {
     final res = await _dio.patch<Map<String, dynamic>>(
-      '/challenge/notifications',
+      '/challenge/daily/notifications',
       data: {'on': on},
     );
     return Challenge.tryParse(res.data, DateTime.now());
@@ -49,47 +49,67 @@ class ChallengeRepository {
     );
     return ChallengeBoard.fromJson(res.data!);
   }
+
+  /// A ticket for the rewarded ad that redeems the bonus waiting.
+  Future<String> bonusTicket() async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/challenge/bonus/ticket',
+    );
+    return res.data!['ticket'] as String;
+  }
+
+  /// Redeems the bonus waiting: with the watched ad's [ticket], without an
+  /// ad when none is needed, or with [noAd] when none could be shown.
+  Future<ChallengeClaim> claimBonus({String? ticket, bool noAd = false}) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      '/challenge/bonus/claim',
+      data: {'ticket': ?ticket, if (noAd) 'noAd': true},
+    );
+    return ChallengeClaim.fromJson(res.data!);
+  }
 }
 
 final challengeRepositoryProvider = Provider<ChallengeRepository>((ref) {
   return ChallengeRepository(ref.watch(apiClientProvider).dio);
 });
 
-/// When [c] is worth asking for again: the question locks or opens, or the
-/// day's result should be in. [now] is the phone's clock.
+/// When [c] is worth asking for again: the question locks (the result comes
+/// then, and the next question opens), or a little later when none is open.
+/// [now] is the phone's clock.
 DateTime challengeNextLook(Challenge c, DateTime now) {
-  DateTime here(DateTime server) => server.subtract(c.clockOffset);
-  final looks = <DateTime>[];
   final q = c.question;
-  if (q != null) {
-    // A moment later, so the server's clock is surely past it.
-    looks.add(
-      here(q.open ? q.locksAt : q.opensAt).add(const Duration(seconds: 3)),
+  if (q == null) {
+    // Between a lock and the next question, or none today.
+    return now.add(
+      c.latest?.state == ChallengeDayState.waiting
+          ? const Duration(seconds: 30)
+          : const Duration(minutes: 10),
     );
   }
-  final latest = c.latest;
-  if (latest != null && latest.state == ChallengeDayState.waiting) {
-    final from = latest.resultFrom;
-    final first = from == null
-        ? now
-        : here(from).add(const Duration(seconds: 90));
-    looks.add(first.isAfter(now) ? first : now.add(const Duration(minutes: 5)));
-  }
-  if (looks.isEmpty) return now.add(const Duration(hours: 1));
-  return looks.reduce((a, b) => a.isBefore(b) ? a : b);
+  // A moment later, so the server's clock is surely past it.
+  final lock = q.locksAt
+      .subtract(c.clockOffset)
+      .add(const Duration(seconds: 3));
+  final hour = now.add(const Duration(hours: 1));
+  return lock.isAfter(now) && lock.isBefore(hour) ? lock : hour;
 }
 
 /// The person's daily challenge, or null when there is none to show (signed
-/// out, switched off). Asks again by itself when the question opens or
-/// locks and when the result is due, while the app is on the screen.
+/// out, switched off). Asks again by itself when the question locks, while
+/// the app is on the screen.
 class ChallengeController extends AsyncNotifier<Challenge?> {
   DateTime? _nextLook;
+
+  /// The ticket of an ad whose bonus AdMob is still confirming (server-side
+  /// verification): the next redeem confirms with it, no second ad.
+  String? pendingTicket;
 
   @override
   Future<Challenge?> build() async {
     final userId = ref.watch(authControllerProvider.select((s) => s.value?.id));
     // In case this look fails (offline); an answer sets its own time.
     _nextLook = DateTime.now().add(const Duration(minutes: 2));
+    pendingTicket = null;
     if (userId == null) return null;
     final timer = FrontTimer(const Duration(seconds: 20), _look);
     ref.onDispose(timer.cancel);
@@ -123,10 +143,21 @@ class ChallengeController extends AsyncNotifier<Challenge?> {
   }
 
   /// Throws when the server refuses (the market just opened) or can't be
-  /// reached; what is shown stays.
-  Future<void> answer(String day, ChallengeChoice choice) async {
-    final c = await ref.read(challengeRepositoryProvider).answer(day, choice);
-    if (ref.mounted) state = AsyncData(_planned(c));
+  /// reached; what is shown goes back to what it was.
+  Future<void> answer(String day, int pick) async {
+    final before = state.value;
+    final q = before?.question;
+    // Shown at once; the server's answer replaces it.
+    if (before != null && q != null && q.day == day) {
+      state = AsyncData(before.copyWith(question: q.withPick(pick)));
+    }
+    try {
+      final c = await ref.read(challengeRepositoryProvider).answer(day, pick);
+      if (ref.mounted) state = AsyncData(_planned(c));
+    } catch (_) {
+      if (ref.mounted && before != null) state = AsyncData(before);
+      rethrow;
+    }
   }
 
   Future<void> setNotify(bool on) async {

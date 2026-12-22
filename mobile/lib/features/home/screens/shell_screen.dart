@@ -10,16 +10,21 @@ import '../../../data/api_client.dart';
 import '../../../data/models/user.dart';
 import '../../orders/screens/orders_screen.dart';
 import '../../portfolio/screens/portfolio_screen.dart';
+import '../../quiz/screens/quiz_screen.dart';
+import '../../quiz/widgets/quiz_tab_icon.dart';
 import '../../rooms/screens/rooms_landing_screen.dart';
 import '../../tournaments/widgets/tournament_account_strip.dart';
 import 'home_tab.dart';
 
-/// 0 = Home, 1 = Portfolio, 2 = Orders, 3 = Rooms.
+/// 0 = Home, 1 = Portfolio, 2 = Quiz, 3 = Orders, 4 = Rooms.
 final shellTabIndexProvider = StateProvider<int>((_) => 0);
+
+/// The Quiz tab, in the middle of the bar.
+const quizTabIndex = 2;
 
 /// Screen names logged to Firebase Analytics on tab switch (the tabs live in
 /// an IndexedStack, which the route observer can't see).
-const _tabScreenNames = ['Home', 'Portfolio', 'Orders', 'Rooms'];
+const _tabScreenNames = ['Home', 'Portfolio', 'Quiz', 'Orders', 'Rooms'];
 
 class ShellScreen extends ConsumerWidget {
   const ShellScreen({super.key, required this.user});
@@ -31,6 +36,7 @@ class ShellScreen extends ConsumerWidget {
     final tabs = [
       HomeTab(user: user),
       const PortfolioScreen(),
+      const QuizScreen(inTab: true),
       const OrdersScreen(),
       const RoomsLandingScreen(),
     ];
@@ -89,6 +95,13 @@ class ShellScreen extends ConsumerWidget {
             icon: Icon(Icons.donut_large_rounded),
             selectedIcon: Icon(Icons.donut_small_rounded),
             label: 'Portfolio',
+          ),
+          // The daily challenge and the quizzes: a gold coin that pulses
+          // while something waits there.
+          NavigationDestination(
+            icon: QuizTabIcon(selected: false),
+            selectedIcon: QuizTabIcon(selected: true),
+            label: 'Quiz',
           ),
           NavigationDestination(
             icon: Icon(Icons.receipt_long_outlined),

@@ -7,52 +7,33 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { ChallengeStatus } from '@prisma/client';
+import { ChallengeStatus, Prisma } from '@prisma/client';
 import { Queue } from 'bullmq';
-import {
-  addDays,
-  hhmm,
-  istDate,
-  istMinutes,
-  type MarketCalendar,
-} from '../common/market-calendar';
 import { HolidaysService } from '../market/holidays.service';
-import { parseFeedTime } from '../market-display/market-snapshot.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { QUEUES } from '../queue/queue.module';
-import { isBrokerUnavailable } from '../smartapi/smartapi.breaker';
-import { SmartApiService } from '../smartapi/smartapi.service';
 import { CHALLENGE_RESULTS_JOB } from './challenge-jobs';
+import { cycleOf, dayLabel, pushesResult } from './challenge-rules';
 import {
-  type Closes,
-  closesOf,
-  dayLabel,
-  type IndexQuote,
-  pushesResult,
-  type QuestionDay,
-  questionDay,
-  resultOf,
-  settleTimes,
-} from './challenge-rules';
-import { ChallengeService, dateOf, ymdOf } from './challenge.service';
+  ChallengeService,
+  dateOf,
+  isBankDay,
+  ymdOf,
+} from './challenge.service';
+import { rupeesToPaise } from '../common/money';
 
 const EVERY_MS = 60_000;
 const FIRST_MS = 15_000;
-/** Between two looks for a close the broker couldn't give, or that isn't certain. */
-const LOOK_AGAIN_MS = 5 * 60_000;
-/** A close that never came: called off after this long, so nobody waits on. */
-const GIVE_UP_MS = 7 * 24 * 60 * 60_000;
 
-/** Nifty 50 at Angel One. */
-const NIFTY = { exchange: 'NSE', token: '99926000' } as const;
-
-const toP = (points: number) => Math.round(points * 100);
+/** Who called off the Nifty days still open when the bank came in. */
+const BANK_SWITCH = 'Question bank';
 
 /**
- * Opens each trading day's question and settles it after the close, once a
- * minute, in the API process: only it talks to the broker. At most two
- * requests a day while all is well, one quote and one daily-candle read.
- * Sending the results is the worker's job.
+ * Opens each trading day's question at the market open and settles the one
+ * before it at the same moment (owner, 22 Dec 2026), once a minute, in the
+ * API process. Settling marks every answer right or wrong and gives each
+ * right one the day's bonus, to redeem from the challenge. Sending the
+ * results is the worker's job.
  */
 @Injectable()
 export class ChallengeSettlerService implements OnModuleInit, OnModuleDestroy {
@@ -60,12 +41,10 @@ export class ChallengeSettlerService implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private first: NodeJS.Timeout | null = null;
   private running = false;
-  private lookAgainAt = 0;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly holidays: HolidaysService,
-    private readonly smartapi: SmartApiService,
     private readonly challenge: ChallengeService,
     @InjectQueue(QUEUES.challenge) private readonly queue: Queue,
   ) {}
@@ -87,8 +66,9 @@ export class ChallengeSettlerService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     try {
-      if (this.challenge.on()) await this.challenge.openQuestion(now);
+      // Settle first: the question locking now makes way for today's.
       await this.settleDue(now);
+      if (this.challenge.on()) await this.challenge.openQuestion(now);
     } catch (err) {
       this.logger.warn(`Daily challenge: ${(err as Error).message}`);
     } finally {
@@ -104,148 +84,81 @@ export class ChallengeSettlerService implements OnModuleInit, OnModuleDestroy {
     });
     for (const row of open) {
       const ymd = ymdOf(row.day);
-      const day = questionDay(cal, ymd);
-      if (!day) {
+      if (!isBankDay(row)) {
+        // A Nifty question from before the bank, never settled: it counts
+        // for nothing (its own day's bank question replaces it when due).
+        if (row.locksAt.getTime() <= now) {
+          await this.callOff(ymd, BANK_SWITCH);
+          this.logger.log(`The Nifty question of ${ymd} was called off`);
+        }
+        continue;
+      }
+      const c = cycleOf(cal, ymd);
+      if (!c) {
         // A holiday declared after the question opened.
         await this.callOff(ymd, null);
         this.logger.log(`${ymd} isn’t a trading day after all: called off`);
         continue;
       }
-      if (now < settleTimes(day).from || now < this.lookAgainAt) continue;
-      const closes = await this.read(cal, day, now);
-      if (closes) {
-        await this.settle(ymd, closes, null, now);
-        continue;
+      if (c.locksAt !== row.locksAt.getTime()) {
+        // The next trading day moved (a holiday added or taken away).
+        await this.prisma.challengeDay.update({
+          where: { day: row.day },
+          data: { locksAt: new Date(c.locksAt) },
+        });
+        this.challenge.changed();
       }
-      this.lookAgainAt = now + LOOK_AGAIN_MS;
-      if (now - day.closes > GIVE_UP_MS) {
-        await this.callOff(ymd, null);
-        this.logger.warn(`No close for ${ymd} in a week: called off`);
-      }
-    }
-  }
-
-  // ─── Nifty’s close ────────────────────────────────────────────────
-
-  private async read(
-    cal: MarketCalendar,
-    day: QuestionDay,
-    now: number,
-  ): Promise<Closes | null> {
-    const [quote, candles] = await Promise.all([
-      istDate(now) === day.day ? this.quote() : null,
-      this.candles(day, now),
-    ]);
-    return closesOf(day, now, quote, candles);
-  }
-
-  private async quote(): Promise<IndexQuote | null> {
-    const rows = await this.ask('quote', () =>
-      this.smartapi.getMultiQuote(
-        { [NIFTY.exchange]: [NIFTY.token] },
-        'FULL',
-        false,
-      ),
-    );
-    const q = rows?.find((r) => r.symbolToken === NIFTY.token);
-    return q
-      ? {
-          ltp: q.ltp,
-          previousClose: q.close,
-          at: parseFeedTime((q as { exchFeedTime?: unknown }).exchFeedTime),
-        }
-      : null;
-  }
-
-  private async candles(
-    day: QuestionDay,
-    now: number,
-  ): Promise<{ day: string; close: number }[]> {
-    const today = istDate(now);
-    const rows = await this.ask('daily candles', () =>
-      this.smartapi.getCandles({
-        exchange: NIFTY.exchange,
-        symboltoken: NIFTY.token,
-        interval: 'ONE_DAY',
-        fromdate: `${addDays(day.day, -20)} 00:00`,
-        todate: `${today} ${hhmm(istMinutes(now))}`,
-      }),
-    );
-    return (rows ?? [])
-      .map(([at, , , , close]) => ({ day: at.slice(0, 10), close }))
-      .filter((c) => c.close > 0)
-      .sort((a, b) => a.day.localeCompare(b.day));
-  }
-
-  /** A broker answer, or null: the next look tries again. */
-  private async ask<T>(what: string, run: () => Promise<T>): Promise<T | null> {
-    try {
-      return await run();
-    } catch (err) {
-      if (!isBrokerUnavailable(err)) {
-        this.logger.warn(
-          `Daily challenge: Nifty’s ${what} failed: ${(err as Error).message}`,
-        );
-      }
-      return null;
+      if (now >= c.locksAt) await this.settle(ymd, null, now);
     }
   }
 
   // ─── Settling ─────────────────────────────────────────────────────
 
   /**
-   * Marks the day's answers right or wrong. By itself (`by` null) it settles
-   * an open day once; an admin can also correct a settled one.
+   * Marks the day's answers right or wrong, and gives each right one the
+   * day's bonus. By itself (`by` null) it settles an open day once; an
+   * admin's corrected answer marks a settled one again.
    */
   private async settle(
     ymd: string,
-    closes: Closes,
     by: string | null,
     now: number,
   ): Promise<void> {
     const day = dateOf(ymd);
-    const closeP = toP(closes.close);
-    const previousCloseP = toP(closes.previousClose);
-    const result = resultOf(closeP, previousCloseP);
-    const first = await this.prisma.$transaction(async (tx) => {
+    const bonus = await this.challenge.bonus(now);
+    const outcome = await this.prisma.$transaction(async (tx) => {
       const was = await tx.challengeDay.findUnique({ where: { day } });
-      if (!was || (by === null && was.status !== ChallengeStatus.OPEN)) {
-        return false;
-      }
+      if (!was || !isBankDay(was) || was.answerIndex === null) return null;
+      if (by === null && was.status !== ChallengeStatus.OPEN) return null;
+      // An open day follows the admin's setting; a settled one keeps its own.
+      const bonusP =
+        was.status === ChallengeStatus.SETTLED && was.bonusP !== null
+          ? was.bonusP
+          : rupeesToPaise(bonus);
       await tx.challengeDay.update({
         where: { day },
         data: {
           status: ChallengeStatus.SETTLED,
-          closeP,
-          previousCloseP,
-          result,
-          settledAt: new Date(now),
-          decidedBy: by,
+          settledAt: was.settledAt ?? new Date(now),
+          bonusP,
+          ...(by ? { decidedBy: by } : {}),
         },
       });
-      if (result === null) {
-        await tx.challengeAnswer.updateMany({
-          where: { day },
-          data: { correct: true },
-        });
-      } else {
-        await tx.challengeAnswer.updateMany({
-          where: { day, choice: result },
-          data: { correct: true },
-        });
-        await tx.challengeAnswer.updateMany({
-          where: { day, choice: { not: result } },
-          data: { correct: false },
-        });
-      }
-      return was.status === ChallengeStatus.OPEN;
+      await mark(tx, day, was.answerIndex, bonusP);
+      return {
+        first: was.status === ChallengeStatus.OPEN,
+        locksAt: was.locksAt.getTime(),
+      };
     });
+    if (!outcome) return;
     this.challenge.changed();
     this.logger.log(
-      `Daily challenge ${ymd}: ${result ?? 'LEVEL'} (${closes.previousClose} → ${closes.close})${by ? `, set by ${by}` : ''}`,
+      `Daily challenge ${ymd} settled${by ? ` again by ${by}` : ''}`,
     );
-    // Once, on the day itself: never a result from yesterday.
-    if (first && pushesResult(ymd, now)) void this.queueResults(ymd);
+    // Once, soon after the lock: never a stale result.
+    if (outcome.first && pushesResult(outcome.locksAt, now)) {
+      void this.queueResults(ymd);
+    }
   }
 
   private async callOff(ymd: string, by: string | null): Promise<void> {
@@ -262,9 +175,10 @@ export class ChallengeSettlerService implements OnModuleInit, OnModuleDestroy {
           decidedBy: by,
         },
       }),
+      // Nothing earned; a bonus already redeemed stays paid.
       this.prisma.challengeAnswer.updateMany({
-        where: { day },
-        data: { correct: null },
+        where: { day, claimedAt: null },
+        data: { correct: null, bonusP: null },
       }),
     ]);
     this.challenge.changed();
@@ -293,46 +207,98 @@ export class ChallengeSettlerService implements OnModuleInit, OnModuleDestroy {
 
   // ─── The admin console ────────────────────────────────────────────
 
-  /** Sets a day's closes by hand: a late result, or a wrong one put right. */
-  async setClose(
+  /**
+   * Corrects a day's right answer (the bank question's too). A settled day
+   * is marked again: newly right answers earn the bonus, newly wrong ones
+   * lose it unless it was redeemed already.
+   */
+  async setAnswer(
     ymd: string,
-    closes: Closes,
+    answerIndex: number,
     admin: string,
     now = Date.now(),
-  ): Promise<void> {
+  ): Promise<{ settled: boolean }> {
     const row = await this.rowOf(ymd);
-    if (row.locksAt.getTime() > now) {
-      throw new ConflictException(
-        `${dayLabel(ymd)} is still taking answers: it has no close yet.`,
-      );
-    }
-    for (const v of [closes.close, closes.previousClose]) {
-      if (!Number.isFinite(v) || v < 1_000 || v > 1_000_000) {
-        throw new BadRequestException(
-          'Enter both closes in index points, like 26012.35.',
-        );
-      }
-    }
-    const move = Math.abs(closes.close / closes.previousClose - 1);
-    if (move > 0.25) {
+    if (!isBankDay(row)) {
       throw new BadRequestException(
-        'Those two closes are more than 25% apart. Check them.',
+        'That day asked the Nifty question from before the question bank.',
       );
     }
-    await this.settle(ymd, closes, admin, now);
+    if (row.status === ChallengeStatus.CANCELLED) {
+      throw new ConflictException('That day was called off.');
+    }
+    if (
+      !Number.isInteger(answerIndex) ||
+      answerIndex < 0 ||
+      answerIndex >= row.options.length
+    ) {
+      throw new BadRequestException('Pick one of the answers.');
+    }
+    await this.prisma.challengeDay.update({
+      where: { day: row.day },
+      data: { answerIndex, decidedBy: admin.slice(0, 160) },
+    });
+    if (row.questionId) {
+      // The bank's copy too, unless its answers were changed since.
+      await this.prisma.challengeQuestion.updateMany({
+        where: { id: row.questionId, options: { equals: row.options } },
+        data: { answer: answerIndex },
+      });
+    }
+    this.challenge.changed();
+    if (row.status !== ChallengeStatus.SETTLED) return { settled: false };
+    await this.settle(ymd, admin.slice(0, 160), now);
+    return { settled: true };
   }
 
   /** Calls a day's question off: it counts for nothing and breaks no streak. */
   async cancel(ymd: string, admin: string): Promise<void> {
     await this.rowOf(ymd);
-    await this.callOff(ymd, admin);
+    await this.callOff(ymd, admin.slice(0, 160));
   }
 
   private async rowOf(ymd: string) {
     const row = await this.prisma.challengeDay.findUnique({
       where: { day: dateOf(ymd) },
     });
-    if (!row) throw new BadRequestException('That day has no question.');
+    if (!row) {
+      throw new BadRequestException(`${dayLabel(ymd)} has no question.`);
+    }
     return row;
   }
+}
+
+/**
+ * Marks one day's answers against `answer`. Answers not yet redeemed earn
+ * `bonusP` when right and nothing when wrong; a redeemed bonus stays paid,
+ * but its answer counts on the board as it now stands.
+ */
+async function mark(
+  tx: Prisma.TransactionClient,
+  day: Date,
+  answer: number,
+  bonusP: bigint,
+): Promise<void> {
+  const earn = bonusP > 0n ? bonusP : null;
+  await tx.challengeAnswer.updateMany({
+    where: { day, claimedAt: null, pick: answer },
+    data: { correct: true, bonusP: earn },
+  });
+  await tx.challengeAnswer.updateMany({
+    where: { day, claimedAt: null, pick: { not: answer } },
+    data: { correct: false, bonusP: null },
+  });
+  await tx.challengeAnswer.updateMany({
+    where: { day, claimedAt: { not: null }, pick: answer },
+    data: { correct: true },
+  });
+  await tx.challengeAnswer.updateMany({
+    where: { day, claimedAt: { not: null }, pick: { not: answer } },
+    data: { correct: false },
+  });
+  // An answer cleared by an edit (no option picked): not marked.
+  await tx.challengeAnswer.updateMany({
+    where: { day, claimedAt: null, pick: null },
+    data: { correct: null, bonusP: null },
+  });
 }

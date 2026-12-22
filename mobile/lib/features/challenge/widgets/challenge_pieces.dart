@@ -5,192 +5,198 @@ import '../../../data/models/challenge.dart';
 import '../../market/market_calendar_text.dart';
 import '../challenge_text.dart';
 
-/// Pieces the Home card and the challenge's screen share.
+/// Pieces the Quiz tab, Home's card and the tests share.
 
-Color challengeColor(BuildContext context, ChallengeChoice c) =>
-    c == ChallengeChoice.higher ? context.market.up : context.market.down;
-
-IconData challengeIcon(ChallengeChoice c) => c == ChallengeChoice.higher
-    ? Icons.trending_up_rounded
-    : Icons.trending_down_rounded;
-
-/// The two answers. One tap answers; tapping the other one changes it.
-class ChallengeChoices extends StatefulWidget {
-  const ChallengeChoices({
+/// A question's answers, one under the other. With [onChoose], one tap
+/// answers and tapping another changes it; without, they're read-only, and
+/// [answer] (the right one, once settled) shows in green, a wrong [pick] in
+/// red.
+class ChallengeOptions extends StatefulWidget {
+  const ChallengeOptions({
     super.key,
-    required this.chosen,
-    required this.onChoose,
+    required this.options,
+    this.pick,
+    this.answer,
+    this.onChoose,
   });
 
-  final ChallengeChoice? chosen;
+  final List<String> options;
+  final int? pick;
+  final int? answer;
 
   /// Never throws: what went wrong is said by whoever asked.
-  final Future<void> Function(ChallengeChoice choice) onChoose;
+  final Future<void> Function(int pick)? onChoose;
 
   @override
-  State<ChallengeChoices> createState() => _ChallengeChoicesState();
+  State<ChallengeOptions> createState() => _ChallengeOptionsState();
 }
 
-class _ChallengeChoicesState extends State<ChallengeChoices> {
-  ChallengeChoice? _sending;
+class _ChallengeOptionsState extends State<ChallengeOptions> {
+  int? _sending;
 
-  Future<void> _choose(ChallengeChoice c) async {
-    if (_sending != null || c == widget.chosen) return;
-    setState(() => _sending = c);
-    await widget.onChoose(c);
+  Future<void> _choose(int i) async {
+    final choose = widget.onChoose;
+    if (choose == null || _sending != null || i == widget.pick) return;
+    setState(() => _sending = i);
+    await choose(i);
     if (mounted) setState(() => _sending = null);
   }
 
   @override
-  Widget build(BuildContext context) => Row(
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      for (final c in ChallengeChoice.values) ...[
-        if (c != ChallengeChoice.values.first) const SizedBox(width: 10),
-        Expanded(
-          child: _ChoiceButton(
-            choice: c,
-            chosen: widget.chosen == c,
-            sending: _sending == c,
-            onTap: _sending == null ? () => _choose(c) : null,
-          ),
+      for (final (i, text) in widget.options.indexed) ...[
+        if (i > 0) const SizedBox(height: 8),
+        _Option(
+          index: i,
+          text: text,
+          look: _lookOf(i),
+          sending: _sending == i,
+          onTap: widget.onChoose != null && _sending == null
+              ? () => _choose(i)
+              : null,
         ),
       ],
     ],
   );
+
+  _Look _lookOf(int i) {
+    final answer = widget.answer;
+    if (answer != null) {
+      if (i == answer) return _Look.right;
+      return i == widget.pick ? _Look.wrong : _Look.muted;
+    }
+    if (widget.onChoose == null) {
+      return i == widget.pick ? _Look.picked : _Look.muted;
+    }
+    return i == widget.pick ? _Look.picked : _Look.plain;
+  }
 }
 
-class _ChoiceButton extends StatelessWidget {
-  const _ChoiceButton({
-    required this.choice,
-    required this.chosen,
+enum _Look { plain, picked, right, wrong, muted }
+
+class _Option extends StatelessWidget {
+  const _Option({
+    required this.index,
+    required this.text,
+    required this.look,
     required this.sending,
     required this.onTap,
   });
 
-  final ChallengeChoice choice;
-  final bool chosen;
+  final int index;
+  final String text;
+  final _Look look;
   final bool sending;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final color = challengeColor(context, choice);
-    final label = choice == ChallengeChoice.higher ? 'Higher' : 'Lower';
-    final on = chosen
-        ? (Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFF08110D)
-              : Colors.white)
-        : color;
+    final scheme = Theme.of(context).colorScheme;
+    final m = context.market;
+    // Blue for the answer given, so only a right answer is ever green (the
+    // app's primary colour is green too).
+    final accent = switch (look) {
+      _Look.right => m.up,
+      _Look.wrong => m.down,
+      _Look.picked => m.info,
+      _Look.plain || _Look.muted => scheme.onSurfaceVariant,
+    };
+    final strong = look == _Look.picked || look == _Look.right;
+    final tinted = look != _Look.plain && look != _Look.muted;
+    final letterOn = strong ? Colors.white : accent;
+    final words = switch (look) {
+      _Look.picked => 'your answer',
+      _Look.right => 'the right answer',
+      _Look.wrong => 'your answer, not right',
+      _ => null,
+    };
+    final trailing = sending
+        ? SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2.2, color: accent),
+          )
+        : switch (look) {
+            _Look.picked ||
+            _Look.right => Icon(Icons.check_circle_rounded, color: accent),
+            _Look.wrong => Icon(Icons.cancel_rounded, color: accent),
+            _ => null,
+          };
     return Semantics(
-      button: true,
-      selected: chosen,
+      button: onTap != null,
+      selected: look == _Look.picked,
       enabled: onTap != null,
-      label: chosen ? '$label, your answer' : label,
+      label:
+          'Answer ${optionLetter(index)}: $text'
+          '${words == null ? '' : ', $words'}',
       onTap: onTap,
       excludeSemantics: true,
-      child: Material(
-        color: chosen ? color : color.withValues(alpha: 0.12),
-        shape: RoundedRectangleBorder(
+      child: AnimatedContainer(
+        duration: AppMotion.fast,
+        curve: AppMotion.emphasized,
+        decoration: BoxDecoration(
+          color: tinted
+              ? accent.withValues(alpha: 0.10)
+              : scheme.surfaceContainerHighest.withValues(alpha: 0.35),
           borderRadius: BorderRadius.circular(AppRadius.sm),
-          side: BorderSide(color: color.withValues(alpha: chosen ? 1 : 0.4)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            height: 46,
-            child: Center(
-              child: sending
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.2,
-                        color: on,
-                      ),
-                    )
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          chosen ? Icons.check_rounded : challengeIcon(choice),
-                          size: 20,
-                          color: on,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          label,
-                          style: TextStyle(
-                            color: on,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 14.5,
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
+          border: Border.all(
+            color: tinted ? accent.withValues(alpha: 0.75) : m.cardBorder,
+            width: tinted ? 1.4 : 1,
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// How everyone answered: a bar in two colours with its percentages.
-class ChallengeSplitBar extends StatelessWidget {
-  const ChallengeSplitBar({super.key, required this.split});
-  final ChallengeSplit split;
-
-  @override
-  Widget build(BuildContext context) {
-    final m = context.market;
-    final t = Theme.of(context).textTheme;
-    final label = t.labelMedium?.copyWith(
-      fontWeight: FontWeight.w800,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    return Semantics(
-      label: challengeSplitText(split),
-      excludeSemantics: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                '${split.higherPct}% higher',
-                style: label?.copyWith(color: m.up),
-              ),
-              const Spacer(),
-              Text(
-                '${split.lowerPct}% lower',
-                style: label?.copyWith(color: m.down),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-            child: SizedBox(
-              height: 8,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    // Never quite nothing: one person counts too.
-                    flex: split.higher * 100 + split.total,
-                    child: ColoredBox(color: m.up),
+                  AnimatedContainer(
+                    duration: AppMotion.fast,
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: strong ? accent : Colors.transparent,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: accent.withValues(alpha: strong ? 1 : 0.5),
+                        width: 1.4,
+                      ),
+                    ),
+                    child: Text(
+                      optionLetter(index),
+                      style: TextStyle(
+                        color: letterOn,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 2),
+                  const SizedBox(width: 12),
                   Expanded(
-                    flex: split.lower * 100 + split.total,
-                    child: ColoredBox(color: m.down),
+                    child: Text(
+                      text,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.3,
+                        fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
+                        color: look == _Look.muted
+                            ? scheme.onSurface.withValues(alpha: 0.6)
+                            : scheme.onSurface,
+                      ),
+                    ),
                   ),
+                  if (trailing != null) ...[const SizedBox(width: 8), trailing],
                 ],
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }

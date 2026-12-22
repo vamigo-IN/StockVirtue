@@ -2,192 +2,45 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/tokens.dart';
-import '../../../core/money_format.dart';
+import '../../../core/error_mapper.dart';
 import '../../../data/models/challenge.dart';
-import '../../../data/models/tick.dart';
 import '../../../widgets/error_retry_view.dart';
 import '../../../widgets/page_slivers.dart';
 import '../../../widgets/rank_chip.dart';
 import '../../../widgets/ui/market_widgets.dart';
-import '../../../widgets/ui/skeletons.dart';
 import '../../academy/bonus_quiz_format.dart'
     show ServerCountdown, countdownText;
-import '../../home/home_providers.dart';
 import '../../market/market_calendar_text.dart' show monthTitle, shortDay;
-import '../../ticks/ticks_providers.dart';
-import '../../ticks/ticks_service.dart';
 import '../challenge_repository.dart';
 import '../challenge_text.dart';
-import '../widgets/challenge_notify_tile.dart';
-import '../widgets/challenge_pieces.dart';
-import '../widgets/home_challenge_card.dart' show answerChallenge;
+import 'challenge_pieces.dart';
 
-const _nifty = TickSubscription(symbol: 'NIFTY', exchange: 'NSE');
+/// The daily challenge's cards in the Quiz tab.
 
-/// The daily challenge: the question, how the last one went, the streak, the
-/// month's board, its notifications and how it works.
-class ChallengeScreen extends ConsumerStatefulWidget {
-  const ChallengeScreen({super.key});
-
-  @override
-  ConsumerState<ChallengeScreen> createState() => _ChallengeScreenState();
-}
-
-class _ChallengeScreenState extends ConsumerState<ChallengeScreen> {
-  /// Read once while mounted: `ref` is off-limits in dispose().
-  late final TicksService _ticks;
-  bool _lastMonth = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _ticks = ref.read(ticksServiceProvider)..subscribe(const [_nifty]);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Home's copy may be some minutes old (a tapped result push).
-      if (mounted && ref.read(challengeProvider).hasValue) {
-        ref.read(challengeProvider.notifier).refresh();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _ticks.unsubscribe(const [_nifty]);
-    super.dispose();
-  }
-
-  Future<void> _refresh() async {
-    ref.invalidate(challengeBoardProvider);
-    await ref.read(challengeProvider.notifier).refresh();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final async = ref.watch(challengeProvider);
-    final c = async.value;
-    final Widget body;
-    if (c != null) {
-      body = RefreshIndicator(onRefresh: _refresh, child: _page(c));
-    } else if (async.hasError) {
-      body = ErrorRetryView(
-        error: async.error,
-        onRetry: () => ref.invalidate(challengeProvider),
-      );
-    } else if (async.isLoading) {
-      body = const SkeletonList(rows: 6, showHeader: true);
-    } else {
-      body = const _Off();
+/// Answers, and says so when the server refuses (the market just opened).
+Future<void> answerChallenge(
+  BuildContext context,
+  WidgetRef ref,
+  String day,
+  int pick,
+) async {
+  final controller = ref.read(challengeProvider.notifier);
+  try {
+    await controller.answer(day, pick);
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(friendlyError(e))));
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Daily challenge',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-      ),
-      body: body,
-    );
-  }
-
-  Widget _page(Challenge c) {
-    final q = c.question;
-    final latest = c.latest;
-    final month = _lastMonth && c.month.isNotEmpty
-        ? previousMonth(c.month)
-        : c.month;
-    const side = EdgeInsets.symmetric(horizontal: AppSpace.md);
-    return CustomScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      slivers: [
-        if (q != null && q.open)
-          SliverSection(
-            padding: side.copyWith(top: AppSpace.sm),
-            child: _QuestionCard(c: c, q: q),
-          ),
-        if (latest != null)
-          SliverSection(
-            padding: side.copyWith(top: AppSpace.sm),
-            child: _LatestCard(c: c, r: latest),
-          ),
-        if (q != null && !q.open)
-          SliverSection(
-            padding: side.copyWith(top: AppSpace.sm),
-            child: InfoBanner(
-              icon: Icons.schedule_rounded,
-              message: challengeOpensText(q),
-            ),
-          ),
-        const SliverToBoxAdapter(child: SectionHeader(title: 'Your streak')),
-        SliverSection(
-          padding: side,
-          child: _StreakCard(c: c),
-        ),
-        SliverToBoxAdapter(
-          child: SectionHeader(
-            title: 'Right answers',
-            subtitle: 'The most in a month leads. Equal scores share a place.',
-          ),
-        ),
-        SliverPadding(
-          padding: side,
-          sliver: SliverToBoxAdapter(
-            child: SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('This month')),
-                ButtonSegment(value: true, label: Text('Last month')),
-              ],
-              selected: {_lastMonth},
-              showSelectedIcon: false,
-              onSelectionChanged: (v) => setState(() => _lastMonth = v.first),
-            ),
-          ),
-        ),
-        if (month.isNotEmpty) _Board(month: month),
-        const SliverToBoxAdapter(child: SectionHeader(title: 'Notifications')),
-        SliverSection(
-          padding: side,
-          child: Material(
-            color: Theme.of(context).colorScheme.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.md),
-              side: BorderSide(color: context.market.cardBorder),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: const ChallengeNotifyTile(),
-          ),
-        ),
-        const SliverToBoxAdapter(child: SectionHeader(title: 'How it works')),
-        const SliverSection(padding: side, child: _Rules()),
-        SliverToBoxAdapter(
-          child: SizedBox(
-            height: AppSpace.xxl + MediaQuery.paddingOf(context).bottom,
-          ),
-        ),
-      ],
-    );
+    // The lock may have passed: show what stands now.
+    await controller.refresh();
   }
 }
 
-/// Switched off by the owner, or a server from before the challenge.
-class _Off extends StatelessWidget {
-  const _Off();
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(AppSpace.xxl),
-      child: Text(
-        'The daily challenge is off just now. Please look again later.',
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.bodyMedium,
-      ),
-    ),
-  );
-}
-
-/// "MON 21 DEC" over a card.
-class _Day extends StatelessWidget {
-  const _Day(this.day);
+/// "MON 22 DEC" over a card.
+class ChallengeDayTag extends StatelessWidget {
+  const ChallengeDayTag(this.day, {super.key});
   final String day;
 
   @override
@@ -202,8 +55,8 @@ class _Day extends StatelessWidget {
   );
 }
 
-class _Pill extends StatelessWidget {
-  const _Pill(this.text, this.color, {this.icon});
+class ChallengePill extends StatelessWidget {
+  const ChallengePill(this.text, this.color, {super.key, this.icon});
   final String text;
   final Color color;
   final IconData? icon;
@@ -241,75 +94,48 @@ class _Pill extends StatelessWidget {
   );
 }
 
-/// Nifty 50 as Home's index tiles have it, live while the market trades.
-class _NiftyNow extends ConsumerWidget {
-  const _NiftyNow();
+/// "Win ₹5,000", in gold.
+class ChallengeWinChip extends StatelessWidget {
+  const ChallengeWinChip({super.key, required this.rupees});
+  final int rupees;
+
+  static const gold = Color(0xFFE59A0B);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final quote = ref
-        .watch(homeIndicesProvider)
-        .value
-        ?.where((q) => q.symbol == _nifty.symbol)
-        .firstOrNull;
-    if (quote == null) return const SizedBox.shrink();
-    final tick = ref.watch(
-      latestTicksProvider.select<Tick?>((m) => m[quote.key]),
-    );
-    final ltp = tick?.ltp ?? quote.ltp;
-    final close = tick?.close ?? quote.close;
-    if (ltp == null || close == null || close <= 0) {
-      return const SizedBox.shrink();
-    }
-    final t = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 2,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text('Nifty 50', style: t.bodySmall),
-          Text(
-            formatInrPlain(ltp),
-            style: t.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          DayChange(change: ltp - close, percent: (ltp / close - 1) * 100),
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(6, 3, 9, 3),
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        colors: [
+          gold.withValues(alpha: 0.22),
+          const Color(0xFFFFC233).withValues(alpha: 0.10),
         ],
       ),
-    );
-  }
-}
-
-/// How everyone answered, under a card.
-class _Split extends StatelessWidget {
-  const _Split(this.split, this.title);
-  final ChallengeSplit split;
-  final String title;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: AppSpace.md),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      border: Border.all(color: gold.withValues(alpha: 0.45)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
+        const Icon(Icons.monetization_on_rounded, size: 15, color: gold),
+        const SizedBox(width: 4),
         Text(
-          '$title (${challengeCount(split.total)})',
-          style: Theme.of(context).textTheme.bodySmall,
+          'Win ${challengeRupees(rupees)}',
+          style: const TextStyle(
+            color: gold,
+            fontSize: 12,
+            height: 1.2,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        const SizedBox(height: 6),
-        ChallengeSplitBar(split: split),
       ],
     ),
   );
 }
 
-/// The open question, its two answers, and the time left.
-class _QuestionCard extends ConsumerWidget {
-  const _QuestionCard({required this.c, required this.q});
+/// The question taking answers, its answers, and the time left.
+class ChallengeQuestionCard extends ConsumerWidget {
+  const ChallengeQuestionCard({super.key, required this.c, required this.q});
   final Challenge c;
   final ChallengeQuestion q;
 
@@ -318,16 +144,16 @@ class _QuestionCard extends ConsumerWidget {
     final t = Theme.of(context).textTheme;
     final m = context.market;
     final now = DateTime.now().add(c.clockOffset);
-    final answer = q.answer;
-    final split = q.split;
+    final lock = challengeLockText(q, now);
+    final answers = q.answers;
     return AppCard(
-      borderColor: answer == null ? m.info.withValues(alpha: 0.45) : null,
+      borderColor: q.pick == null ? m.warning.withValues(alpha: 0.55) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              _Day(q.day),
+              ChallengeDayTag(q.day),
               const SizedBox(width: 8),
               Expanded(
                 child: Align(
@@ -343,12 +169,12 @@ class _QuestionCard extends ConsumerWidget {
                           }
                         }),
                     builder: (context, left) => left > const Duration(hours: 1)
-                        ? _Pill(
-                            'Open until ${istClock(q.locksAt)}',
+                        ? ChallengePill(
+                            'Open until $lock',
                             m.info,
                             icon: Icons.schedule_rounded,
                           )
-                        : _Pill(
+                        : ChallengePill(
                             'Closes in ${countdownText(left)}',
                             m.warning,
                             icon: Icons.timer_outlined,
@@ -358,44 +184,66 @@ class _QuestionCard extends ConsumerWidget {
               ),
             ],
           ),
+          if (q.bonus > 0) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ChallengeWinChip(rupees: q.bonus),
+            ),
+          ],
           const SizedBox(height: 10),
           Text(
-            challengeQuestionText(q.day, now),
+            q.prompt,
             style: t.titleMedium?.copyWith(
               fontWeight: FontWeight.w800,
               height: 1.3,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            'Compared with its close on the trading day before.',
-            style: t.bodySmall,
-          ),
-          const _NiftyNow(),
           const SizedBox(height: 14),
-          ChallengeChoices(
-            chosen: answer,
-            onChoose: (choice) => answerChallenge(context, ref, q.day, choice),
+          ChallengeOptions(
+            options: q.options,
+            pick: q.pick,
+            onChoose: (i) => answerChallenge(context, ref, q.day, i),
           ),
           const SizedBox(height: 10),
           Text(
-            answer == null
-                ? 'One tap answers. You can change it until '
-                      '${challengeLockText(q, now)}.'
-                : 'You can change your answer until '
-                      '${challengeLockText(q, now)}.',
+            q.pick == null
+                ? 'One tap answers. You can change it until $lock, when '
+                      'the market opens; the result comes then.'
+                : 'Answer saved. You can change it until $lock, when the '
+                      'market opens; the result comes then.',
             style: t.bodySmall?.copyWith(height: 1.4),
           ),
-          if (split != null) _Split(split, 'Everyone’s answers so far'),
+          if (answers != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              '${challengeCount(answers)} players have answered.',
+              style: t.bodySmall,
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// The last question that locked: the wait for its result, or how it went.
-class _LatestCard extends StatelessWidget {
-  const _LatestCard({required this.c, required this.r});
+/// No question taking answers: off for a holiday, called off, or the first
+/// one isn't open yet.
+class ChallengeNoQuestionCard extends StatelessWidget {
+  const ChallengeNoQuestionCard({super.key});
+
+  @override
+  Widget build(BuildContext context) => const InfoBanner(
+    icon: Icons.schedule_rounded,
+    message:
+        'No question just now. The next one opens when the market opens, '
+        'at 9:15\u00a0am on the next trading day.',
+  );
+}
+
+/// The last question that locked: the right answer, the person's, and why.
+class ChallengeResultCard extends StatelessWidget {
+  const ChallengeResultCard({super.key, required this.c, required this.r});
   final Challenge c;
   final ChallengeResult r;
 
@@ -405,85 +253,90 @@ class _LatestCard extends StatelessWidget {
     final m = context.market;
     final grey = Theme.of(context).colorScheme.onSurfaceVariant;
     final now = DateTime.now().add(c.clockOffset);
-    final answer = r.answer;
-    final split = r.split;
-    final close = r.close;
-    final before = r.previousClose;
-    final pct = r.changePct;
-
-    final (String pill, Color color, IconData? icon) = switch (r.state) {
-      ChallengeDayState.cancelled => ('Called off', grey, null),
-      _ when answer == null => ('Not answered', grey, null),
-      ChallengeDayState.waiting => (
-        'Waiting for the close',
-        m.info,
-        Icons.hourglass_top_rounded,
-      ),
-      ChallengeDayState.settled =>
-        r.correct == true
-            ? ('You were right', m.up, Icons.check_rounded)
-            : ('Not this time', m.down, Icons.close_rounded),
+    final settled = r.state == ChallengeDayState.settled;
+    final (Color color, IconData? icon) = switch (r.state) {
+      ChallengeDayState.cancelled => (grey, Icons.block_rounded),
+      ChallengeDayState.waiting => (m.info, Icons.hourglass_top_rounded),
+      _ when r.pick == null => (grey, null),
+      _ when r.correct == true => (m.up, Icons.check_rounded),
+      _ => (m.down, Icons.close_rounded),
     };
-
-    final (String title, String note) = switch (r.state) {
-      ChallengeDayState.cancelled => (
-        '${challengeDayTitle(r.day, now)}’s question was called off',
-        'It doesn’t count, and it breaks nobody’s streak.',
-      ),
-      ChallengeDayState.waiting => (
-        answer == null
-            ? '${challengeDayTitle(r.day, now)}’s question has closed'
-            : challengeAnswerText(r.day, answer, now),
-        'The result comes a little after the close, usually by 4:15\u00a0pm.',
-      ),
-      ChallengeDayState.settled => (
-        'Nifty 50 ${challengeClosedText(r)}',
-        [
-          if (close != null && before != null && pct != null)
-            'From ${formatInrPlain(before)} to ${formatInrPlain(close)} '
-                '(${challengeChangeText(pct)}).',
-          if (answer != null) 'You said ${answer.name}.',
-          if (r.result == null) 'Level, so every answer was right.',
-        ].join(' '),
-      ),
-    };
-
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              _Day(r.day),
+              ChallengeDayTag(r.day),
               const SizedBox(width: 8),
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: _Pill(pill, color, icon: icon),
+                  child: ChallengePill(
+                    challengeResultPill(r),
+                    color,
+                    icon: icon,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 10),
           Text(
-            title,
-            style: t.titleMedium?.copyWith(
-              fontWeight: FontWeight.w800,
+            r.prompt,
+            style: t.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
               height: 1.3,
             ),
           ),
-          if (r.state == ChallengeDayState.waiting) const _NiftyNow(),
-          const SizedBox(height: 6),
-          Text(note, style: t.bodySmall?.copyWith(height: 1.45)),
-          if (split != null) _Split(split, 'How everyone answered'),
+          if (r.options.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            ChallengeOptions(
+              options: r.options,
+              pick: r.pick,
+              answer: settled ? r.answer : null,
+            ),
+          ],
+          if (settled && r.explanation.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.fromLTRB(10, 9, 12, 9),
+              decoration: BoxDecoration(
+                color: m.info.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.lightbulb_outline_rounded,
+                    size: 17,
+                    color: m.info,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      r.explanation,
+                      style: t.bodySmall?.copyWith(height: 1.45),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Text(
+            challengeResultNote(r, now),
+            style: t.bodySmall?.copyWith(height: 1.4),
+          ),
         ],
       ),
     );
   }
 }
 
-class _StreakCard extends StatelessWidget {
-  const _StreakCard({required this.c});
+class ChallengeStreakCard extends StatelessWidget {
+  const ChallengeStreakCard({super.key, required this.c});
   final Challenge c;
 
   @override
@@ -561,16 +414,24 @@ class _StreakCard extends StatelessWidget {
             challengeStreakHint(c),
             style: t.bodySmall?.copyWith(height: 1.4),
           ),
+          if (c.wallet.redeemed > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Bonus redeemed so far: ${challengeRupees(c.wallet.redeemed)} '
+              '(virtual money).',
+              style: t.bodySmall?.copyWith(height: 1.4),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-/// A month's board: the first 50, and the person below them when they're
+/// A month's board: the first 50, and the person above them when they're
 /// further down.
-class _Board extends ConsumerWidget {
-  const _Board({required this.month});
+class ChallengeBoardSliver extends ConsumerWidget {
+  const ChallengeBoardSliver({super.key, required this.month});
   final String month;
 
   @override
@@ -722,44 +583,52 @@ class _BoardRow extends StatelessWidget {
   }
 }
 
-class _Rules extends StatelessWidget {
-  const _Rules();
-
-  static const _lines = [
-    (
-      Icons.help_outline_rounded,
-      'One question for every trading day: will Nifty 50 close higher or '
-          'lower than the day before?',
-    ),
-    (
-      Icons.schedule_rounded,
-      'Answer from 3:30\u00a0pm, when the market closes, until it opens again '
-          'at 9:15\u00a0am. Over a weekend or a holiday you have longer.',
-    ),
-    (
-      Icons.flag_outlined,
-      'The result comes once the exchange has set the day’s closing price, '
-          'usually by 4:15\u00a0pm. If Nifty 50 closes level, every answer is '
-          'right.',
-    ),
-    (
-      Icons.local_fire_department_outlined,
-      'Your streak counts the trading days you answer in a row, right or '
-          'wrong. Weekends and holidays don’t break it.',
-    ),
-    (
-      Icons.savings_outlined,
-      'It’s for practice and fun: no virtual money is won or lost.',
-    ),
-  ];
+/// How the daily challenge works. [bonus] is what a right answer earns.
+class ChallengeRules extends StatelessWidget {
+  const ChallengeRules({super.key, required this.bonus});
+  final int bonus;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    final lines = [
+      (
+        Icons.help_outline_rounded,
+        'One question every trading day, on the market and investing. Pick '
+            'one answer.',
+      ),
+      (
+        Icons.schedule_rounded,
+        'It opens when the market opens, at 9:15\u00a0am, and takes answers '
+            'until the next trading day’s open. Friday’s question stays open '
+            'over the weekend and is settled on Monday morning; holidays are '
+            'skipped.',
+      ),
+      (
+        Icons.flag_outlined,
+        'The right answer comes at that open, with why it’s right.',
+      ),
+      if (bonus > 0)
+        (
+          Icons.monetization_on_outlined,
+          'A right answer wins ${challengeRupees(bonus)} in virtual money. It '
+              'waits here until you redeem it by watching a short ad; then '
+              'it goes to your cash balance.',
+        ),
+      (
+        Icons.local_fire_department_outlined,
+        'Your streak counts the trading days you answer in a row, right or '
+            'wrong. Weekends and holidays don’t break it.',
+      ),
+      (
+        Icons.leaderboard_outlined,
+        'The month’s board ranks right answers. Equal scores share a place.',
+      ),
+    ];
     return AppCard(
       child: Column(
         children: [
-          for (final (i, (icon, text)) in _lines.indexed)
+          for (final (i, (icon, text)) in lines.indexed)
             Padding(
               padding: EdgeInsets.only(top: i == 0 ? 0 : 12),
               child: Row(

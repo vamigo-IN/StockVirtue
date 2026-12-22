@@ -13,7 +13,10 @@ import '../../core/preferences.dart';
 import '../../data/models/challenge.dart';
 import '../auth/auth_controller.dart';
 import '../challenge/challenge_repository.dart';
+import '../home/screens/shell_screen.dart'
+    show quizTabIndex, shellTabIndexProvider;
 import '../news/screens/news_reader_screen.dart';
+import '../quiz/screens/quiz_screen.dart';
 import '../ticks/ticks_providers.dart';
 import 'notification_target.dart';
 import 'notifications_provider.dart';
@@ -314,9 +317,26 @@ final pushLifecycleProvider = Provider<void>((ref) {
   final subs = <StreamSubscription<dynamic>>[];
   String? registeredToken;
   var launchChecked = false;
+
+  /// What a tapped push opens: the daily challenge's switches to the Quiz
+  /// tab (rather than a second Quiz page over it), the rest open a page.
+  void open(Widget target) {
+    if (target is! QuizScreen) return _openTarget(target);
+    void go() {
+      rootNavigatorKey.currentState?.popUntil((r) => r.isFirst);
+      ref.read(shellTabIndexProvider.notifier).state = quizTabIndex;
+    }
+
+    if (rootNavigatorKey.currentState == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => go());
+    } else {
+      go();
+    }
+  }
+
   push
     ..onNewsTap = _openNews
-    ..onTargetTap = _openTarget;
+    ..onTargetTap = open;
 
   Future<void> registerToken() async {
     final token = await push.requestAndGetToken();
@@ -345,7 +365,7 @@ final pushLifecycleProvider = Provider<void>((ref) {
       }
       final target = initial == null ? null : _targetOf(initial.data);
       if (target != null) {
-        _openTarget(target);
+        open(target);
         return;
       }
     } catch (_) {}
@@ -356,7 +376,7 @@ final pushLifecycleProvider = Provider<void>((ref) {
       return;
     }
     final target = targetOfPayload(payload);
-    if (target != null) _openTarget(target);
+    if (target != null) open(target);
   }
 
   void start() {
@@ -409,7 +429,7 @@ final pushLifecycleProvider = Provider<void>((ref) {
           return;
         }
         final target = _targetOf(message.data);
-        if (target != null) _openTarget(target);
+        if (target != null) open(target);
       }));
     } catch (_) {}
     // Realtime server notifications over the app's Socket.IO connection.

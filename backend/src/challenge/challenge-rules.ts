@@ -9,27 +9,29 @@ import {
 } from '../common/market-calendar';
 
 /**
- * The daily challenge's rules (owner, 18 Dec 2026), pure and tested on their
- * own: one question per trading day, "will Nifty 50 close higher or lower
- * than the close before it?".
+ * The daily challenge's rules, pure and tested on their own.
  *
- * Answers open when the day before closes (15:30) and stop when the market
- * opens (9:15). The result comes a little after the close. The run ("streak")
- * counts trading days answered in a row, right or wrong, because a run of
- * right answers would be luck; right answers count on the month's board.
- * There is no wallet money in it.
+ * Owner, 22 Dec 2026: one question per trading day from a bank the admin
+ * edits. Each opens at its day's market open (9:15) and takes answers until
+ * the next trading day's open, when it is settled: Friday's question is
+ * settled on Monday morning, and holidays are skipped. A right answer earns
+ * a bonus (₹5,000 unless the admin sets another amount) that waits in the
+ * challenge until it is redeemed after a rewarded ad.
+ *
+ * The run ("streak") counts question days answered in a row, right or
+ * wrong; right answers count on the month's board (18 Dec 2026). Days from
+ * before the bank asked "will Nifty 50 close higher or lower?".
  */
 
 /** A question needs a full trading day: a Muhurat hour or a Saturday drill has none. */
 const FULL_DAY_MIN = 180;
-/** The result is worked out this long after the close: the closing auction is over and the index's close is out. */
-const SETTLE_AFTER_MS = 35 * 60_000;
-/** From this long after the close, the day's candle is trusted on its own. */
-const CERTAIN_AFTER_MS = 150 * 60_000;
-/** Nearer to level than this (in %), it waits until it's certain. */
-const CLOSE_CALL_PCT = 0.05;
-/** Results are pushed on the day itself, until this hour of the evening. */
-const PUSH_UNTIL_MIN = 21 * 60;
+/** Results are pushed only this soon after the lock: a late one is stale. */
+const RESULT_PUSH_MS = 3 * 60 * 60_000;
+
+/** What a right answer earns unless the admin sets another amount (rupees). */
+export const DEFAULT_BONUS = 5_000;
+/** The highest bonus the admin can set (rupees). */
+export const MAX_BONUS = 1_00_000;
 
 // ─── Days ─────────────────────────────────────────────────────────────────
 
@@ -56,7 +58,7 @@ export function questionDay(
 }
 
 /** The nearest question day from `from` on (step 1) or back (step -1). */
-function seek(
+export function seekDay(
   cal: MarketCalendar,
   from: string,
   step: 1 | -1,
@@ -68,111 +70,150 @@ function seek(
   return null;
 }
 
-export interface Question extends QuestionDay {
-  /** When answers open: the close of the question day before it. */
-  from: number;
+/** One question's time: open from its day's open to the next day's. */
+export interface Cycle {
+  day: string;
+  opensAt: number;
+  locksAt: number;
+}
+
+/** The cycle of the question asked on `day`, or null for a day without one. */
+export function cycleOf(cal: MarketCalendar, day: string): Cycle | null {
+  const own = questionDay(cal, day);
+  if (!own) return null;
+  const next = seekDay(cal, addDays(day, 1), 1);
+  if (!next) return null;
+  return { day, opensAt: own.opens, locksAt: next.opens };
 }
 
 /**
- * The next question that hasn't locked. During the trading day that is
- * tomorrow's, which opens (`from`) at the close.
+ * The question taking answers at `now`: today's once the market has opened,
+ * before that the last trading day's (still open until this morning's open).
  */
-export function nextQuestion(
-  cal: MarketCalendar,
-  now: number,
-): Question | null {
+export function currentCycle(cal: MarketCalendar, now: number): Cycle | null {
   const today = istDate(now);
   const own = questionDay(cal, today);
-  const next = own && now < own.opens ? own : seek(cal, addDays(today, 1), 1);
-  if (!next) return null;
-  const before = seek(cal, addDays(next.day, -1), -1);
-  return { ...next, from: before?.closes ?? now };
+  const day =
+    own && now >= own.opens ? own : seekDay(cal, addDays(today, -1), -1);
+  return day ? cycleOf(cal, day.day) : null;
 }
 
-/** When the day's result is first looked for, and when it is certain. */
-export function settleTimes(day: QuestionDay): {
-  from: number;
-  certain: number;
-} {
+/** Whether a result settled at `now` is still worth a push. */
+export function pushesResult(locksAt: number, now: number): boolean {
+  return now - locksAt < RESULT_PUSH_MS;
+}
+
+// ─── The question bank ────────────────────────────────────────────────────
+
+export const QUESTION_LIMITS = {
+  prompt: { min: 10, max: 300 },
+  option: { max: 120 },
+  options: { min: 2, max: 4 },
+  explanation: { max: 600 },
+} as const;
+
+export interface QuestionInput {
+  prompt: string;
+  options: string[];
+  answer: number;
+  explanation: string;
+}
+
+/** A question from the admin's form, tidied, or why it can't be saved. */
+export function checkQuestion(
+  raw: QuestionInput,
+): { ok: true; value: QuestionInput } | { ok: false; error: string } {
+  const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const prompt = tidy(raw.prompt);
+  const explanation = tidy(raw.explanation);
+  // Blank boxes are left out; the right answer follows its box.
+  const kept: { text: string; at: number }[] = [];
+  raw.options.forEach((o, at) => {
+    const text = tidy(o);
+    if (text) kept.push({ text, at });
+  });
+  const L = QUESTION_LIMITS;
+  if (prompt.length < L.prompt.min) {
+    return { ok: false, error: 'Write the question (at least 10 characters).' };
+  }
+  if (prompt.length > L.prompt.max) {
+    return {
+      ok: false,
+      error: `Keep the question to ${L.prompt.max} characters.`,
+    };
+  }
+  if (kept.length < L.options.min || kept.length > L.options.max) {
+    return { ok: false, error: 'Give two, three or four answers.' };
+  }
+  if (kept.some((o) => o.text.length > L.option.max)) {
+    return {
+      ok: false,
+      error: `Keep each answer to ${L.option.max} characters.`,
+    };
+  }
+  const lower = kept.map((o) => o.text.toLowerCase());
+  if (new Set(lower).size !== lower.length) {
+    return { ok: false, error: 'Two answers are the same.' };
+  }
+  const answer = kept.findIndex((o) => o.at === raw.answer);
+  if (answer < 0) {
+    return { ok: false, error: 'Mark which answer is right.' };
+  }
+  if (explanation.length > L.explanation.max) {
+    return {
+      ok: false,
+      error: `Keep the explanation to ${L.explanation.max} characters.`,
+    };
+  }
   return {
-    from: day.closes + SETTLE_AFTER_MS,
-    certain: day.closes + CERTAIN_AFTER_MS,
+    ok: true,
+    value: { prompt, options: kept.map((o) => o.text), answer, explanation },
   };
 }
 
-/** Whether a result worked out at `now` is still worth a push. */
-export function pushesResult(day: string, now: number): boolean {
-  return istDate(now) === day && now < istInstant(day, PUSH_UNTIL_MIN);
+/** What picking a day's question needs to know of each bank question. */
+export interface Candidate {
+  id: string;
+  position: number;
+  createdAt: Date;
+  pinnedDay: string | null;
+  askedOn: string | null;
 }
-
-// ─── The result ───────────────────────────────────────────────────────────
-
-/** Nifty 50's close, and the one before it. */
-export interface Closes {
-  close: number;
-  previousClose: number;
-}
-
-/** Nifty 50's live quote. */
-export interface IndexQuote {
-  ltp: number;
-  previousClose: number;
-  /** The exchange's own time for it (ms), 0 when the broker sent none. */
-  at: number;
-}
-
-const pct = (c: Closes) => (c.close / c.previousClose - 1) * 100;
 
 /**
- * What the day closed at, or null while it isn't certain.
- *
- * On the day itself Nifty's live quote decides: after the closing auction it
- * holds the official close, the number every screen of the app shows. The
- * daily candle may still hold the last trade before the auction, so it only
- * proves that the market traded, and decides alone once it's certain (later
- * that evening, or a later day). A change of almost nothing waits until then
- * too, as the official close could still turn it round.
+ * The question for `day`: the one pinned to it; else the first never asked
+ * (lowest position, then oldest); else the one asked longest ago. Only
+ * active questions are candidates. Null when there are none.
  */
-export function closesOf(
-  day: QuestionDay,
-  now: number,
-  quote: IndexQuote | null,
-  candles: readonly { day: string; close: number }[],
-): Closes | null {
-  const certain = now >= settleTimes(day).certain;
-  const own = candles.find((c) => c.day === day.day);
-  const before = candles.filter((c) => c.day < day.day).at(-1);
-  // The quote is this day's: asked on the day, and the market did trade.
-  const live =
-    quote !== null &&
-    istDate(now) === day.day &&
-    (quote.at > 0 ? istDate(quote.at) === day.day : own !== undefined);
-  if (live && quote.ltp > 0 && quote.previousClose > 0) {
-    const closes = { close: quote.ltp, previousClose: quote.previousClose };
-    // Exactly equal may mean the broker has moved on to the next day's
-    // "previous close": the candles know.
-    if (
-      quote.ltp !== quote.previousClose &&
-      (certain || Math.abs(pct(closes)) >= CLOSE_CALL_PCT)
-    ) {
-      return closes;
-    }
-  }
-  return certain && own && before
-    ? { close: own.close, previousClose: before.close }
-    : null;
+export function pickQuestion<T extends Candidate>(
+  candidates: readonly T[],
+  day: string,
+): T | null {
+  const pinned = candidates.find((c) => c.pinnedDay === day);
+  if (pinned) return pinned;
+  // Pinned to another day: kept for it.
+  const free = candidates.filter(
+    (c) => c.pinnedDay === null || c.pinnedDay < day,
+  );
+  const inOrder = (a: T, b: T) =>
+    a.position - b.position || a.createdAt.getTime() - b.createdAt.getTime();
+  const fresh = free.filter((c) => c.askedOn === null).sort(inOrder);
+  if (fresh.length > 0) return fresh[0];
+  const asked = [...free].sort(
+    (a, b) => (a.askedOn ?? '').localeCompare(b.askedOn ?? '') || inOrder(a, b),
+  );
+  return asked[0] ?? null;
 }
 
-/** The right answer; null when it closed exactly level (everyone is right). */
-export function resultOf(
-  closeP: number,
-  previousCloseP: number,
-): ChallengeChoice | null {
-  if (closeP === previousCloseP) return null;
-  return closeP > previousCloseP
-    ? ChallengeChoice.HIGHER
-    : ChallengeChoice.LOWER;
-}
+// ─── Days from before the bank ────────────────────────────────────────────
+
+export const NIFTY_PROMPT =
+  'Will Nifty 50 close higher or lower than the day before?';
+export const NIFTY_OPTIONS = ['Higher', 'Lower'];
+
+/** A Nifty answer as an option: Higher 0, Lower 1. */
+export const niftyPick = (c: ChallengeChoice | null): number | null =>
+  c === null ? null : c === ChallengeChoice.HIGHER ? 0 : 1;
 
 // ─── The run of days answered ─────────────────────────────────────────────
 
@@ -295,18 +336,25 @@ export function clockIst(ms: number): string {
   return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
 }
 
-/** "26,012.35" for index points × 100. */
-export const points = (p: number): string =>
-  (p / 100).toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+/** "Monday 9:15 AM", or "9:15 AM" when it's on `today`. */
+export function whenIst(ms: number, today: string): string {
+  const day = istDate(ms);
+  return day === today ? clockIst(ms) : `${dayName(day)} ${clockIst(ms)}`;
+}
 
-/** "+0.42%", "−0.42%", "0.00%" */
-export function changeText(closeP: number, previousCloseP: number): string {
-  const p = (closeP / previousCloseP - 1) * 100;
-  const size = `${Math.abs(p).toFixed(2)}%`;
-  return closeP === previousCloseP ? size : `${p > 0 ? '+' : '−'}${size}`;
+/** "₹5,000" */
+export const rupees = (n: number): string => `₹${n.toLocaleString('en-IN')}`;
+
+/** "A", "B", "C", "D" */
+export const optionLetter = (i: number): string =>
+  String.fromCharCode(65 + Math.max(0, i));
+
+/** Long text cut at a word, for a push. */
+export function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
 export interface PushText {
@@ -314,44 +362,60 @@ export interface PushText {
   body: string;
 }
 
-/** The morning push. `streak` is the run as it stands (0: none to keep). */
-export function reminderText(locksAt: number, streak: number): PushText {
-  const by = `Answer by ${clockIst(locksAt)}`;
+/** The morning's last call. `streak` is the run as it stands (0: none to keep). */
+export function reminderText(o: {
+  prompt: string;
+  locksAt: number;
+  streak: number;
+  /** What a right answer earns (rupees, 0: nothing). */
+  bonus: number;
+}): PushText {
+  const keep =
+    o.streak >= 2
+      ? ` and keep your ${o.streak}-day streak going`
+      : o.streak === 1
+        ? ' and make it 2 days in a row'
+        : '';
+  const win = o.bonus > 0 ? `Win ${rupees(o.bonus)}${keep}.` : '';
   return {
-    title: 'Will Nifty 50 close higher or lower today?',
-    body:
-      streak >= 2
-        ? `${by} to keep your ${streak}-day streak going.`
-        : streak === 1
-          ? `${by} to make it 2 days in a row.`
-          : `${by} and start a new streak.`,
+    title: `Last call: the question closes at ${clockIst(o.locksAt)}`,
+    body: [clip(o.prompt, 110), win || (keep ? `Answer${keep}.` : '')]
+      .filter(Boolean)
+      .join(' '),
   };
 }
 
-/** The push once the day is settled, for someone who answered it. */
+/** The push once a day is settled, for someone who answered it. */
 export function resultText(o: {
-  closeP: number;
-  previousCloseP: number;
+  /** The day the question was asked on. */
+  day: string;
   correct: boolean;
+  /** The right answer, as shown: "B. Sell at the strike price". */
+  right: string;
+  /** What they earned (rupees, 0: nothing). */
+  earned: number;
   /** The run as it stands. */
   streak: number;
-  /** The next question, while it's open. */
+  /** The question now open, if any. */
   next: string | null;
 }): PushText {
-  const result = resultOf(o.closeP, o.previousCloseP);
-  const how =
-    result === null
-      ? 'level'
-      : result === ChallengeChoice.HIGHER
-        ? 'higher'
-        : 'lower';
   const run = o.streak >= 2 ? ` You’re on a ${o.streak}-day streak.` : '';
   const next = o.next ? ` ${dayName(o.next)}’s question is open.` : '';
+  if (o.correct) {
+    return {
+      title:
+        o.earned > 0
+          ? `Right answer! ${rupees(o.earned)} is waiting for you`
+          : `You got ${dayName(o.day)}’s question right`,
+      body:
+        o.earned > 0
+          ? `Redeem it in the Quiz tab.${run}${next}`
+          : `${clip(o.right, 80)}.${run}${next}`,
+    };
+  }
   return {
-    title: o.correct
-      ? `You were right: Nifty 50 closed ${how}`
-      : `Not this time: Nifty 50 closed ${how}`,
-    body: `${points(o.closeP)} (${changeText(o.closeP, o.previousCloseP)}).${run}${next}`,
+    title: `Not this time: the answer was ${clip(o.right, 70)}`,
+    body: `${dayName(o.day)}’s question is settled.${run}${next}`.trim(),
   };
 }
 

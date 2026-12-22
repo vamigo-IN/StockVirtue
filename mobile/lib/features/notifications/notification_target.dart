@@ -12,7 +12,7 @@ import '../../data/models/report_card.dart';
 import '../../data/models/tournament.dart';
 import '../academy/bonus_quiz_models.dart';
 import '../academy/screens/bonus_quiz_screen.dart';
-import '../challenge/screens/challenge_screen.dart';
+import '../quiz/screens/quiz_screen.dart';
 import '../report_card/screens/report_card_screen.dart';
 import '../symbol/corporate_actions.dart';
 import '../symbol/screens/symbol_detail_screen.dart';
@@ -35,8 +35,9 @@ Widget? notificationTarget(String? kind, Map<String, dynamic>? data) {
   if (tournamentId != null) return TournamentDetailScreen(id: tournamentId);
   // A split, bonus or dividend opens the stock.
   if (kind == corporateActionKind) return _stock(data);
-  // The daily challenge's reminder or result.
-  if (kind == challengeKind) return const ChallengeScreen();
+  // The daily challenge's last call or result: the Quiz tab (a tapped push
+  // switches to the tab; see push_service.dart).
+  if (kind == challengeKind) return const QuizScreen();
   // A week's report card; without a readable week, the last one.
   if (kind == reportCardKind) {
     final week = data?['week'];

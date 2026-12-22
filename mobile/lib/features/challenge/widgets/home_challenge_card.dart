@@ -1,47 +1,30 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/tokens.dart';
-import '../../../core/error_mapper.dart';
 import '../../../data/models/challenge.dart';
 import '../../../widgets/ui/market_widgets.dart';
+import '../../home/screens/shell_screen.dart'
+    show quizTabIndex, shellTabIndexProvider;
 import '../challenge_repository.dart';
 import '../challenge_text.dart';
-import '../screens/challenge_screen.dart';
+import 'challenge_cards.dart' show ChallengeWinChip;
 import 'challenge_pieces.dart';
 
-/// Answers, and says so when the server refuses (the market just opened).
-Future<void> answerChallenge(
-  BuildContext context,
-  WidgetRef ref,
-  String day,
-  ChallengeChoice choice,
-) async {
-  final controller = ref.read(challengeProvider.notifier);
-  try {
-    await controller.answer(day, choice);
-  } catch (e) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(friendlyError(e))));
-    }
-    // The lock may have passed: show what stands now.
-    await controller.refresh();
-  }
-}
-
-/// Home's daily challenge: the question with its two answers, then the
-/// answer, then the wait for the close. Tap for the streak and the board.
-/// Nothing while it loads, when the challenge is switched off, and if the
-/// server can't be reached.
+/// Home's daily challenge: the day's question, or the answer given, or the
+/// bonus waiting. A tap opens the Quiz tab, where it's answered. Nothing
+/// while it loads, when the challenge is switched off, and if the server
+/// can't be reached.
 class HomeChallengeCard extends ConsumerWidget {
   const HomeChallengeCard({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = ref.watch(challengeProvider).value;
-    final has = c != null && (c.question != null || c.latest != null);
+    final has =
+        c != null &&
+        (c.question != null || c.latest != null || c.wallet.waiting > 0);
     return AnimatedSize(
       duration: AppMotion.medium,
       curve: AppMotion.emphasized,
@@ -70,97 +53,118 @@ class _Card extends ConsumerWidget {
     final t = Theme.of(context).textTheme;
     final m = context.market;
     final q = c.question;
-    final open = q != null && q.open;
-    final asking = open && q.answer == null;
-    final latest = c.latest;
-    final answered = open
-        ? q.answer
-        : latest?.state == ChallengeDayState.waiting
-        ? latest?.answer
-        : null;
-    final color = answered == null ? m.info : challengeColor(context, answered);
+    final asking = c.unanswered;
+    final waiting = c.wallet.waiting > 0;
+    final color = waiting
+        ? const Color(0xFFE59A0B)
+        : asking
+        ? m.warning
+        : m.info;
     final text = challengeCardText(c, DateTime.now().add(c.clockOffset));
-
     return AppCard(
       radius: AppRadius.md,
       padding: const EdgeInsets.all(14),
-      borderColor: asking ? m.info.withValues(alpha: 0.45) : null,
-      onTap: () => Navigator.of(
-        context,
-      ).push(MaterialPageRoute<void>(builder: (_) => const ChallengeScreen())),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      borderColor: asking || waiting ? color.withValues(alpha: 0.5) : null,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        ref.read(shellTabIndexProvider.notifier).state = quizTabIndex;
+      },
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                ),
-                child: Icon(
-                  answered == null
-                      ? Icons.swap_vert_rounded
-                      : challengeIcon(answered),
-                  color: color,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Icon(
+              waiting
+                  ? Icons.savings_rounded
+                  : asking
+                  ? Icons.quiz_rounded
+                  : Icons.task_alt_rounded,
+              color: color,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'DAILY CHALLENGE',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.labelSmall?.copyWith(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.8,
-                              color: m.info,
-                            ),
-                          ),
+                    Expanded(
+                      child: Text(
+                        'DAILY CHALLENGE',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.8,
+                          color: m.info,
                         ),
-                        if (c.streak > 0) StreakChip(days: c.streak),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      text.title,
-                      style: t.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        height: 1.3,
                       ),
                     ),
-                    if (text.note.isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        text.note,
-                        style: t.bodySmall?.copyWith(height: 1.4),
-                      ),
-                    ],
+                    if (c.streak > 0) StreakChip(days: c.streak),
                   ],
                 ),
-              ),
-            ],
-          ),
-          if (asking) ...[
-            const SizedBox(height: 12),
-            ChallengeChoices(
-              chosen: null,
-              onChoose: (choice) =>
-                  answerChallenge(context, ref, q.day, choice),
+                const SizedBox(height: 3),
+                Text(
+                  text.title,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    height: 1.3,
+                  ),
+                ),
+                if (text.note.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(text.note, style: t.bodySmall?.copyWith(height: 1.4)),
+                ],
+                if (asking && q != null && q.bonus > 0) ...[
+                  const SizedBox(height: 8),
+                  // Side by side; one under the other when the text is
+                  // large and the phone narrow.
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        ChallengeWinChip(rupees: q.bonus),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Answer',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
             ),
-          ],
+          ),
         ],
       ),
     );

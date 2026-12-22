@@ -683,6 +683,7 @@ enum WalletCreditKind {
   REFERRAL_REDEEMED // bonus for redeeming someone else's invite code
   ADJUSTMENT // operator / promotional credit
   LEARNING_BONUS // Trading Academy: bonus for passing a lesson's quick quiz
+  CHALLENGE_BONUS // Daily challenge: right answers, redeemed after a rewarded ad
 }
 
 /// Append-only ledger of every NON-TRADING credit to a wallet (referral
@@ -1090,7 +1091,7 @@ model RewardedAdTicket {
   /// Random hex, sent to AdMob as custom_data.
   id            String    @id @db.VarChar(64)
   userId        String
-  /// "lesson_bonus" or "quiz_bonus".
+  /// "lesson_bonus", "quiz_bonus" or "challenge_bonus".
   purpose       String    @db.VarChar(20)
   /// What the ad unlocks, e.g. "lesson:candles" or "quiz:<bonus quiz id>".
   rewardKey     String    @db.VarChar(80)
@@ -1278,50 +1279,111 @@ enum ChallengeChoice {
   LOWER
 }
 
-/// The daily challenge (challenge/): will Nifty 50 close this trading day
-/// higher or lower than the close before it? One row per question, made when
-/// the question opens. Days without a row were never asked, so they break no
-/// run either.
+/// The daily challenge (challenge/): one question per trading day from the
+/// question bank (owner, 22 Dec 2026). It opens at that day's market open and
+/// takes answers until the next trading day's open, when it is settled:
+/// Friday's question is settled on Monday morning. One row per question, made
+/// when it opens. Days without a row were never asked, so they break no run
+/// either. Rows from before the bank (to 22 Dec 2026) asked "will Nifty 50
+/// close higher or lower?" and have no prompt.
 model ChallengeDay {
-  /// The trading day (IST) the question is about.
+  /// The trading day (IST) the question opened on (a Nifty day: the day it
+  /// was about).
   day            DateTime         @id @db.Date
-  /// When answers stop: the market's open that day.
+  /// When answers stop: the next trading day's open (a Nifty day: its own).
   locksAt        DateTime
   status         ChallengeStatus  @default(OPEN)
-  /// Nifty 50's closes in points × 100: the one before, and the day's own.
+  /// Nifty days only: Nifty 50's closes in points × 100.
   previousCloseP Int?
   closeP         Int?
-  /// The right answer. Null on a SETTLED day: it closed exactly level, and
-  /// every answer counts as right.
+  /// Nifty days only: the right answer (null on a SETTLED day: it closed
+  /// level, and every answer counted as right).
   result         ChallengeChoice?
   settledAt      DateTime?
-  /// The admin who set the close or called the day off (their email); null
-  /// when the server did it by itself.
+  /// The admin who changed the question, corrected its answer or called the
+  /// day off (their email); null when the server did it by itself.
   decidedBy      String?          @db.VarChar(160)
   createdAt      DateTime         @default(now())
+  /// The bank question asked; null on a Nifty day, or once it is deleted.
+  questionId     String?
+  /// The question as asked: editing the bank later leaves a settled day as
+  /// it was.
+  prompt         String?          @db.VarChar(300)
+  options        String[]         @default([])
+  /// Which option is right, from 0.
+  answerIndex    Int?
+  explanation    String?          @db.VarChar(600)
+  /// What a right answer earns, in paise (0: nothing). Kept up to date with
+  /// the admin's setting until the day is settled.
+  bonusP         BigInt?
 
-  answers ChallengeAnswer[]
+  answers  ChallengeAnswer[]
+  question ChallengeQuestion? @relation(fields: [questionId], references: [id], onDelete: SetNull)
 
   @@index([status, day])
+  @@index([questionId])
   @@map("challenge_days")
 }
 
 /// One person's answer to one day's question. It can change until the lock.
 model ChallengeAnswer {
-  userId    String
-  day       DateTime        @db.Date
-  choice    ChallengeChoice
+  userId     String
+  day        DateTime         @db.Date
+  /// Nifty days only.
+  choice     ChallengeChoice?
+  /// The option picked, from 0 (null on a Nifty day).
+  pick       Int?
   /// Null until the day is settled. The monthly board counts the true ones.
-  correct   Boolean?
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
+  correct    Boolean?
+  /// What this right answer earned, in paise. It waits in the challenge
+  /// until redeemed (after a rewarded ad); null when it earned nothing.
+  bonusP     BigInt?
+  /// When the bonus was redeemed, how ("ssv", "app" or "no_ad"), and the
+  /// wallet credit that paid it (one credit can pay several days).
+  claimedAt  DateTime?
+  claimedVia String?          @db.VarChar(16)
+  creditId   String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
 
   user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   question ChallengeDay @relation(fields: [day], references: [day], onDelete: Cascade)
 
   @@id([userId, day])
   @@index([day, userId])
+  @@index([userId, claimedAt])
   @@map("challenge_answers")
+}
+
+/// The daily challenge's question bank (owner, 22 Dec 2026), edited in the
+/// admin console. Each trading day asks one: the one pinned to that day, or
+/// else the next never asked (lowest position first), or else the one asked
+/// longest ago.
+model ChallengeQuestion {
+  id          String    @id @default(cuid())
+  prompt      String    @db.VarChar(300)
+  /// Two to four answers.
+  options     String[]
+  /// Which option is right, from 0.
+  answer      Int
+  /// Shown with the result: why that answer is right. May be empty.
+  explanation String    @default("") @db.VarChar(600)
+  /// False: kept for the days that asked it, but never asked again.
+  active      Boolean   @default(true)
+  position    Int       @default(0)
+  /// An admin's pick for one trading day.
+  pinnedDay   DateTime? @unique @db.Date
+  /// The last day it was asked on.
+  askedOn     DateTime? @db.Date
+  /// The admin who added it (email); null for the starting set.
+  createdBy   String?   @db.VarChar(160)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  days ChallengeDay[]
+
+  @@index([active, askedOn, position])
+  @@map("challenge_questions")
 }
 
 /// A person's run of trading days answered in a row, right or wrong. Kept up

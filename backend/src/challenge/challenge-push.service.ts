@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ChallengeStatus } from '@prisma/client';
 import type { Message } from 'firebase-admin/messaging';
 import { istDate } from '../common/market-calendar';
+import { paiseToRupees } from '../common/money';
 import { FEATURE_DAILY_CHALLENGE } from '../feature-flags/feature-flags.service';
 import { FirebaseAdminService } from '../firebase/firebase-admin.service';
 import { HolidaysService } from '../market/holidays.service';
@@ -9,9 +10,10 @@ import { NoticeGateService } from '../privacy/notice-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CHALLENGE_CHANNEL_ID, CHALLENGE_KIND } from './challenge-jobs';
 import {
-  nextQuestion,
+  currentCycle,
+  optionLetter,
+  pushesResult,
   type PushText,
-  questionDay,
   reminderText,
   resultText,
   runNow,
@@ -57,10 +59,11 @@ const ymdOf = (d: Date): string => d.toISOString().slice(0, 10);
 
 /**
  * The daily challenge's pushes, sent by the worker in rounds of 200 people:
- * the morning reminder, to people who play and haven't answered today's
- * question yet, and the result, to those who answered. Pushes only, nothing
- * in the inbox: the challenge screen holds it all, and a reminder is stale
- * within the hour. Both stop with the switch on that screen.
+ * the morning's last call, to people who play and haven't answered the
+ * question closing at the market open, and the result once it is settled,
+ * to those who answered. Pushes only, nothing in the inbox: the Quiz tab
+ * holds it all, and a last call is stale within the hour. Both stop with
+ * the switch in the Quiz tab.
  */
 @Injectable()
 export class ChallengePushService {
@@ -73,23 +76,27 @@ export class ChallengePushService {
     private readonly gate: NoticeGateService,
   ) {}
 
-  /** "Answer by 9:15 AM to keep your 6-day streak going." */
+  /** "Last call: the question closes at 9:15 AM" */
   async remind(progress: Progress, now = Date.now()): Promise<PushReport> {
-    const today = istDate(now);
-    const day = questionDay(this.holidays.calendar(), today);
-    if (!day) return none('not a trading day');
-    if (now > day.opens - LAST_CALL_MS) return none('too late');
+    const c = currentCycle(this.holidays.calendar(), now);
+    // Only on a morning when a question closes at the open.
+    if (!c || istDate(c.locksAt) !== istDate(now)) {
+      return none('no question closes today');
+    }
+    if (now > c.locksAt - LAST_CALL_MS) return none('too late');
     const off = await this.prisma.featureFlag.findUnique({
       where: { key: FEATURE_DAILY_CHALLENGE },
     });
     if (off && !off.enabled) return none('switched off');
     const row = await this.prisma.challengeDay.findUnique({
-      where: { day: dateOf(today) },
+      where: { day: dateOf(c.day) },
     });
-    if (row?.status !== ChallengeStatus.OPEN) return none('no question today');
+    if (row?.status !== ChallengeStatus.OPEN || row.prompt === null) {
+      return none('no question open');
+    }
     const past = await this.prisma.challengeDay.findMany({
       where: {
-        day: { lt: dateOf(today) },
+        day: { lt: dateOf(c.day) },
         status: { not: ChallengeStatus.CANCELLED },
       },
       orderBy: { day: 'desc' },
@@ -99,6 +106,8 @@ export class ChallengePushService {
     const since = past.at(-1)?.day;
     if (!since) return none('the first question');
     const lastLocked = ymdOf(past[0].day);
+    const prompt = row.prompt;
+    const bonus = paiseToRupees(row.bonusP ?? 0n);
     return this.rounds(
       progress,
       (after) => this.prisma.$queryRaw<Person[]>`
@@ -109,18 +118,27 @@ export class ChallengePushService {
            ${this.gate.audienceClause()}
            AND p.notify
            AND p."lastDay" >= ${since}::date
-           AND p."lastDay" < ${dateOf(today)}::date
+           AND p."lastDay" < ${dateOf(c.day)}::date
+           -- Answered a bank question: an app before 1.8 can't play it.
+           AND EXISTS (SELECT 1 FROM challenge_answers a
+                        WHERE a."userId" = p."userId" AND a.pick IS NOT NULL)
            AND EXISTS (SELECT 1 FROM device_tokens t WHERE t."userId" = p."userId")
            AND p."userId" > ${after}
          ORDER BY p."userId"
          LIMIT ${PEOPLE}`,
-      (p) => reminderText(day.opens, runNow(runOf(p), lastLocked)),
+      (p) =>
+        reminderText({
+          prompt,
+          locksAt: c.locksAt,
+          streak: runNow(runOf(p), lastLocked),
+          bonus,
+        }),
       // A phone that was off gets it only while it still helps.
-      () => day.opens - Date.now(),
+      () => c.locksAt - Date.now(),
     );
   }
 
-  /** "You were right: Nifty 50 closed higher" */
+  /** "Right answer! ₹5,000 is waiting for you" */
   async results(
     ymd: string,
     progress: Progress,
@@ -129,20 +147,24 @@ export class ChallengePushService {
     const row = await this.prisma.challengeDay.findUnique({
       where: { day: dateOf(ymd) },
     });
-    const { closeP, previousCloseP } = row ?? {};
     if (
       row?.status !== ChallengeStatus.SETTLED ||
-      closeP == null ||
-      previousCloseP == null
+      row.prompt === null ||
+      row.answerIndex === null
     ) {
       return none('not settled');
     }
-    if (istDate(now) !== ymd) return none('too late');
-    const next = nextQuestion(this.holidays.calendar(), now);
+    if (!pushesResult(row.locksAt.getTime(), now)) return none('too late');
+    const i = row.answerIndex;
+    const right = `${optionLetter(i)}. ${row.options[i] ?? ''}`;
+    const open = currentCycle(this.holidays.calendar(), now);
+    const next = open && open.day !== ymd ? open.day : null;
     return this.rounds(
       progress,
-      (after) => this.prisma.$queryRaw<(Person & { correct: boolean })[]>`
-        SELECT a."userId", a.correct, p.streak, p."lastDay"
+      (after) => this.prisma.$queryRaw<
+        (Person & { correct: boolean; bonusP: bigint | null })[]
+      >`
+        SELECT a."userId", a.correct, a."bonusP", p.streak, p."lastDay"
           FROM challenge_answers a
           JOIN challenge_players p ON p."userId" = a."userId"
           JOIN users u ON u.id = a."userId"
@@ -156,11 +178,15 @@ export class ChallengePushService {
          LIMIT ${PEOPLE}`,
       (p) =>
         resultText({
-          closeP,
-          previousCloseP,
+          day: ymd,
           correct: p.correct,
+          right,
+          earned:
+            p.correct && p.bonusP !== null
+              ? paiseToRupees(BigInt(p.bonusP))
+              : 0,
           streak: runNow(runOf(p), ymd),
-          next: next && now >= next.from ? next.day : null,
+          next,
         }),
       () => RESULT_TTL_MS,
     );

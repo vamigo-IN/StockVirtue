@@ -24,108 +24,108 @@ String challengeDayWord(String day, DateTime now) {
   return 'on ${weekdayName(day)}';
 }
 
-String challengeQuestionText(String day, DateTime now) =>
-    'Will Nifty 50 close higher or lower ${challengeDayWord(day, now)}?';
-
-/// "9:15 am today", "9:15 am tomorrow" or "9:15 am on Monday".
-String challengeLockText(ChallengeQuestion q, DateTime now) =>
-    '${istClock(q.locksAt)} ${challengeDayWord(q.day, now)}';
-
-/// "You say higher on Monday"; "You said higher on Friday" once it's past.
-String challengeAnswerText(String day, ChallengeChoice choice, DateTime now) {
-  final past = day.compareTo(_ymd(_ist(now))) < 0;
-  return 'You ${past ? 'said' : 'say'} ${choice.name} '
-      '${challengeDayWord(day, now)}';
-}
-
-/// "Monday’s question opens at 3:30 pm."
-String challengeOpensText(ChallengeQuestion q) =>
-    '${weekdayName(q.day)}’s question opens at ${istClock(q.opensAt)}.';
-
-/// "closed higher", "closed level".
-String challengeClosedText(ChallengeResult r) =>
-    'closed ${r.result?.name ?? 'level'}';
-
-/// "+0.42%", "−0.42%", "0.00%".
-String challengeChangeText(double pct) {
-  final size = '${pct.abs().toStringAsFixed(2)}%';
-  if (size == '0.00%') return size;
-  return '${pct > 0 ? '+' : '−'}$size';
-}
-
 /// "Today", or the day's name.
 String challengeDayTitle(String day, DateTime now) =>
     challengeDayWord(day, now) == 'today' ? 'Today' : weekdayName(day);
 
-/// One line on the last question: how it went, or that the result is still
-/// to come. Null when the person had no part in it.
-String? challengeLatestText(ChallengeResult r, DateTime now) {
-  if (r.answer == null) return null;
-  final day = challengeDayTitle(r.day, now);
-  switch (r.state) {
-    case ChallengeDayState.cancelled:
-      return '$day’s question was called off.';
-    case ChallengeDayState.waiting:
-      return '$day’s result is on its way.';
-    case ChallengeDayState.settled:
-      final correct = r.correct;
-      final pct = r.changePct;
-      if (correct == null || pct == null) return null;
-      return '$day: ${correct ? 'you were right' : 'not this time'} '
-          '(${challengeChangeText(pct)}).';
-  }
-}
+/// When answers stop and the result comes: "9:15 am tomorrow", "9:15 am on
+/// Monday" (the next trading day's market open).
+String challengeLockText(ChallengeQuestion q, DateTime now) =>
+    '${istClock(q.locksAt)} ${challengeDayWord(_ymd(_ist(q.locksAt)), now)}';
 
-/// What Home's card says: the question, then the answer given, then the
-/// wait for the close.
-({String title, String note}) challengeCardText(Challenge c, DateTime now) {
-  final q = c.question;
-  final latest = c.latest;
-  final last = latest == null ? null : challengeLatestText(latest, now);
-  if (q != null && q.open) {
-    final answer = q.answer;
-    if (answer == null) {
-      return (
-        title: challengeQuestionText(q.day, now),
-        note: ['Answer by ${challengeLockText(q, now)}.', ?last].join(' '),
-      );
-    }
-    final split = q.split;
-    return (
-      title: challengeAnswerText(q.day, answer, now),
-      note: [
-        'Change it until ${challengeLockText(q, now)}.',
-        if (split != null) challengeSplitText(split),
-      ].join(' '),
-    );
-  }
-  // The market is open (or the next question was called off).
-  final opens = q == null ? null : challengeOpensText(q);
-  final answer = latest?.answer;
-  if (latest != null &&
-      latest.state == ChallengeDayState.waiting &&
-      answer != null) {
-    return (
-      title: challengeAnswerText(latest.day, answer, now),
-      note: ['The result comes a little after the close.', ?opens].join(' '),
-    );
-  }
-  return (title: last ?? 'Higher or lower?', note: opens ?? '');
-}
+/// "A", "B", "C", "D"
+String optionLetter(int i) => String.fromCharCode(65 + i);
 
-/// "62% of 1,316 players say higher."
-String challengeSplitText(ChallengeSplit s) {
-  final more = s.higherPct >= 50;
-  final pct = more ? s.higherPct : s.lowerPct;
-  return '$pct% of ${challengeCount(s.total)} '
-      'players say ${more ? 'higher' : 'lower'}.';
-}
+/// "B. Sell at the strike price"
+String optionText(List<String> options, int i) =>
+    i >= 0 && i < options.length ? '${optionLetter(i)}. ${options[i]}' : '';
+
+/// ₹5,000
+String challengeRupees(int n) => formatInr(n.toDouble(), decimals: 0);
 
 /// 1,316
 String challengeCount(int n) => formatInrPlain(n.toDouble(), decimals: 0);
 
 /// "1 day", "5 days".
 String challengeDays(int n) => '$n ${n == 1 ? 'day' : 'days'}';
+
+/// The pill on the last result.
+String challengeResultPill(ChallengeResult r) => switch (r.state) {
+  ChallengeDayState.cancelled => 'Called off',
+  ChallengeDayState.waiting => r.pick == null ? 'Closed' : 'Result coming',
+  ChallengeDayState.settled when r.pick == null => 'Not answered',
+  ChallengeDayState.settled when r.correct == true =>
+    r.earned > 0 ? 'Right · +${challengeRupees(r.earned)}' : 'Right',
+  ChallengeDayState.settled => 'Not this time',
+};
+
+/// Under the last result: what it means for the person.
+String challengeResultNote(ChallengeResult r, DateTime now) {
+  final day = challengeDayTitle(r.day, now);
+  switch (r.state) {
+    case ChallengeDayState.cancelled:
+      return '$day’s question was called off. It doesn’t count, and it '
+          'breaks nobody’s streak.';
+    case ChallengeDayState.waiting:
+      return 'The result is on its way.';
+    case ChallengeDayState.settled:
+      final right = r.right;
+      final answered = r.answered;
+      final crowd = right != null && answered != null && answered > 0
+          ? ' ${challengeCount(right)} of ${challengeCount(answered)} '
+                'players got it right.'
+          : '';
+      if (r.pick == null) return 'You didn’t answer $day’s question.$crowd';
+      if (r.correct == true) {
+        return r.earned > 0
+            ? 'You won ${challengeRupees(r.earned)} in virtual money.$crowd'
+            : 'You got it right.$crowd';
+      }
+      return 'You picked ${optionLetter(r.pick!)}.$crowd';
+  }
+}
+
+/// What Home's card says.
+({String title, String note}) challengeCardText(Challenge c, DateTime now) {
+  final q = c.question;
+  final waiting = c.wallet.waiting > 0
+      ? '${challengeRupees(c.wallet.waiting)} is waiting for you: redeem it '
+            'in the Quiz tab.'
+      : null;
+  if (q != null && q.pick == null) {
+    // What it wins is on the card beside it.
+    return (
+      title: q.prompt,
+      note: ['Answer by ${challengeLockText(q, now)}.', ?waiting].join(' '),
+    );
+  }
+  if (q != null) {
+    return (
+      title: 'Your answer: ${optionText(q.options, q.pick!)}',
+      note: [
+        'The result comes at ${challengeLockText(q, now)}.',
+        ?waiting,
+      ].join(' '),
+    );
+  }
+  final r = c.latest;
+  if (waiting != null) {
+    return (title: 'Your challenge bonus is waiting', note: waiting);
+  }
+  if (r != null && r.state == ChallengeDayState.settled && r.pick != null) {
+    return (
+      title: r.correct == true
+          ? 'You got ${challengeDayTitle(r.day, now)}’s question right'
+          : 'Not this time: ${challengeDayTitle(r.day, now)}’s answer was '
+                '${optionLetter(r.answer ?? 0)}',
+      note: 'The next question opens when the market opens.',
+    );
+  }
+  return (
+    title: 'A new question every trading day',
+    note: 'The next one opens when the market opens.',
+  );
+}
 
 /// "4 more days in a row for the “Steady seven” badge."
 String challengeStreakHint(Challenge c) {
