@@ -26,6 +26,12 @@ const REFRESH_RETRY_MS = 20 * 60 * 1000;
 // the SME boards (SM, ST). A company's warrants (W1), partly paid shares (D1)
 // and bonds (N1…) can sit under its name too, at other prices.
 const NSE_SHARE_SERIES = /-(EQ|BE|BZ|SM|ST)$/;
+// NSE currency pairs have a monthly futures series ("USDINR26DECFUT", the
+// contract brokers quote as USD/INR) and weekly ones ("USDINR26D24FUT",
+// "USDINR27101FUT": the year, a month code 1-9/O/N/D, then the day), which
+// trade thinly and often not at all.
+const MONTHLY_CURRENCY_FUTURE =
+  /\d{2}(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)FUT$/;
 
 @Injectable()
 export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
@@ -241,6 +247,8 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
   /**
    * Front-month (nearest non-expired) future contract for an underlying,
    * optionally constrained to an exchange (e.g. 'MCX' for commodities).
+   * On CDS that is the nearest monthly contract: a currency pair's weekly
+   * futures are skipped (MONTHLY_CURRENCY_FUTURE) while it has monthly ones.
    * Falls back to the whole list's first entry if none look unexpired
    * (keeps the commodities screen populated over weekends / holidays).
    */
@@ -253,9 +261,16 @@ export class ScripMasterService implements OnModuleInit, OnModuleDestroy {
     rollWithinDays = 0,
   ): Instrument | null {
     const list = this.futuresByUnderlying.get(underlying.toUpperCase()) ?? [];
-    const scoped = exchange
+    const onExchange = exchange
       ? list.filter((i) => i.exchange === exchange)
       : list;
+    const monthly =
+      exchange === 'CDS'
+        ? onExchange.filter((i) =>
+            MONTHLY_CURRENCY_FUTURE.test(i.symbol.toUpperCase()),
+          )
+        : [];
+    const scoped = monthly.length > 0 ? monthly : onExchange;
     if (scoped.length === 0) return null;
     // Yesterday cutoff so an expiry-day contract still counts as tradeable.
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;

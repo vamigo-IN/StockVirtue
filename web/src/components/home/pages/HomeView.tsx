@@ -1,3 +1,4 @@
+import type { AcademyIndex } from '@/academy/types';
 import { pricesOnSite } from '@/components/market/gate';
 import type { HomeContent, WontDoContent } from '@/content/site/types';
 import { playStoreUrl } from '@/lib/metadata';
@@ -40,6 +41,13 @@ export type HomeData = {
   ipos: IpoBoard | null;
   /** getListing({ limit: 5 }).items; null when the news API failed. */
   news: NewsCard[] | null;
+  /**
+   * getAcademy(): the website's Academy (/academy), for the Trading Academy
+   * section's links, counts and first lessons; null while nothing is
+   * published or the API can't answer (the section then lists the app's
+   * modules from code, as before).
+   */
+  academy?: AcademyIndex | null;
   /**
    * getMovers('gainers' | 'losers'): the desk's "Biggest moves". Asked for
    * only with the gate on under LIVE; a null list is unavailable.
@@ -121,7 +129,7 @@ export function HomeView({ content, wontDo, settings, data }: HomeViewProps) {
       <HowItWorks content={content.stage} snapshot={snapshot} note={snapshot ? (data.note ?? null) : null} />
       <IpoSection content={content.ipos} ipos={data.ipos} />
       <NewsSection content={content.market} gateOn={!!snapshot} news={data.news} />
-      <Academy content={content.learning} />
+      <Academy content={content.learning} academy={data.academy ?? null} />
       <Rooms content={content.learning.board} />
       <Faq
         content={content.answers}

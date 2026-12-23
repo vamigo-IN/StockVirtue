@@ -336,7 +336,8 @@ class _ReaderBody extends ConsumerWidget {
             ],
           ),
         ),
-      if (a.stocks.isNotEmpty || a.tags.isNotEmpty)
+      // Related stocks only: the app shows no tags (owner, 23 Dec 2026).
+      if (a.stocks.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
           child: _Chips(article: a),
@@ -451,14 +452,13 @@ class _Avatar extends StatelessWidget {
   }
 }
 
-/// Companies (open the app's stock screen) and topics.
+/// The story's related stocks; each opens the app's stock screen.
 class _Chips extends ConsumerWidget {
   const _Chips({required this.article});
   final NewsArticle article;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -468,11 +468,6 @@ class _Chips extends ConsumerWidget {
             avatar: const Icon(Icons.show_chart_rounded, size: 16),
             label: Text(s.name == null ? s.symbol : '${s.symbol} · ${s.name}'),
             onPressed: () => openStoryStock(context, ref, s.exchange, s.symbol),
-          ),
-        for (final tag in article.tags)
-          Chip(
-            label: Text('#${tag.name}'),
-            backgroundColor: scheme.surface,
           ),
       ],
     );

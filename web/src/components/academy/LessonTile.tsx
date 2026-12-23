@@ -20,21 +20,25 @@ export function lessonFacts(l: AcademyLessonSummary): string {
 export function LessonTile({
   lesson,
   number,
+  kicker,
   headingLevel = 'h3',
   className,
 }: {
   lesson: AcademyLessonSummary;
   /** Its place in its module, shown before the title ("Lesson 2"). */
   number?: number;
+  /** A line before the title instead of the number ("Module 2 · Charts"). */
+  kicker?: string;
   headingLevel?: 'h2' | 'h3' | 'h4';
   className?: string;
 }) {
   const H = headingLevel;
+  const above = kicker ?? (number ? `Lesson ${number}` : null);
   return (
     <article className={cn(s.tile, className)}>
       <LessonIcon icon={lesson.icon} tint={lesson.tint} />
       <div className={s.tileText}>
-        {number ? <p className={s.tileKicker}>Lesson {number}</p> : null}
+        {above ? <p className={s.tileKicker}>{above}</p> : null}
         <H className={s.tileTitle}>
           <Link href={academyPath.lesson(lesson.id)} className={s.stretch}>
             {lesson.title}

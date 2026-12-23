@@ -1,4 +1,5 @@
 import 'server-only';
+import { getAcademy } from '@/academy/api';
 import { pricesOnSite } from '@/components/market/gate';
 import { getRidgeline } from '@/market/ridgeline';
 import {
@@ -40,12 +41,14 @@ export async function loadHomeData(ticker: Promise<TickerData | null>): Promise<
   const gate = ticker.then((t) => pricesOnSite(t));
   const live = ticker.then((t) => pricesOnSite(t) && t?.right === 'LIVE');
   const snapshot = getSnapshot();
-  const [tickerData, snap, ridge, ipos, listing, gainers, losers, chain, note] = await Promise.all([
+  const [tickerData, snap, ridge, ipos, listing, academy, gainers, losers, chain, note] = await Promise.all([
     ticker,
     snapshot,
     gate.then((on) => getRidgeline(on)),
     getIpos(),
     getListing({ limit: 5 }).catch(() => null),
+    // The Academy page's own cached index (never throws: empty when the API can't answer).
+    getAcademy(),
     live.then((on) => (on ? getMovers('gainers') : null)),
     live.then((on) => (on ? getMovers('losers') : null)),
     live.then((on) => (on ? getOptionChain('NIFTY') : null)),
@@ -60,6 +63,7 @@ export async function loadHomeData(ticker: Promise<TickerData | null>): Promise<
     ridge,
     ipos,
     news: listing ? listing.items : null,
+    academy: academy.modules.length ? academy : null,
     movers: { gainers, losers },
     chain,
     note,
