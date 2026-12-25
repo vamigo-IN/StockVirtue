@@ -48,24 +48,27 @@ export function storyIndexable(a: NewsArticle, s: SiteSettings): boolean {
 
 /**
  * Fewest stories a listing page needs before search engines are asked to
- * index it, the sitemap lists it and it carries ads. A page with a few
- * stories is thin, and Google's reviews (AdSense: "low value content") count
- * thin pages against the whole site; such pages stay open and their links
- * are followed, they're just not indexed.
+ * index it, the sitemap lists it and it carries ads. Below it the page stays
+ * open and its links are followed; it just isn't indexed.
+ *
+ * Owner, 25 Dec 2026: category, tag and author pages are indexed from their
+ * first story, and stock pages always. The AdSense rounds had raised them
+ * (3 Dec: category, author and stock 3, tag 5; 14 Dec: category 6, tags
+ * never), because Google's reviews count thin, near-duplicate lists against
+ * the whole site.
  */
 export const MIN_INDEXED_STORIES = {
   /** /news/latest and the section pages (/news/markets…). */
   section: 1,
-  /** A category page is a list of story cards: under 6 it's a thin page. */
-  category: 6,
-  author: 3,
-  stock: 3,
+  category: 1,
+  author: 1,
   /**
-   * Never. A tag page only repeats cards found on the category pages, and
-   * free-form tags overlap (gold-price, gold-price-today, mcx-gold…), so
-   * dozens of near-identical lists read as duplicate, low-value pages.
+   * None needed: a company's page without stories still shows the company,
+   * its price and chart where the site quotes it, and the market panel; a
+   * symbol no company has is a 404 (getStock), so no empty page is indexed.
    */
-  tag: Number.POSITIVE_INFINITY,
+  stock: 0,
+  tag: 1,
 } as const;
 
 /** Whether a listing of `kind` with `total` stories is worth indexing (MIN_INDEXED_STORIES). */

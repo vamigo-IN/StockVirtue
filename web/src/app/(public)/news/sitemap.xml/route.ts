@@ -7,9 +7,9 @@ import { escapeXml, xmlResponse } from '@/news/xml';
 /**
  * Every indexable news address. Refreshed with the news pages, so a publish,
  * edit or takedown reaches it within seconds (tag "news", 30 s fallback).
- * Sections and authors with too few stories to index are left out, by the
- * rule their pages use for robots (listingIndexable); tag pages are never
- * indexed, so the rule leaves every one of them out too.
+ * Categories, tags and authors with too few stories to index are left out,
+ * by the rule their pages use for robots (listingIndexable), and each kind
+ * can be switched off in Settings › Search.
  */
 export const dynamic = 'force-static';
 export const revalidate = 30;

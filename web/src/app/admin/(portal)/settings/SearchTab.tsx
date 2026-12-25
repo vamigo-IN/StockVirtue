@@ -208,16 +208,14 @@ export function SearchTab({
             onChange={(v) => g.set('sitemapCategories', v)}
             disabled={off}
           />
-          {/* Tag pages are never indexed (MIN_INDEXED_STORIES.tag), so the
-              old sitemapTags switch has nothing left to change. */}
-          <div className="space-y-1 rounded-lg border p-4">
-            <p className="text-sm font-medium leading-none">Tag pages</p>
-            <p className="text-xs text-muted-foreground">
-              Never listed or indexed, and they carry no ads: a tag page only
-              repeats stories the section pages already show, and Google
-              counts dozens of such lists as thin content.
-            </p>
-          </div>
+          <SwitchRow
+            id="sitemapTags"
+            label="Tag pages"
+            hint="One page per tag. Turn off if you have many thin tags."
+            checked={f.sitemapTags}
+            onChange={(v) => g.set('sitemapTags', v)}
+            disabled={off}
+          />
           <SwitchRow
             id="sitemapAuthors"
             label="Author pages"
