@@ -1,8 +1,7 @@
-import './not-found.css';
+import './(public)/public.css';
 import type { Metadata } from 'next';
 import { StaticFooter, StaticHeader } from '@/components/public/StaticChrome';
-import { fontVars404 } from '@/lib/fonts-404';
-import { articleSerif } from '@/lib/fonts-public';
+import { articleSerif, publicFontVars } from '@/lib/fonts-public';
 import { logoSize, playStoreUrl } from '@/lib/metadata';
 import { getSettings, logoUrl } from '@/lib/settings';
 import { getChrome } from '@/lib/site-content/api';
@@ -10,10 +9,14 @@ import { getChrome } from '@/lib/site-content/api';
 /**
  * Unknown URLs anywhere on the site (spec §5.8, §9.5.8). It renders in the
  * root layout, outside the (public) group, so it brings the public styles
- * and the public faces itself: through ./not-found.css and @/lib/fonts-404,
- * files no layout imports. Importing public.css or fonts-public's faces
- * directly leaves the built 404 unstyled (Next 15.5 hands a CSS file to one
- * importing entry only; see not-found.css).
+ * and the public faces itself: the same public.css and fonts-public faces
+ * the (public) and preview layouts import. This tree is the root not-found
+ * fallback of every route, so Next preloads its stylesheets on every page,
+ * /admin included. Importing the same files points that preload at the
+ * stylesheet a public page already has. The copy of its own it used under
+ * Next 15.5 (which handed a CSS file to one importing entry only) made
+ * every page download the public stylesheet twice, about 125 KB. Font
+ * preloads come from layouts and pages only, never from this fallback.
  *
  * Emerald Terminal: the emerald StaticHeader and StaticFooter, a mono
  * kicker, the Hanken H1 and line from getChrome(), the search pill and the
@@ -54,7 +57,7 @@ const LINKS = [
 export default async function NotFound() {
   const [settings, chrome] = await Promise.all([getSettings(), getChrome()]);
   return (
-    <div id="sv-public" className={`${fontVars404} ${articleSerif.variable}`}>
+    <div id="sv-public" className={`${publicFontVars} ${articleSerif.variable}`}>
       <StaticHeader
         logoUrl={logoUrl(settings)}
         logoSize={logoSize(settings)}

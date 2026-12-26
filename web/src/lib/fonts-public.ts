@@ -18,9 +18,10 @@ import localFont from 'next/font/local';
  *   platform fallback. Browsers fetch it only when a page shows a ₹.
  *
  * Their CSS variables (--font-hanken, --font-sv-mono, --font-sv-rupee) go
- * on #sv-public (src/app/(public)/layout.tsx), never on <html>. Only public
- * layouts import this module, so the portal never declares or preloads
- * them. The root 404 declares the same faces from ./fonts-404.ts.
+ * on #sv-public (src/app/(public)/layout.tsx), never on <html>. Only the
+ * public layouts and the root 404 (src/app/not-found.tsx, with the same
+ * classes on its wrapper) import this module. Font preloads come from
+ * layouts and pages only, so the portal never preloads these faces.
  *
  * `articleSerif` (Source Serif, shared with the portal) is still exported
  * and its class still sits on #sv-public, because dropping it changes how
