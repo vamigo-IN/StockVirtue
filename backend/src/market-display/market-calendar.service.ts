@@ -19,7 +19,7 @@ import {
   parseHhmm,
   SEGMENT_INFO,
 } from '../common/market-calendar';
-import { NSE_HOLIDAY_MASTER_URL } from '../market/exchange-calendar';
+import { nseHolidayMasterUrl } from '../market/exchange-calendar';
 import {
   HolidaysService,
   missingYear,
@@ -141,6 +141,7 @@ export class MarketCalendarService {
     const today = istDate(now);
     const year = Number(today.slice(0, 4));
     const { exchange } = this.holidays.inputs();
+    const missing = missingYear(exchange, now);
     const view = calendarView(this.holidays.calendar(), now, 12);
     const rows = await this.prisma.marketCalendarEntry.findMany({
       where: { date: { gte: dbDate(addDays(today, -90)) } },
@@ -153,14 +154,15 @@ export class MarketCalendarService {
         fetchedAt: exchange.fetchedAt,
         checkedAt: exchange.checkedAt,
         url: NSE_HOLIDAYS_PAGE,
-        /** NSE's JSON, for saving from a browser and importing here. */
-        dataUrl: NSE_HOLIDAY_MASTER_URL,
+        /** NSE's JSON for the missing year (else this year), for saving from
+         * a browser and importing here. */
+        dataUrl: nseHolidayMasterUrl(missing ?? year),
         /** Why the last fetch failed; null after a good one. */
         lastError: exchange.lastError,
         /** The years NSE's list has been read for. */
         years: exchange.nseYears,
         /** The year the API will fetch NSE's list for, or null if none is due. */
-        missingYear: missingYear(exchange, now),
+        missingYear: missing,
         holidays: exchange.holidays
           .filter((h) => {
             const y = Number(h.date.slice(0, 4));
@@ -195,12 +197,14 @@ export class MarketCalendarService {
     const data = normaliseEntry(dto, istDate(this.clock.now()));
     await this.assertNoClash(data);
     const row = await this.prisma.$transaction(async (tx) => {
+      // The staff profile's id (a UUID), like every other portal table: the
+      // user id is a cuid, which the UUID columns refuse.
       const created = await tx.marketCalendarEntry.create({
         data: {
           ...data,
           date: dbDate(data.date),
-          createdById: actor.userId,
-          updatedById: actor.userId,
+          createdById: actor.staffId,
+          updatedById: actor.staffId,
         },
       });
       await this.log(tx, actor, 'market.calendar.create', created.id, client, undefined, logged(created));
@@ -222,7 +226,7 @@ export class MarketCalendarService {
     const row = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.marketCalendarEntry.update({
         where: { id },
-        data: { ...data, date: dbDate(data.date), updatedById: actor.userId },
+        data: { ...data, date: dbDate(data.date), updatedById: actor.staffId },
       });
       await this.log(tx, actor, 'market.calendar.update', id, client, logged(before), logged(updated));
       return updated;

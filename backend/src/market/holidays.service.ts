@@ -18,12 +18,14 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import {
+  combineNseHolidayMasters,
   curatedHolidays,
   ExchangeHolidaySet,
   mergeHolidaySets,
   NSE_HOLIDAY_MASTER_PATH,
   NSE_HOLIDAYS_PAGE_PATH,
   NSE_ORIGINS,
+  nseHolidayMasterPath,
   parseNseHolidayMaster,
 } from './exchange-calendar';
 
@@ -74,10 +76,12 @@ export const SAVED_LIST_KEY = 'market.exchange-holidays';
 const LEGACY_REDIS_KEY = 'market:calendar:exchange:v2';
 /** NSE publishes the next year's list in mid-December (MM-DD). */
 const NEXT_YEAR_FROM = '12-15';
-/** While this year is missing, an automatic try at most this often. */
-const RETRY_THIS_YEAR_MS = 24 * 60 * 60 * 1000;
-/** While next year is missing (from mid-December), at most this often. */
-const RETRY_NEXT_YEAR_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * While a year is missing (this year, or next year from mid-December), an
+ * automatic try at most this often. NSE publishes on no fixed day (2027's
+ * list was up by 24 Dec 2026), so a weekly try could miss it for days.
+ */
+const RETRY_MS = 24 * 60 * 60 * 1000;
 /** How often the API looks for a missing year. No request unless one is. */
 const AUTO_CHECK_MS = 6 * 60 * 60 * 1000;
 /** Other processes pick up a new list and portal changes within this. */
@@ -96,10 +100,10 @@ const UA =
  *
  * The exchanges' holidays come from NSE's holiday master, saved in the
  * database (site_config) so every process and restart uses the same list,
- * else the bundled list. NSE publishes a year's list once, in mid-December,
- * so it isn't fetched again and again: the API fetches it only when the saved
- * list has nothing for this year (daily while that lasts) or, from 15
- * December, for next year (weekly while that lasts). The portal can fetch it
+ * else the bundled list. NSE publishes a year's list once, in December, so
+ * it isn't fetched again and again: the API fetches it (this year's and next
+ * year's) only when the saved list has nothing for this year or, from 15
+ * December, for next year, daily while that lasts. The portal can fetch it
  * any time, or import the file from NSE's site when NSE refuses the server.
  * A holiday NSE declares mid-year is entered in the portal (or fetched).
  *
@@ -222,10 +226,18 @@ export class HolidaysService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async runSync(): Promise<SyncResult> {
-    const checkedAt = new Date().toISOString();
+    const now = Date.now();
+    const checkedAt = new Date(now).toISOString();
+    const year = Number(istDate(now).slice(0, 4));
     try {
-      const parsed = await fetchNseHolidayMaster();
-      return await this.adopt(parsed, checkedAt, 'Saved');
+      const parsed = await fetchNseHolidayMaster([year, year + 1]);
+      const result = await this.adopt(parsed, checkedAt, 'Saved');
+      const missing = missingYear(this.exchange, now);
+      if (missing === null) return result;
+      return {
+        ...result,
+        message: `${result.message} NSE's list has nothing for ${missing} yet; the server asks again daily until it does.`,
+      };
     } catch (err) {
       const message = (err as Error).message;
       const kept = this.exchange.source === 'nse' ? 'saved' : 'bundled';
@@ -285,12 +297,10 @@ export class HolidaysService implements OnModuleInit, OnModuleDestroy {
   private async autoSync(now = Date.now()): Promise<void> {
     const year = missingYear(this.exchange, now);
     if (year === null) return;
-    const thisYear = Number(istDate(now).slice(0, 4));
-    const gap = year === thisYear ? RETRY_THIS_YEAR_MS : RETRY_NEXT_YEAR_MS;
     const last = this.exchange.checkedAt
       ? Date.parse(this.exchange.checkedAt)
       : 0;
-    if (now - last < gap) return;
+    if (now - last < RETRY_MS) return;
     this.logger.log(
       `The saved holiday list has nothing from NSE for ${year}; fetching NSE's list.`,
     );
@@ -495,14 +505,20 @@ export function readSnapshot(value: unknown): ExchangeSnapshot | null {
   };
 }
 
-/// NSE's public holiday master, from its current address and then its old
-/// one. NSE has gated its JSON behind a session cookie at times, so this
-/// first asks the holidays page and sends back the cookies it sets.
-async function fetchNseHolidayMaster(): Promise<ExchangeHolidaySet> {
+/** NSE turned the server away: asking for another year won't help. */
+class NseRefused extends Error {}
+
+/// NSE's public holiday master for the given years (this year's and next
+/// year's), from its current address and then its old one. NSE has gated its
+/// JSON behind a session cookie at times, so this first asks the holidays
+/// page and sends back the cookies it sets.
+async function fetchNseHolidayMaster(
+  years: number[],
+): Promise<ExchangeHolidaySet> {
   const failures: string[] = [];
   for (const origin of NSE_ORIGINS) {
     try {
-      return await fetchFrom(origin);
+      return await fetchFrom(origin, years);
     } catch (err) {
       failures.push(`${new URL(origin).hostname}: ${(err as Error).message}`);
     }
@@ -510,7 +526,10 @@ async function fetchNseHolidayMaster(): Promise<ExchangeHolidaySet> {
   throw new Error(failures.join('; '));
 }
 
-async function fetchFrom(origin: string): Promise<ExchangeHolidaySet> {
+async function fetchFrom(
+  origin: string,
+  years: number[],
+): Promise<ExchangeHolidaySet> {
   const http = axios.create({
     timeout: FETCH_TIMEOUT_MS,
     maxRedirects: 3,
@@ -529,28 +548,51 @@ async function fetchFrom(origin: string): Promise<ExchangeHolidaySet> {
     .map((c) => c.split(';')[0])
     .filter(Boolean)
     .join('; ');
-  const res = await http.get<unknown>(`${origin}${NSE_HOLIDAY_MASTER_PATH}`, {
-    headers: {
-      Accept: 'application/json, text/plain, */*',
-      Referer: pageUrl,
-      ...(cookie ? { Cookie: cookie } : {}),
-    },
-  });
-  if (res.status === 401 || res.status === 403) {
-    throw new Error(
-      `HTTP ${res.status}: NSE refused the request (it blocks many cloud servers)`,
-    );
-  }
-  if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
-  let data: unknown = res.data;
-  if (typeof data === 'string') {
+  const read = async (path: string): Promise<unknown> => {
+    const res = await http.get<unknown>(`${origin}${path}`, {
+      headers: {
+        Accept: 'application/json, text/plain, */*',
+        Referer: pageUrl,
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new NseRefused(
+        `HTTP ${res.status}: NSE refused the request (it blocks many cloud servers)`,
+      );
+    }
+    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    if (typeof res.data !== 'string') return res.data;
     try {
-      data = JSON.parse(data);
+      return JSON.parse(res.data) as unknown;
     } catch {
       throw new Error('the answer was a web page, not the list (a bot check?)');
     }
+  };
+  // One year a request: without `year` NSE answers this year's list only,
+  // and a year it hasn't published answers {}.
+  const answers: unknown[] = [];
+  const problems: string[] = [];
+  for (const year of years) {
+    try {
+      answers.push(await read(nseHolidayMasterPath(year)));
+    } catch (err) {
+      if (err instanceof NseRefused) throw err;
+      problems.push(`${year}: ${(err as Error).message}`);
+    }
   }
-  const parsed = parseNseHolidayMaster(data);
-  if (!parsed) throw new Error('the answer had no equity holidays');
+  let parsed = parseNseHolidayMaster(combineNseHolidayMasters(answers));
+  if (!parsed) {
+    // Nothing from the yearly lists: this year's from the plain address.
+    try {
+      parsed = parseNseHolidayMaster(await read(NSE_HOLIDAY_MASTER_PATH));
+    } catch (err) {
+      if (err instanceof NseRefused) throw err;
+      problems.push((err as Error).message);
+    }
+  }
+  if (!parsed) {
+    throw new Error(problems.join('; ') || 'the answer had no equity holidays');
+  }
   return parsed;
 }

@@ -9,11 +9,15 @@ import {
  * The exchanges' published trading holidays, per market segment.
  *
  * Source: NSE's public holiday master (the JSON behind
- * nseindia.in/resources/exchange-communication-holidays):
- *   GET https://www.nseindia.in/api/holiday-master?type=trading
- * (nseindia.com answers 301 to nseindia.in since late 2026; seen 7 Dec 2026.)
+ * nseindia.in/resources/exchange-communication-holidays), one year a request:
+ *   GET https://www.nseindia.in/api/holiday-master?type=trading&year=2027
+ * Without `year` it answers this year's list only, so next year's needs the
+ * parameter (NSE's own page asks /api/holiday-year-list, then each year). A
+ * year NSE hasn't published answers `{}`. (nseindia.com answers 301 to
+ * nseindia.in since late 2026; seen 7 Dec 2026.)
  * It lists each NSE segment's holidays for the year: NSE publishes the next
- * year's list in mid-December. The segments used here:
+ * year's list in December (2027's was up by 24 Dec 2026). The segments used
+ * here:
  *   CM  → EQ  (NSE and BSE equity: the exchanges share the calendar)
  *   FO  → FO  (equity derivatives)
  *   CD  → CDS (currency derivatives, which also close for bank holidays)
@@ -38,10 +42,41 @@ export const NSE_ORIGINS = [
   'https://www.nseindia.in',
   'https://www.nseindia.com',
 ] as const;
+/** This year's list only: NSE's answer without `year`. */
 export const NSE_HOLIDAY_MASTER_PATH = '/api/holiday-master?type=trading';
 export const NSE_HOLIDAYS_PAGE_PATH =
   '/resources/exchange-communication-holidays';
-export const NSE_HOLIDAY_MASTER_URL = `${NSE_ORIGINS[0]}${NSE_HOLIDAY_MASTER_PATH}`;
+
+/** One year's list (`{}` while NSE hasn't published it). */
+export function nseHolidayMasterPath(year: number): string {
+  return `${NSE_HOLIDAY_MASTER_PATH}&year=${year}`;
+}
+
+export function nseHolidayMasterUrl(year: number): string {
+  return `${NSE_ORIGINS[0]}${nseHolidayMasterPath(year)}`;
+}
+
+/**
+ * NSE's answers for several years as one holiday master: every segment's
+ * rows from each answer, for parseNseHolidayMaster (which drops a date seen
+ * twice). An answer that isn't an object adds nothing.
+ */
+export function combineNseHolidayMasters(
+  answers: unknown[],
+): Record<string, unknown[]> {
+  const combined: Record<string, unknown[]> = {};
+  for (const answer of answers) {
+    if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
+      continue;
+    }
+    for (const [key, rows] of Object.entries(answer)) {
+      if (!Array.isArray(rows)) continue;
+      const list: unknown[] = rows;
+      (combined[key] ??= []).push(...list);
+    }
+  }
+  return combined;
+}
 
 export const MUHURAT_NAME = 'Muhurat trading';
 
@@ -163,10 +198,11 @@ export function mergeHolidaySets(
 
 // ─── The bundled list ─────────────────────────────────────────────────────
 //
-// NSE's holiday master as fetched on 6 Nov 2026 (2026), plus the 2025 equity
-// holidays the app shipped with. Used until the first sync lands and when NSE
-// can't be reached. Refresh it once a year, after the exchanges publish the
-// next year's list (mid December): paste NSE's CM, FO, CD and COM rows.
+// NSE's holiday master as fetched on 6 Nov 2026 (2026) and 26 Dec 2026
+// (2027, with `&year=2027`), plus the 2025 equity holidays the app shipped
+// with. Used until the first sync lands, for years NSE's saved list lacks, and
+// when NSE can't be reached. Refresh it once a year, after the exchanges
+// publish the next year's list (December): paste NSE's CM, FO, CD and COM rows.
 
 type Row = [date: string, description: string];
 type ComRow = [date: string, description: string, morning: string | null, evening: string | null];
@@ -266,20 +302,97 @@ const COMMODITY_2026: ComRow[] = [
   ['25-Dec-2026', 'Christmas', 'Closed', 'Closed'],
 ];
 
+// prettier-ignore
+const EQUITY_2027: Row[] = [
+  ['26-Jan-2027', 'Republic Day'],
+  ['06-Mar-2027', 'Mahashivratri'],
+  ['10-Mar-2027', 'Id-Ul-Fitr (Ramadan Eid)'],
+  ['22-Mar-2027', 'Holi'],
+  ['26-Mar-2027', 'Good Friday'],
+  ['14-Apr-2027', 'Dr. Baba Saheb Ambedkar Jayanti'],
+  ['15-Apr-2027', 'Shri Ram Navami'],
+  ['19-Apr-2027', 'Shri Mahavir Jayanti'],
+  ['01-May-2027', 'Maharashtra Day'],
+  ['17-May-2027', 'Bakri Id'],
+  ['16-Jun-2027', 'Muharram'],
+  ['15-Aug-2027', 'Independence Day'],
+  ['04-Sep-2027', 'Ganesh Chaturthi'],
+  ['02-Oct-2027', 'Mahatma Gandhi Jayanti'],
+  ['09-Oct-2027', 'Dussehra'],
+  ['29-Oct-2027', 'Diwali Laxmi Pujan*'],
+  ['30-Oct-2027', 'Diwali-Balipratipada'],
+  ['14-Nov-2027', 'Prakash Gurpurb Sri Guru Nanak Dev'],
+  ['25-Dec-2027', 'Christmas'],
+];
+
+// prettier-ignore
+const CURRENCY_2027: Row[] = [
+  ['26-Jan-2027', 'Republic Day'],
+  ['19-Feb-2027', 'Chatrapati Shivaji Maharaj Jayanti'],
+  ['06-Mar-2027', 'Mahashivratri'],
+  ['10-Mar-2027', 'Id-Ul-Fitr (Ramadan Eid)'],
+  ['22-Mar-2027', 'Holi'],
+  ['26-Mar-2027', 'Good Friday'],
+  ['01-Apr-2027', 'Annual Bank Closing'],
+  ['07-Apr-2027', 'Gudi Padwa'],
+  ['14-Apr-2027', 'Dr. Baba Saheb Ambedkar Jayanti'],
+  ['15-Apr-2027', 'Shri Ram Navami'],
+  ['19-Apr-2027', 'Shri Mahavir Jayanti'],
+  ['01-May-2027', 'Maharashtra Day'],
+  ['17-May-2027', 'Bakri Id'],
+  ['20-May-2027', 'Buddha Pournima'],
+  ['16-Jun-2027', 'Muharram'],
+  ['15-Aug-2027', 'Independence Day/Parsi New Year/Id-E-Milad'],
+  ['04-Sep-2027', 'Ganesh Chaturthi'],
+  ['02-Oct-2027', 'Mahatma Gandhi Jayanti'],
+  ['09-Oct-2027', 'Dussehra'],
+  ['29-Oct-2027', 'Diwali Laxmi Pujan*'],
+  ['30-Oct-2027', 'Diwali-Balipratipada'],
+  ['14-Nov-2027', 'Prakash Gurpurb Sri Guru Nanak Dev'],
+  ['25-Dec-2027', 'Christmas'],
+];
+
+// prettier-ignore
+const COMMODITY_2027: ComRow[] = [
+  ['01-Jan-2027', 'New year', 'Open', 'Closed'],
+  ['26-Jan-2027', 'Republic Day', 'Closed', 'Closed'],
+  ['06-Mar-2027', 'Mahashivratri', 'Closed', 'Closed'],
+  ['10-Mar-2027', 'Id-Ul-Fitr (Ramadan Eid)', 'Closed', 'Open'],
+  ['22-Mar-2027', 'Holi', 'Closed', 'Open'],
+  ['26-Mar-2027', 'Good Friday', 'Closed', 'Closed'],
+  ['14-Apr-2027', 'Dr. Baba Saheb Ambedkar Jayanti', 'Closed', 'Open'],
+  ['15-Apr-2027', 'Shri Ram Navami', 'Closed', 'Open'],
+  ['19-Apr-2027', 'Shri Mahavir Jayanti', 'Closed', 'Open'],
+  ['01-May-2027', 'Maharashtra Day', 'Closed', 'Closed'],
+  ['17-May-2027', 'Bakri Id', 'Closed', 'Open'],
+  ['16-Jun-2027', 'Muharram', 'Closed', 'Open'],
+  ['15-Aug-2027', 'Independence Day', 'Closed', 'Closed'],
+  ['04-Sep-2027', 'Ganesh Chaturthi', 'Closed', 'Closed'],
+  ['02-Oct-2027', 'Mahatma Gandhi Jayanti', 'Closed', 'Closed'],
+  ['09-Oct-2027', 'Dussehra', 'Closed', 'Closed'],
+  ['29-Oct-2027', 'Diwali Laxmi Pujan*', 'Closed', 'Closed'],
+  ['30-Oct-2027', 'Diwali-Balipratipada', 'Closed', 'Closed'],
+  ['14-Nov-2027', 'Prakash Gurpurb Sri Guru Nanak Dev', 'Closed', 'Closed'],
+  ['25-Dec-2027', 'Christmas', 'Closed', 'Closed'],
+];
+
 const rows = (list: Row[]) =>
   list.map(([tradingDate, description]) => ({ tradingDate, description }));
 
 /** The bundled list, in NSE's own shape, read by the same parser. */
 export const CURATED_HOLIDAY_MASTER = {
-  CM: rows([...EQUITY_2025, ...EQUITY_2026]),
-  FO: rows([...EQUITY_2025, ...EQUITY_2026]),
-  CD: rows(CURRENCY_2026),
-  COM: COMMODITY_2026.map(([tradingDate, description, morning, evening]) => ({
-    tradingDate,
-    description,
-    morning_session: morning,
-    evening_session: evening,
-  })),
+  // NSE's equity derivatives list is the equity list, date for date.
+  CM: rows([...EQUITY_2025, ...EQUITY_2026, ...EQUITY_2027]),
+  FO: rows([...EQUITY_2025, ...EQUITY_2026, ...EQUITY_2027]),
+  CD: rows([...CURRENCY_2026, ...CURRENCY_2027]),
+  COM: [...COMMODITY_2026, ...COMMODITY_2027].map(
+    ([tradingDate, description, morning, evening]) => ({
+      tradingDate,
+      description,
+      morning_session: morning,
+      evening_session: evening,
+    }),
+  ),
 };
 
 export function curatedHolidays(): ExchangeHolidaySet {
