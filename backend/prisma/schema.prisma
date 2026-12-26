@@ -1679,6 +1679,7 @@ model NewsCategory {
   parent         NewsCategory?    @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
   children       NewsCategory[]   @relation("CategoryTree")
   articles       NewsArticle[]
+  liveBlogs      LiveBlog[]
   sources        NewsSource[]
   suggestedItems NewsSourceItem[] @relation("ItemSuggestedCategory")
 
@@ -1710,8 +1711,9 @@ model NewsAuthor {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  staff    StaffProfile? @relation(fields: [staffId], references: [id], onDelete: SetNull)
-  articles NewsArticle[]
+  staff     StaffProfile? @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  articles  NewsArticle[]
+  liveBlogs LiveBlog[]
 
   @@map("news_authors")
 }
@@ -1756,8 +1758,9 @@ model MediaAsset {
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
-  uploadedBy         StaffProfile? @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
-  featuredInArticles NewsArticle[]
+  uploadedBy          StaffProfile? @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  featuredInArticles  NewsArticle[]
+  featuredInLiveBlogs LiveBlog[]
 
   @@index([status, createdAt])
   // A picture a news source sends again reuses its asset.
@@ -1876,6 +1879,7 @@ model NewsArticle {
   pushCampaigns NotificationCampaign[]
   socialPosts   SocialPost[]
   indexStatus   NewsIndexStatus?
+  liveUpdates   LiveBlogUpdate[]
 
   /// Full-text search document. A STORED generated column (headline weight A,
   /// standfirst + summary B, body text C) that Postgres keeps up to date; the
@@ -2094,12 +2098,139 @@ model NewsAlertPreference {
   @@map("news_alert_preferences")
 }
 
+// ─── Newsroom: live blogs ───────────────────────────────────────────────────
+//
+// A running page of short updates on one subject (gold and silver today, the
+// markets this week...), made in the portal's Live blogs desk. Its address
+// stays fixed while editors change the headline and key points as the story
+// moves; it ends by itself at its coverage end, or by hand, and stays public
+// as a record. Stories join one only when an editor ticks "Add to live blog"
+// on the story, which is offered only while a live blog on its subject runs.
+
+enum LiveBlogStatus {
+  /// Being set up: only the newsroom sees it.
+  DRAFT
+  /// Published to start at `startsAt` (the worker's sweep starts it).
+  SCHEDULED
+  /// Public, taking updates until `endsAt`.
+  LIVE
+  /// Coverage over: still public, no more updates.
+  ENDED
+}
+
+enum LiveUpdateKind {
+  /// Written in the live desk.
+  POST
+  /// A published story added to the blog; readers get its card.
+  STORY
+}
+
+model LiveBlog {
+  id               String         @id @default(uuid()) @db.Uuid
+  /// Fixed once it has gone live, whatever happens to the headline.
+  slug             String         @unique
+  title            String
+  /// The standfirst, and the description for search engines and sharing.
+  summary          String         @default("") @db.Text
+  /// The key points at the top: plain strings, in the editors' order.
+  keyPoints        Json           @default("[]")
+  status           LiveBlogStatus @default(DRAFT)
+  /// Coverage: from when (and, scheduled, when it goes live) and until when.
+  /// Past `endsAt` the worker's sweep ends it.
+  startsAt         DateTime?
+  endsAt           DateTime?
+  /// First went live; ended (by its end time or by hand).
+  publishedAt      DateTime?
+  endedAt          DateTime?
+  /// Newest public update (a post, or a story it shows): dateModified.
+  lastUpdateAt     DateTime?
+  /// Goes up with every change readers can see, so pages and the app can
+  /// ask cheaply whether to load it again.
+  revision         Int            @default(0)
+  categoryId       String?        @db.Uuid
+  authorId         String?        @db.Uuid
+  featuredImageId  String?        @db.Uuid
+  featuredImageAlt String?
+  /// Which stories may be added besides its category's (and subcategories'):
+  /// { categoryIds: uuid[], tagIds: uuid[] }.
+  topics           Json           @default("{}")
+  /// Shown in the "Live now" strip on the news homepage and in the app.
+  isFeatured       Boolean        @default(false)
+  /// "Send a notification when it goes live": one LIVE_BLOG push to app
+  /// readers with breaking alerts on.
+  notifyOnLive     Boolean        @default(false)
+  /// { title, description, noIndex }
+  seo              Json           @default("{}")
+  /// Words written in it (summary, key points, posts): the website offers it
+  /// to search engines and advertisers only from MIN_INDEXABLE_WORDS.
+  wordCount        Int            @default(0)
+  /// Staff profile ids (UUIDs), like every portal table.
+  createdById      String?        @db.Uuid
+  updatedById      String?        @db.Uuid
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  category      NewsCategory?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  author        NewsAuthor?            @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  featuredImage MediaAsset?            @relation(fields: [featuredImageId], references: [id], onDelete: SetNull)
+  updates       LiveBlogUpdate[]
+  pushCampaigns NotificationCampaign[]
+
+  @@index([status, lastUpdateAt(sort: Desc)])
+  @@index([status, startsAt])
+  @@index([status, endsAt])
+  @@index([categoryId, status])
+  @@map("live_blogs")
+}
+
+/// One update in a live blog: a post written in the desk, or a story added
+/// to it (shown only while the story itself is published).
+model LiveBlogUpdate {
+  id          String         @id @default(uuid()) @db.Uuid
+  liveBlogId  String         @db.Uuid
+  kind        LiveUpdateKind @default(POST)
+  /// The bold line above a post (optional).
+  title       String?
+  /// Rich text (TipTap/ProseMirror JSON) on the stories' allowlist.
+  content     Json           @default("{}")
+  contentHtml String         @default("") @db.Text
+  contentText String         @default("") @db.Text
+  /// STORY updates: the story.
+  articleId   String?        @db.Uuid
+  /// Kept above the timeline, newest first.
+  isPinned    Boolean        @default(false)
+  /// When readers see it posted: for a story, when it was added or, if it
+  /// wasn't out yet, when it went live. Null for a story not yet published.
+  publishedAt DateTime?
+  /// Instruments its market widgets quote, saved widgets' included, as
+  /// "EX:SYMBOL" (the public quote allowlist reads these).
+  symbols     String[]       @default([])
+  /// Saved widgets it embeds.
+  widgetIds   String[]       @default([]) @db.Uuid
+  createdById String?        @db.Uuid
+  updatedById String?        @db.Uuid
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  liveBlog LiveBlog     @relation(fields: [liveBlogId], references: [id], onDelete: Cascade)
+  article  NewsArticle? @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@unique([liveBlogId, articleId])
+  @@index([liveBlogId, isPinned, publishedAt(sort: Desc)])
+  @@index([articleId])
+  @@index([symbols], type: Gin)
+  @@map("live_blog_updates")
+}
+
 enum NotificationCampaignKind {
   BREAKING
   FOLLOWED_STOCKS
   /// An editor chose to notify readers about a story that isn't breaking
   /// (same readers as BREAKING: breaking alerts on).
   EDITORS_PICK
+  /// A live blog going live, or a key update in it (same readers as
+  /// BREAKING). `liveBlogId` instead of `articleId`.
+  LIVE_BLOG
 }
 
 enum NotificationCampaignStatus {
@@ -2121,6 +2252,8 @@ model NotificationCampaign {
   status      NotificationCampaignStatus @default(QUEUED)
   dedupeKey   String?                    @unique
   articleId   String?                    @db.Uuid
+  /// LIVE_BLOG campaigns: the live blog it opens.
+  liveBlogId  String?                    @db.Uuid
   title       String
   body        String
   /// Who it is for, e.g. { stocks: ["NSE:INFY"] } for followed-stock pushes.
@@ -2138,10 +2271,12 @@ model NotificationCampaign {
   createdAt   DateTime                   @default(now())
   updatedAt   DateTime                   @updatedAt
 
-  article NewsArticle? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+  article  NewsArticle? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+  liveBlog LiveBlog?    @relation(fields: [liveBlogId], references: [id], onDelete: SetNull)
 
   @@index([status, scheduledAt])
   @@index([articleId])
+  @@index([liveBlogId])
   @@index([createdAt(sort: Desc)])
   @@map("notification_campaigns")
 }

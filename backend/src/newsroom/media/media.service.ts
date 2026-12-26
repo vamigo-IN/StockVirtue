@@ -558,7 +558,7 @@ export class MediaService {
     const uses = await this.usageCount(id);
     if (uses > 0) {
       throw new ConflictException(
-        `This image is used in ${uses} article${uses === 1 ? '' : 's'}. Remove it from ${uses === 1 ? 'that article' : 'them'} first.`,
+        `This image is used in ${uses} ${uses === 1 ? 'story or live blog' : 'stories or live blogs'}. Remove it from ${uses === 1 ? 'there' : 'them'} first.`,
       );
     }
     await this.prisma.$transaction(async (tx) => {
@@ -618,10 +618,15 @@ export class MediaService {
   /** Articles that show this image (featured, social preview or in the body). */
   private async usageCount(id: string): Promise<number> {
     const rows = await this.prisma.$queryRaw<{ n: bigint }[]>`
-      SELECT count(*)::bigint AS n FROM news_articles
-      WHERE "featuredImageId" = ${id}::uuid
-         OR content::text LIKE ${`%${id}%`}
-         OR seo::text LIKE ${`%${id}%`}`;
+      SELECT (SELECT count(*) FROM news_articles
+               WHERE "featuredImageId" = ${id}::uuid
+                  OR content::text LIKE ${`%${id}%`}
+                  OR seo::text LIKE ${`%${id}%`})
+           -- Live blogs' pictures and the pictures in their updates.
+           + (SELECT count(*) FROM live_blogs
+               WHERE "featuredImageId" = ${id}::uuid)
+           + (SELECT count(*) FROM live_blog_updates
+               WHERE content::text LIKE ${`%${id}%`}) AS n`;
     return Number(rows[0]?.n ?? 0);
   }
 

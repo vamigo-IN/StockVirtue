@@ -24,6 +24,7 @@ import {
   Menu,
   Newspaper,
   PanelsTopLeft,
+  Radio,
   Rss,
   ScrollText,
   Share2,
@@ -104,6 +105,12 @@ const NAV: { title?: string; items: NavItem[] }[] = [
         label: 'Articles',
         icon: FileText,
         permission: 'news.read',
+      },
+      {
+        href: '/admin/live',
+        label: 'Live blogs',
+        icon: Radio,
+        permission: ['live.update', 'live.manage'],
       },
       {
         href: '/admin/review',

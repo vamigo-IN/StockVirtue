@@ -12,6 +12,8 @@ import '../../data/models/report_card.dart';
 import '../../data/models/tournament.dart';
 import '../academy/bonus_quiz_models.dart';
 import '../academy/screens/bonus_quiz_screen.dart';
+import '../news/live/live_blog_screen.dart';
+import '../news/live/live_models.dart' show liveBlogKind;
 import '../quiz/screens/quiz_screen.dart';
 import '../report_card/screens/report_card_screen.dart';
 import '../symbol/corporate_actions.dart';
@@ -23,6 +25,17 @@ import 'trade_summary.dart';
 /// The screen a notification opens, or null when it opens none. [kind] is
 /// the server's, [data] what it carries (a push has every value as a string).
 Widget? notificationTarget(String? kind, Map<String, dynamic>? data) {
+  // A live blog's notification opens the live blog.
+  if (kind == liveBlogKind) {
+    final slug = data?['slug'];
+    final campaign = data?['campaignId'];
+    if (slug is String && slug.isNotEmpty) {
+      return LiveBlogScreen(
+        slug: slug,
+        campaignId: campaign is String && campaign.isNotEmpty ? campaign : null,
+      );
+    }
+  }
   if (kind == tradeSummaryKind) {
     final note = TradeSummaryNote.tryParse(data);
     if (note != null) return TradeSummaryScreen(note: note);

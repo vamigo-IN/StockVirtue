@@ -50,6 +50,7 @@ export const RESERVED_ARTICLE_SLUGS: ReadonlySet<string> = new Set([
   'home',
   'ipo',
   'latest',
+  'live',
   'markets',
   'me',
   'page',

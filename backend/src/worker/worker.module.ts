@@ -32,6 +32,9 @@ import { StockMatcherService } from '../ingestion/stock-matcher.service';
 import { MailModule } from '../mail/mail.module';
 import { CompanyDirectoryService } from '../market/company-directory.service';
 import { HolidaysService } from '../market/holidays.service';
+import { LiveCache } from '../newsroom/live/live-cache';
+import { LiveBlogLinks } from '../newsroom/live/live-links';
+import { LiveBlogSweep } from '../newsroom/live/live-sweep';
 import { MediaService } from '../newsroom/media/media.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AccountErasureService } from '../privacy/account-erasure.service';
@@ -153,6 +156,9 @@ import {
     IndexNowService,
     NewsCache,
     SiteRevalidator,
+    LiveCache,
+    LiveBlogLinks,
+    LiveBlogSweep,
     PublishingProcessor,
     PublishingScheduler,
     // News ingestion

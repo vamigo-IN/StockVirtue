@@ -7,6 +7,7 @@ import { sectionRenders } from '@/components/news/front/chooser';
 import { NewsFront } from '@/components/news/front/FrontSection';
 import s from '@/components/news/front/front.module.css';
 import { Nameplate, newestPublishedAt } from '@/components/news/front/Nameplate';
+import { LiveNowStrip } from '@/components/news/live/LiveNowStrip';
 import { Container } from '@/components/public/Container';
 import { playStoreUrl, siteShareImage } from '@/lib/metadata';
 import { getSettings } from '@/lib/settings';
@@ -87,6 +88,7 @@ export default async function NewsHome() {
   return (
     <div className={s.front}>
       <Nameplate newest={newestPublishedAt(sections)} />
+      <LiveNowStrip />
       {!hasStories ? (
         <Container className={s.band}>
           <EmptyState title="The newsroom is getting ready">

@@ -101,7 +101,8 @@ export function StoryRail({
   );
 }
 
-function renderModule(
+/** The category module itself (also beside live blogs, by their category). */
+export function renderModule(
   kind: CategoryModule,
   snapshot: Snapshot | null,
   ipos: IpoBoard | null,

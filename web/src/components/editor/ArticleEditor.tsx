@@ -417,6 +417,8 @@ export function ArticleEditor({
   editable,
   onChange,
   onReady,
+  compact = false,
+  label = 'Story text',
 }: {
   articleId: string;
   initialContent: Record<string, unknown>;
@@ -424,6 +426,10 @@ export function ArticleEditor({
   onChange: (doc: Record<string, unknown>) => void;
   /** The TipTap editor once it exists (null when it goes), for tools beside it. */
   onReady?: (editor: Editor | null) => void;
+  /** A shorter writing area and no reading time (a live blog update). */
+  compact?: boolean;
+  /** The writing area's name for screen readers. */
+  label?: string;
 }) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -439,9 +445,11 @@ export function ArticleEditor({
         : undefined,
     editorProps: {
       attributes: {
-        class:
-          'sv-prose prose prose-neutral dark:prose-invert max-w-none min-h-[45vh] focus:outline-none',
-        'aria-label': 'Story text',
+        class: cn(
+          'sv-prose prose prose-neutral dark:prose-invert max-w-none focus:outline-none',
+          compact ? 'min-h-[180px]' : 'min-h-[45vh]',
+        ),
+        'aria-label': label,
       },
     },
     onUpdate: ({ editor: e }) =>
@@ -475,18 +483,25 @@ export function ArticleEditor({
 
   if (!editor) {
     return (
-      <div className="min-h-[50vh] animate-pulse rounded-xl border bg-card" />
+      <div
+        className={cn(
+          'animate-pulse rounded-xl border bg-card',
+          compact ? 'min-h-[260px]' : 'min-h-[50vh]',
+        )}
+      />
     );
   }
   return (
     <div className="rounded-xl border bg-card">
       <Toolbar editor={editor} disabled={!editable} articleId={articleId} />
-      <div className="px-5 py-5 sm:px-8 sm:py-7">
+      <div className={compact ? 'px-4 py-4 sm:px-5' : 'px-5 py-5 sm:px-8 sm:py-7'}>
         <EditorContent editor={editor} />
       </div>
       <div className="flex justify-end border-t px-4 py-2 text-xs text-muted-foreground tabular-nums">
-        {(words ?? 0).toLocaleString('en-IN')} words · about{' '}
-        {Math.max(1, Math.round((words ?? 0) / 200))} min read
+        {(words ?? 0).toLocaleString('en-IN')} words
+        {compact
+          ? null
+          : ` · about ${Math.max(1, Math.round((words ?? 0) / 200))} min read`}
       </div>
     </div>
   );

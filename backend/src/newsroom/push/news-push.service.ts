@@ -14,6 +14,7 @@ import { NoticeGateService } from '../../privacy/notice-gate.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { StorageService } from '../../storage/storage.service';
+import { LIVE_PUSH_WINDOW_MS, LIVE_START_TITLE } from '../live/live-rules';
 import { istDay, listedWhere } from '../public/public-articles';
 import { FOLLOW_EXCHANGES } from '../readers/news-alerts.service';
 import {
@@ -132,7 +133,7 @@ export class NewsPushService {
   /** One pass: tidy up, plan new campaigns, send what's due. */
   async sweep(now = new Date()) {
     await this.resumeStuck(now);
-    const planned = await this.plan(now);
+    const planned = (await this.plan(now)) + (await this.planLive(now));
     const due = await this.prisma.notificationCampaign.findMany({
       where: {
         status: Status.QUEUED,
@@ -268,6 +269,54 @@ export class NewsPushService {
   }
 
   /**
+   * Live blogs that went live with "Send a notification when it goes live"
+   * on get their one start notification (LIVE_BLOG), unless an editor
+   * already sent one by hand. Same readers as breaking news.
+   */
+  async planLive(now = new Date()): Promise<number> {
+    const blogs = await this.prisma.liveBlog.findMany({
+      where: {
+        status: 'LIVE',
+        notifyOnLive: true,
+        publishedAt: {
+          lte: new Date(now.getTime() - GRACE_MS),
+          gte: new Date(now.getTime() - LIVE_PUSH_WINDOW_MS),
+        },
+        OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+        pushCampaigns: { none: {} },
+      },
+      select: { id: true, title: true },
+      take: 20,
+    });
+    let created = 0;
+    for (const b of blogs) {
+      const ok = await this.create({
+        kind: Kind.LIVE_BLOG,
+        dedupeKey: `live:${b.id}:start`,
+        liveBlogId: b.id,
+        scheduledAt: now,
+        title: LIVE_START_TITLE,
+        body: b.title,
+        audience: { alerts: 'breaking' },
+      });
+      if (!ok) continue;
+      created++;
+      await this.audit.recordSafely({
+        actor: null,
+        action: 'news.live.notify',
+        entityType: 'LiveBlog',
+        entityId: b.id,
+        meta: {
+          title: b.title,
+          when: 'on go-live',
+          audience: 'App readers with breaking alerts on',
+        },
+      });
+    }
+    return created;
+  }
+
+  /**
    * Sends one queued campaign. Safe to call twice: only one call claims it.
    * Resumes where an interrupted attempt left off (readers already sent it
    * are skipped), and checks the story again before every batch.
@@ -282,6 +331,7 @@ export class NewsPushService {
       where: { id },
       include: { article: { select: STORY_SELECT } },
     });
+    if (c.kind === Kind.LIVE_BLOG) return this.deliverLive(c);
     // Only while it is still ours: a stuck-send sweep may have moved it.
     const finish = (
       status: NotificationCampaignStatus,
@@ -579,13 +629,33 @@ export class NewsPushService {
       const title = titleOf.get(t.userId) ?? 'StockVirtue news';
       byTitle.set(title, [...(byTitle.get(title) ?? []), t.token]);
     }
+    return this.multicast(byTitle, owner, (chunk, title) =>
+      this.message(chunk, title, body, story, campaignId, image),
+    );
+  }
+
+  /**
+   * Sends each title's devices their message, TOKENS_PER_SEND at a time:
+   * counts what got through, drops tokens FCM no longer knows, and stops
+   * early when FCM itself is down.
+   */
+  private async multicast(
+    byTitle: Map<string, string[]>,
+    owner: Map<string, string>,
+    build: (tokens: string[], title: string) => MulticastMessage,
+  ): Promise<SendResult> {
+    const out: SendResult = {
+      delivered: 0,
+      failed: 0,
+      reached: new Set(),
+      errors: [],
+      outage: null,
+    };
     const messaging = this.firebase.messaging();
     for (const [title, all] of byTitle) {
       for (let i = 0; i < all.length; i += TOKENS_PER_SEND) {
         const chunk = all.slice(i, i + TOKENS_PER_SEND);
-        const res = await messaging.sendEachForMulticast(
-          this.message(chunk, title, body, story, campaignId, image),
-        );
+        const res = await messaging.sendEachForMulticast(build(chunk, title));
         out.delivered += res.successCount;
         out.failed += res.failureCount;
         const dead: string[] = [];
@@ -651,6 +721,210 @@ export class NewsPushService {
         ...(image ? { fcmOptions: { imageUrl: image } } : {}),
       },
     };
+  }
+
+  // ── Live blogs ──────────────────────────────────────────────────────
+
+  /**
+   * Sends a live blog's notification (LIVE_BLOG) to the breaking-news
+   * readers, with the same daily limit and retry rules as stories. Each
+   * campaign is its own "story" for repeats (a reader can get the start
+   * notification and, later, one about a key update). Stops if the live
+   * blog ends or comes down mid-send; drops it if it waited too long.
+   */
+  private async deliverLive(
+    c: Prisma.NotificationCampaignGetPayload<object>,
+  ): Promise<void> {
+    const id = c.id;
+    const finish = (
+      status: NotificationCampaignStatus,
+      data: Prisma.NotificationCampaignUpdateManyMutationInput = {},
+    ) =>
+      this.prisma.notificationCampaign.updateMany({
+        where: { id, status: Status.SENDING },
+        data: { status, ...data },
+      });
+    const blogNow = () =>
+      c.liveBlogId
+        ? this.prisma.liveBlog.findUnique({
+            where: { id: c.liveBlogId },
+            select: {
+              id: true,
+              slug: true,
+              status: true,
+              endsAt: true,
+              featuredImage: true,
+            },
+          })
+        : Promise.resolve(null);
+    const stopped = (b: Awaited<ReturnType<typeof blogNow>>) =>
+      !b
+        ? 'The live blog was deleted.'
+        : b.status !== 'LIVE' || (b.endsAt && b.endsAt.getTime() <= Date.now())
+          ? 'The live blog is no longer running.'
+          : null;
+
+    const first = await blogNow();
+    const why =
+      stopped(first) ??
+      (Date.now() - c.createdAt.getTime() > LIVE_PUSH_WINDOW_MS
+        ? 'The notification waited too long to go out.'
+        : null);
+    if (why || !first) {
+      await finish(Status.SKIPPED, {
+        note: why ?? 'The live blog was deleted.',
+      });
+      return;
+    }
+    if (!this.firebase.configured) {
+      await finish(Status.SKIPPED, {
+        note: 'Push isn’t set up on this server (FCM_PROJECT_ID, FCM_SERVICE_ACCOUNT).',
+      });
+      return;
+    }
+    const image = this.pushImage(first.featuredImage);
+    const sentKey = `live:${id}`;
+    let { recipients, delivered, failed } = c;
+    const errors: string[] = [];
+    let cursor = '';
+    try {
+      for (;;) {
+        const halt = stopped(await blogNow());
+        if (halt) {
+          await finish(recipients ? Status.SENT : Status.SKIPPED, {
+            recipients,
+            delivered,
+            failed,
+            ...(recipients ? { sentAt: new Date() } : {}),
+            note: recipients
+              ? `Stopped after ${recipients} reader(s). ${halt}`
+              : halt,
+          });
+          return;
+        }
+        const batch = await this.breakingReaders(cursor);
+        if (!batch.length) break;
+        cursor = batch[batch.length - 1].userId;
+        const admitted = await this.admit(
+          sentKey,
+          batch.map((r) => r.userId),
+        );
+        const readers = batch.filter((r) => admitted.has(r.userId));
+        let sent: SendResult;
+        try {
+          sent = await this.sendLive(c, first.slug, image, readers);
+        } catch (err) {
+          sent = {
+            delivered: 0,
+            failed: 0,
+            reached: new Set(),
+            errors: [],
+            outage: (err as { code?: string }).code ?? (err as Error).message,
+          };
+        }
+        await this.release(
+          sentKey,
+          readers.map((r) => r.userId).filter((u) => !sent.reached.has(u)),
+        );
+        recipients += sent.reached.size;
+        delivered += sent.delivered;
+        failed += sent.failed;
+        errors.push(...sent.errors);
+        await this.prisma.notificationCampaign.updateMany({
+          where: { id, status: Status.SENDING },
+          data: { recipients, delivered, failed },
+        });
+        if (sent.outage) {
+          const at = new Date(Date.now() + RETRY_AFTER_MS);
+          await finish(Status.QUEUED, {
+            scheduledAt: at,
+            note: `FCM was unavailable (${sent.outage.slice(0, 120)}); trying the rest again at ${at.toISOString()}.`,
+          });
+          return;
+        }
+        if (batch.length < USERS_PER_BATCH) break;
+      }
+    } catch (err) {
+      this.logger.warn(`Live push ${id} failed: ${(err as Error).message}`);
+      await finish(Status.FAILED, {
+        recipients,
+        delivered,
+        failed,
+        note: (err as Error).message.slice(0, 500),
+      });
+      return;
+    }
+    const refusedAll = delivered === 0 && failed > 0 && errors.length > 0;
+    await finish(refusedAll ? Status.FAILED : Status.SENT, {
+      recipients,
+      delivered,
+      failed,
+      sentAt: new Date(),
+      note: refusedAll
+        ? `FCM refused every message (${mostCommon(errors)}).`
+        : recipients
+          ? null
+          : 'No readers to send it to.',
+    });
+    this.logger.log(
+      `Live push ${id} reached ${recipients} reader(s), ${delivered} device(s)`,
+    );
+  }
+
+  private async sendLive(
+    c: { id: string; title: string; body: string; liveBlogId: string | null },
+    slug: string,
+    image: string | undefined,
+    readers: Recipient[],
+  ): Promise<SendResult> {
+    if (!readers.length) {
+      return {
+        delivered: 0,
+        failed: 0,
+        reached: new Set(),
+        errors: [],
+        outage: null,
+      };
+    }
+    const tokens = await this.prisma.deviceToken.findMany({
+      where: { userId: { in: readers.map((r) => r.userId) } },
+      select: { userId: true, token: true },
+    });
+    const owner = new Map(tokens.map((t) => [t.token, t.userId]));
+    return this.multicast(
+      new Map([[c.title, tokens.map((t) => t.token)]]),
+      owner,
+      (chunk, title) => ({
+        tokens: chunk,
+        notification: {
+          title,
+          body: c.body,
+          ...(image ? { imageUrl: image } : {}),
+        },
+        // The app opens the live blog from these (FCM data values are
+        // strings). No `type: 'news'`: older apps would look for a story.
+        data: {
+          kind: 'live_blog',
+          slug,
+          liveBlogId: c.liveBlogId ?? '',
+          campaignId: c.id,
+        },
+        android: {
+          priority: 'high',
+          notification: {
+            channelId: NEWS_CHANNEL_ID,
+            // A newer notification about the same live blog replaces it.
+            tag: `live-${c.liveBlogId ?? c.id}`,
+            icon: 'ic_stat_notify',
+            color: '#22D38A',
+          },
+        },
+        apns: {
+          payload: { aps: { sound: 'default', threadId: 'news' } },
+          ...(image ? { fcmOptions: { imageUrl: image } } : {}),
+        },
+      }),
+    );
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────

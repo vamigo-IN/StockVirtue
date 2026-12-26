@@ -15,6 +15,7 @@ export function can(
 /** Section names for the permission groups in the API's catalogue. */
 export const PERMISSION_GROUPS: Record<string, string> = {
   news: 'Articles',
+  live: 'Live blogs',
   taxonomy: 'Categories & tags',
   media: 'Media',
   widgets: 'Market widgets',

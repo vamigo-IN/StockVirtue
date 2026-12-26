@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { CAP_LISTS } from '../market/cap-segments';
 import { constituentsFor } from '../market/index-constituents';
+import {
+  PUBLIC_STATUSES,
+  publicUpdateWhere,
+} from '../newsroom/live/live-rules';
 import { listedWhere } from '../newsroom/public/public-articles';
 import { PrismaService } from '../prisma/prisma.service';
 import { MarketClock } from './market-clock';
@@ -34,7 +39,8 @@ export const TRACKED_STOCK_REFS: ReadonlySet<string> = new Set([
  * Which listed stocks the PUBLIC market API may quote: the curated list, the
  * stocks the website lists by name (TRACKED_STOCK_REFS), plus stocks that
  * published stories reference (related stocks, or widgets in the story or in
- * a saved widget it embeds). Editors' previews use the staff API instead.
+ * a saved widget it embeds), and stocks the widgets in published live blogs'
+ * updates quote. Editors' previews use the staff API instead.
  * This keeps the public API from becoming a free price feed for the whole
  * exchange.
  */
@@ -83,32 +89,69 @@ export class QuoteAllowlistService {
       return { exchange, symbol };
     });
     const listed = listedWhere();
-    const [curated, stocks, inline, saved] = await Promise.all([
-      this.prisma.marketInstrument.findMany({
-        where: { isEnabled: true, OR: pairs },
-        select: { exchange: true, symbol: true },
-      }),
-      this.prisma.newsArticleStock.findMany({
-        where: { OR: pairs, article: listed },
-        select: { exchange: true, symbol: true },
-      }),
-      this.prisma.newsWidgetInstance.findMany({
-        where: { symbols: { hasSome: refs }, article: listed },
-        select: { symbols: true },
-      }),
-      this.prisma.marketWidget.findMany({
-        where: {
-          symbols: { hasSome: refs },
-          instances: { some: { article: listed } },
-        },
-        select: { symbols: true },
-      }),
-    ]);
+    const liveUpdate: Prisma.LiveBlogUpdateWhereInput = {
+      AND: [
+        publicUpdateWhere(),
+        { liveBlog: { status: { in: PUBLIC_STATUSES } } },
+      ],
+    };
+    const [curated, stocks, inline, saved, liveInline, liveSaved] =
+      await Promise.all([
+        this.prisma.marketInstrument.findMany({
+          where: { isEnabled: true, OR: pairs },
+          select: { exchange: true, symbol: true },
+        }),
+        this.prisma.newsArticleStock.findMany({
+          where: { OR: pairs, article: listed },
+          select: { exchange: true, symbol: true },
+        }),
+        this.prisma.newsWidgetInstance.findMany({
+          where: { symbols: { hasSome: refs }, article: listed },
+          select: { symbols: true },
+        }),
+        this.prisma.marketWidget.findMany({
+          where: {
+            symbols: { hasSome: refs },
+            instances: { some: { article: listed } },
+          },
+          select: { symbols: true },
+        }),
+        // Live blog posts keep the instruments their widgets quote, saved
+        // widgets' included, as they were when posted…
+        this.prisma.liveBlogUpdate.findMany({
+          where: { AND: [{ symbols: { hasSome: refs } }, liveUpdate] },
+          select: { symbols: true },
+          take: 200,
+        }),
+        // …and the saved widgets they embed, for a saved widget changed since.
+        this.liveSavedWidgets(refs, liveUpdate),
+      ]);
     const found = new Set<string>();
     for (const r of [...curated, ...stocks])
       found.add(`${r.exchange}:${r.symbol}`);
-    for (const r of [...inline, ...saved])
+    for (const r of [...inline, ...saved, ...liveInline, ...liveSaved])
       r.symbols.forEach((s) => found.add(s));
     return found;
+  }
+
+  private async liveSavedWidgets(
+    refs: string[],
+    liveUpdate: Prisma.LiveBlogUpdateWhereInput,
+  ): Promise<{ symbols: string[] }[]> {
+    const widgets = await this.prisma.marketWidget.findMany({
+      where: { symbols: { hasSome: refs } },
+      select: { id: true, symbols: true },
+      take: 200,
+    });
+    if (!widgets.length) return [];
+    const used = await this.prisma.liveBlogUpdate.findMany({
+      where: {
+        AND: [{ widgetIds: { hasSome: widgets.map((w) => w.id) } }, liveUpdate],
+      },
+      select: { widgetIds: true },
+      take: 200,
+    });
+    const ids = new Set(used.flatMap((u) => u.widgetIds));
+    return widgets.filter((w) => ids.has(w.id));
   }
 }

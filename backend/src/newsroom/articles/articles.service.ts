@@ -1002,9 +1002,10 @@ export class ArticlesService {
 
   /**
    * Validates a body against the allowlist, resolves its images and related
-   * articles, and renders the reader HTML.
+   * articles, and renders the reader HTML. The live blog desk renders its
+   * updates with it too, so they take exactly what stories take.
    */
-  private async renderContent(raw: unknown) {
+  async renderContent(raw: unknown) {
     let normalized: ReturnType<typeof normalizeDoc>;
     try {
       normalized = normalizeDoc(raw);

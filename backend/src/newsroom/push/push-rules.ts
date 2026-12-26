@@ -30,6 +30,8 @@ export const PUSH_WINDOW_MS: Record<NotificationCampaignKind, number> = {
   [Kind.BREAKING]: BREAKING_WINDOW_MS,
   [Kind.FOLLOWED_STOCKS]: STOCKS_WINDOW_MS,
   [Kind.EDITORS_PICK]: EDITORS_PICK_WINDOW_MS,
+  // Counted from when the live blog's notification was queued.
+  [Kind.LIVE_BLOG]: 2 * 3600_000,
 };
 
 /// The first line of an editor's notification; the headline is the second.

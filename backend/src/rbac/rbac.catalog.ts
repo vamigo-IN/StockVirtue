@@ -39,6 +39,18 @@ export const PERMISSIONS = [
   { key: 'news.comment', description: 'Leave editorial comments' },
   { key: 'taxonomy.manage', description: 'Manage categories and tags' },
 
+  // Live blogs
+  {
+    key: 'live.manage',
+    description:
+      'Create, edit, start, end and delete live blogs (Featured and notifications also need news.feature)',
+  },
+  {
+    key: 'live.update',
+    description:
+      'Post, edit and remove updates in live blogs, and add stories to them',
+  },
+
   // Media and widgets
   { key: 'media.upload', description: 'Upload images and files' },
   { key: 'media.manage', description: "Edit or delete anyone's media" },
@@ -183,6 +195,8 @@ const EDITING: PermissionKey[] = [
   'analytics.read',
   'seo.read',
   'social.share',
+  'live.manage',
+  'live.update',
 ];
 
 /** Permissions only a Super Admin holds by default. */
@@ -274,6 +288,8 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
       'widgets.create',
       'widgets.update',
       'ai.use',
+      // Posts the updates in live blogs during market hours.
+      'live.update',
     ],
   },
   {

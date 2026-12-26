@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { MediaAsset, Prisma } from '@prisma/client';
+import { commoditySpec } from '../../common/contract-specs';
 import { enforceRateLimit } from '../../common/rate-limit';
 import { CompanyDirectoryService } from '../../market/company-directory.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -109,6 +110,31 @@ export function publicSources(raw: Prisma.JsonValue) {
 const MAIN_NEWS: Prisma.NewsArticleWhereInput = {
   OR: [{ categoryId: null }, { category: { keepSeparate: false } }],
 };
+
+/**
+ * The news categories an MCX commodity's screen shows, by commodity group:
+ * the group's own category first, then exchange news (MCX). Commodities in
+ * no group (base metals, farm goods) show Commodity Market, which takes in
+ * its subcategories, as does every group whose own category isn't active.
+ */
+const COMMODITY_TOPICS: { test: RegExp; slugs: string[] }[] = [
+  { test: /^(GOLD|SILVER)/, slugs: ['gold-and-silver', 'mcx'] },
+  {
+    test: /^(CRUDE|NATURALGAS|NATGAS|ELEC)/,
+    slugs: ['crude-oil-and-energy', 'mcx'],
+  },
+];
+const COMMODITY_PARENT = 'commodity-market';
+
+/**
+ * The MCX commodity a symbol names, or null. The app asks for a commodity's
+ * stories by its name ("GOLD") or by a contract ("GOLDM05FEB27FUT"); no
+ * story is tagged with either.
+ */
+export function mcxUnderlying(symbol: string): string | null {
+  const name = /^[A-Z]+/.exec(symbol.toUpperCase())?.[0] ?? '';
+  return commoditySpec('MCX', name) ? name : null;
+}
 
 /// Who a story is shaped for: the website (HTML blocks) or the app's native reader.
 export type ArticleFormat = 'web' | 'app';
@@ -360,6 +386,10 @@ export class PublicNewsService {
    * and the app, which asks for the stories of every symbol it opens
    * (indices and contracts too), simply falls back to headlines. As an
    * answer it's also cached like any other, where the 404 never was.
+   *
+   * An MCX commodity ("GOLD", or a contract on it) gets its categories'
+   * stories instead (commodityStories), so its screen in the app, any
+   * version, shows Gold & Silver or MCX news.
    */
   stock(symbolRaw: string, exchange: 'NSE' | 'BSE', page = 1, limit?: number) {
     const symbol = symbolRaw.trim().toUpperCase();
@@ -381,6 +411,15 @@ export class PublicNewsService {
           }),
         ]);
         const name = this.directory.nameFor(symbol);
+        if (total === 0 && name === null) {
+          const commodity = await this.commodityStories(
+            symbol,
+            exchange,
+            page,
+            size,
+          );
+          if (commodity) return commodity;
+        }
         return {
           stock: { symbol, exchange, name },
           ...pageOf(
@@ -392,6 +431,82 @@ export class PublicNewsService {
         };
       },
     );
+  }
+
+  /**
+   * An MCX commodity's stories, from the categories that cover it
+   * (COMMODITY_TOPICS), newest first; null for any other symbol, or when
+   * none of those categories is active. `topic` names them for the app and
+   * tells the website this is no stock page (its category pages list these
+   * stories already).
+   */
+  private async commodityStories(
+    symbol: string,
+    exchange: 'NSE' | 'BSE',
+    page: number,
+    size: number,
+  ) {
+    const underlying = mcxUnderlying(symbol);
+    if (!underlying) return null;
+    const slugs = COMMODITY_TOPICS.find((t) => t.test.test(underlying))
+      ?.slugs ?? [COMMODITY_PARENT];
+    let categories = await this.activeCategories(slugs);
+    if (
+      slugs[0] !== COMMODITY_PARENT &&
+      !categories.some((c) => c.slug === slugs[0])
+    ) {
+      categories = await this.activeCategories([COMMODITY_PARENT]);
+    }
+    if (categories.length === 0) return null;
+    const where = {
+      AND: [
+        listedWhere(),
+        { categoryId: { in: categories.flatMap((c) => c.ids) } },
+      ],
+    };
+    const [total, rows] = await Promise.all([
+      this.prisma.newsArticle.count({ where }),
+      this.prisma.newsArticle.findMany({
+        where,
+        orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * size,
+        take: size,
+        select: CARD_SELECT,
+      }),
+    ]);
+    return {
+      stock: { symbol, exchange, name: null },
+      topic: {
+        kind: 'commodity' as const,
+        label: commoditySpec('MCX', underlying)?.label ?? underlying,
+        categories: categories.map((c) => ({ slug: c.slug, name: c.name })),
+      },
+      ...pageOf(
+        rows.map((r) => toCard(r, this.image)),
+        page,
+        size,
+        total,
+      ),
+    };
+  }
+
+  /** Active categories by slug, in that order, each with its active subcategories' ids. */
+  private async activeCategories(slugs: string[]) {
+    const rows = await this.prisma.newsCategory.findMany({
+      where: { slug: { in: slugs }, isActive: true },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        children: { where: { isActive: true }, select: { id: true } },
+      },
+    });
+    return slugs.flatMap((slug) => {
+      const c = rows.find((r) => r.slug === slug);
+      return c
+        ? [{ slug, name: c.name, ids: [c.id, ...c.children.map((x) => x.id)] }]
+        : [];
+    });
   }
 
   /**

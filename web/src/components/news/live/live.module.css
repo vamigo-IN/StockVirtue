@@ -1,0 +1,420 @@
+/* Live blogs (/news/live): the LIVE badge, key points, the timeline of
+   updates, the "new updates" pill and the live cards. Emerald Terminal
+   tokens (styles/tokens.css); the red is the newsroom's "live" signal,
+   never used for prices. */
+
+/* ── Badge ──────────────────────────────────────────────────────────────── */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 4px;
+  padding: 3px 8px 3px 7px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: var(--sv-danger);
+  color: #fff;
+  white-space: nowrap;
+}
+.badgeEnded {
+  background: var(--sv-surface-3);
+  color: var(--sv-text-2);
+}
+.dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  flex: none;
+}
+.dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: #fff;
+  animation: livePulse 1.6s ease-out infinite;
+}
+@keyframes livePulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot::after {
+    animation: none;
+  }
+}
+
+/* ── Head ───────────────────────────────────────────────────────────────── */
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.standfirst {
+  max-width: 40em;
+}
+
+/* ── Key points ─────────────────────────────────────────────────────────── */
+.keyPoints {
+  margin-top: 28px;
+  border-radius: 8px;
+  background: var(--sv-green-050);
+  border: 1px solid var(--sv-green-100);
+  border-left: 4px solid var(--sv-green-700);
+  padding: 16px 20px 18px;
+}
+.keyPoints ul {
+  margin-top: 10px;
+  display: grid;
+  gap: 10px;
+}
+.keyPoints li {
+  position: relative;
+  padding-left: 20px;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--sv-ink);
+}
+.keyPoints li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--sv-green-700);
+}
+@media (min-width: 768px) {
+  .keyPoints li {
+    font-size: 17px;
+    line-height: 26px;
+  }
+  .keyPoints li::before {
+    top: 10px;
+  }
+}
+
+/* ── Timeline ───────────────────────────────────────────────────────────── */
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 36px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--sv-ink);
+}
+.timeline {
+  position: relative;
+  scroll-margin-top: 96px;
+}
+/* A day's heading in the timeline ("Friday 26 December 2026"): updates
+   under it show only their clock time. */
+.day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 26px;
+  color: var(--sv-text-2);
+}
+.day::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--sv-line);
+}
+.timeline > .day:first-child {
+  margin-top: 18px;
+}
+.update {
+  position: relative;
+  padding: 22px 0 22px 22px;
+  border-bottom: 1px solid var(--sv-line);
+  scroll-margin-top: 96px;
+}
+/* The rail and the dot on it at each update's time. */
+.update::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--sv-line);
+}
+.update::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 27px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sv-surface);
+  border: 2px solid var(--sv-green-700);
+}
+.pinned {
+  background: var(--sv-surface-2);
+  border-radius: 8px;
+  padding-right: 16px;
+  margin-top: 16px;
+  border-bottom: 0;
+}
+.pinned::before {
+  display: none;
+}
+.pinned::after {
+  border-color: var(--sv-danger);
+  left: 6px;
+}
+.pinned.update {
+  padding-left: 28px;
+}
+.fresh {
+  animation: freshIn 2.4s ease-out;
+}
+@keyframes freshIn {
+  0% {
+    background: var(--sv-green-050);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fresh {
+    animation: none;
+  }
+}
+.when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.time {
+  font-weight: 700;
+  color: var(--sv-ink);
+}
+.ago {
+  color: var(--sv-text-3);
+}
+.pinLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 700;
+  color: var(--sv-danger);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.updateTitle {
+  margin-top: 8px;
+}
+/* The prose and widgets of one update: tighter than a story's. */
+.updateBody :global(.sv-prose) {
+  margin-top: 10px;
+}
+.updateBody > :global([data-widget]) {
+  margin-top: 16px;
+}
+.updateFoot {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.linkBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sv-text-2);
+  border-radius: 4px;
+}
+.linkBtn:hover {
+  color: var(--sv-green-700);
+}
+.linkBtn:focus-visible {
+  outline: 2px solid var(--sv-focus);
+  outline-offset: 2px;
+}
+
+/* A story added to the live blog. */
+.story {
+  margin-top: 12px;
+  display: flex;
+  gap: 14px;
+  border: 1px solid var(--sv-line);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--sv-surface);
+  transition: border-color 0.15s;
+}
+.story:hover {
+  border-color: var(--sv-line-strong);
+}
+.storyMedia {
+  flex: none;
+  width: 96px;
+  height: 72px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--sv-surface-2);
+}
+@media (min-width: 768px) {
+  .storyMedia {
+    width: 144px;
+    height: 96px;
+  }
+}
+
+/* ── New updates pill, older updates, ended note ────────────────────────── */
+.pillTrack {
+  position: sticky;
+  top: 84px;
+  z-index: 5;
+  height: 0;
+  display: flex;
+  justify-content: center;
+}
+.pill {
+  transform: translateY(8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  background: var(--sv-ink);
+  color: #fff;
+  box-shadow: 0 6px 20px rgb(11 26 19 / 0.25);
+}
+.pill:focus-visible {
+  outline: 2px solid var(--sv-focus);
+  outline-offset: 2px;
+}
+.older {
+  margin-top: 24px;
+  width: 100%;
+  min-height: 44px;
+  border-radius: 6px;
+  border: 1px solid var(--sv-line-strong);
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--sv-ink);
+  background: var(--sv-surface);
+}
+.older:hover:not(:disabled) {
+  background: var(--sv-surface-2);
+}
+.older:disabled {
+  opacity: 0.6;
+}
+.endedNote {
+  margin-top: 24px;
+  border-radius: 8px;
+  border: 1px solid var(--sv-line);
+  border-left: 4px solid var(--sv-text-3);
+  padding: 14px 16px;
+  background: var(--sv-surface-2);
+}
+
+/* ── Live cards (the index, the "Live now" strip, the rail) ─────────────── */
+.strip {
+  margin-top: 20px;
+  border-radius: 12px;
+  background: var(--sv-surface);
+  border: 1px solid var(--sv-line);
+  padding: 16px;
+}
+@media (min-width: 768px) {
+  .strip {
+    padding: 18px 20px;
+  }
+}
+.stripHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.stripList {
+  margin-top: 14px;
+  display: grid;
+  gap: 12px;
+}
+@media (min-width: 768px) {
+  .stripList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stripList[data-count='1'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 1280px) {
+  .stripList[data-count='3'],
+  .stripList[data-count='4'] {
+    grid-template-columns: repeat(var(--count, 3), minmax(0, 1fr));
+  }
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 8px;
+  padding: 14px;
+  background: var(--sv-paper);
+  border: 1px solid var(--sv-line);
+  transition: border-color 0.15s;
+  min-width: 0;
+}
+.card:hover {
+  border-color: var(--sv-line-strong);
+}
+.cardLatest {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.indexSection {
+  margin-top: 40px;
+}
+.indexSection:first-child {
+  margin-top: 0;
+}
+.indexSection > .sectionHead {
+  margin-top: 0;
+}
+.indexList {
+  display: grid;
+  gap: 16px;
+}
+@media (min-width: 768px) {
+  .indexList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.railList {
+  display: grid;
+  gap: 10px;
+}

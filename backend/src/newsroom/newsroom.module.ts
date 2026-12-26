@@ -13,6 +13,15 @@ import { StockSearchController } from './articles/stock-search.controller';
 import { ArticleBlocksService } from './content/article-blocks.service';
 import { WidgetValidation } from './content/widget-validation.service';
 import { HomepageController } from './homepage/homepage.controller';
+import {
+  ArticleLiveBlogsController,
+  LiveBlogsController,
+} from './live/live-blogs.controller';
+import { LiveBlogsService } from './live/live-blogs.service';
+import { LiveCache } from './live/live-cache';
+import { LiveBlogLinks } from './live/live-links';
+import { PublicLiveController } from './live/public-live.controller';
+import { PublicLiveService } from './live/public-live.service';
 import { HomepageService } from './homepage/homepage.service';
 import { NewsHubsController } from './homepage/hubs.controller';
 import { NewsHubsService } from './homepage/hubs.service';
@@ -38,7 +47,8 @@ import { TaxonomyService } from './taxonomy/taxonomy.service';
  * public news API (/api/v1/news) and the homepage layout. Prisma, Audit,
  * Redis and Storage are global; StaffModule provides @StaffOnly; MarketModule
  * supplies the in-memory stock list for related stocks. Scheduled articles
- * are published by the worker (see publishing/).
+ * are published by the worker (see publishing/). Live blogs (live/) have a
+ * desk of their own and a public API under /api/v1/news/live.
  */
 @Module({
   imports: [
@@ -56,8 +66,12 @@ import { TaxonomyService } from './taxonomy/taxonomy.service';
     StockSearchController,
     HomepageController,
     NewsHubsController,
-    // Before PublicNewsController: /news/bookmarks is not an article address.
+    LiveBlogsController,
+    ArticleLiveBlogsController,
+    // Before PublicNewsController: /news/bookmarks and /news/live are not
+    // article addresses.
     NewsReaderController,
+    PublicLiveController,
     PublicNewsController,
   ],
   providers: [
@@ -79,6 +93,10 @@ import { TaxonomyService } from './taxonomy/taxonomy.service';
     ArticleBlocksService,
     NewsBookmarksService,
     NewsAlertsService,
+    LiveCache,
+    LiveBlogLinks,
+    LiveBlogsService,
+    PublicLiveService,
   ],
   exports: [
     ArticlesService,
@@ -87,6 +105,7 @@ import { TaxonomyService } from './taxonomy/taxonomy.service';
     NewsCache,
     SiteRevalidator,
     WidgetValidation,
+    LiveCache,
   ],
 })
 export class NewsroomModule {}

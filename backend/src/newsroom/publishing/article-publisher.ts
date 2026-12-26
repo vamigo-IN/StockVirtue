@@ -4,6 +4,7 @@ import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordVersion } from '../articles/article-versions';
 import { breakingAtOnPublish } from '../breaking';
+import { LiveBlogLinks } from '../live/live-links';
 import { IndexNowService } from '../public/indexnow.service';
 import { NewsCache } from '../public/news-cache';
 
@@ -25,6 +26,7 @@ export class ArticlePublisher {
     private readonly audit: AuditService,
     private readonly cache: NewsCache,
     @Optional() private readonly indexNow?: IndexNowService,
+    @Optional() private readonly liveLinks?: LiveBlogLinks,
   ) {}
 
   /** Every scheduled article whose time has come. */
@@ -108,6 +110,8 @@ export class ArticlePublisher {
       this.logger.log(`Published scheduled article ${id}`);
       await this.cache.invalidate('scheduled publish');
       if (result.slug) void this.indexNow?.submitArticle(result.slug);
+      // Live blogs it was added to before it went out show it from now.
+      await this.liveLinks?.storyChanged(id, now);
       return true;
     }
     return false;

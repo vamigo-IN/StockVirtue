@@ -294,8 +294,13 @@ final marketsNewsProvider =
 );
 
 /// "News on X" for a stock: stories tagged with it, else headlines that
-/// mention it.
-typedef SymbolNews = ({List<NewsCard> stories, List<NewsHeadline> headlines});
+/// mention it. For an MCX commodity the API answers its news category's
+/// stories, and [topic] is that category.
+typedef SymbolNews = ({
+  List<NewsCard> stories,
+  List<NewsHeadline> headlines,
+  NewsCategory? topic,
+});
 
 final symbolNewsProvider =
     FutureProvider.autoDispose.family<SymbolNews, String>((ref, sym) async {
@@ -303,7 +308,11 @@ final symbolNewsProvider =
   try {
     final page = await repo.stock(sym, limit: 6);
     if (page.items.isNotEmpty) {
-      return (stories: page.items, headlines: const <NewsHeadline>[]);
+      return (
+        stories: page.items,
+        headlines: const <NewsHeadline>[],
+        topic: page.topic,
+      );
     }
   } catch (e) {
     // 404 = no stories about it yet (or an older backend): fall through.
@@ -312,6 +321,7 @@ final symbolNewsProvider =
   return (
     stories: const <NewsCard>[],
     headlines: await repo.headlines(symbol: sym, limit: 8),
+    topic: null,
   );
 });
 

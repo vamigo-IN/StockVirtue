@@ -81,6 +81,13 @@ export interface NewsListing extends NewsPage {
 
 export interface StockListing extends NewsPage {
   stock: { symbol: string; exchange: string; name: string | null };
+  /** Set when the symbol is an MCX commodity: the stories are its news
+   * categories', for the app's screen of it. The website has no page for it. */
+  topic?: {
+    kind: 'commodity';
+    label: string;
+    categories: { slug: string; name: string }[];
+  };
 }
 
 export interface SearchResults extends NewsPage {

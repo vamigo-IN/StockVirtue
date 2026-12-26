@@ -194,12 +194,18 @@ class NewsPage {
     required this.page,
     required this.totalPages,
     required this.total,
+    this.topic,
   });
 
   final List<NewsCard> items;
   final int page;
   final int totalPages;
   final int total;
+
+  /// The news category the stories come from, when the API answered a
+  /// commodity's stories ("GOLD" → Gold & Silver): no story is tagged with
+  /// a commodity.
+  final NewsCategory? topic;
 
   bool get hasMore => page < totalPages;
 
@@ -208,7 +214,18 @@ class NewsPage {
         page: _int(json['page']) ?? 1,
         totalPages: _int(json['totalPages']) ?? 1,
         total: _int(json['total']) ?? 0,
+        topic: _topicCategory(json['topic']),
       );
+}
+
+/// The first of a commodity answer's categories (the commodity's own).
+NewsCategory? _topicCategory(Object? topic) {
+  if (topic is! Map) return null;
+  for (final c in _maps(topic['categories'])) {
+    final category = NewsCategory.fromJson(c);
+    if (category != null) return category;
+  }
+  return null;
 }
 
 class NewsCategory {

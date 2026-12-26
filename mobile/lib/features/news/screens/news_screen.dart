@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../widgets/error_retry_view.dart';
+import '../../../widgets/page_slivers.dart';
+import '../live/live_repository.dart';
+import '../live/live_widgets.dart';
 import '../news_models.dart';
 import '../news_repository.dart';
 import '../widgets/news_separate_section.dart';
@@ -38,7 +41,10 @@ List<int> newsListAdBreaks(int stories, {required int every, int? avoid}) {
 /// page at a time ("Load more news"), with an ad between them as often as
 /// the admin set (place news_list, newsListEvery).
 class NewsScreen extends ConsumerStatefulWidget {
-  const NewsScreen({super.key});
+  const NewsScreen({super.key, this.category});
+
+  /// Opens on this category's stories (a commodity screen's "See all").
+  final String? category;
 
   @override
   ConsumerState<NewsScreen> createState() => _NewsScreenState();
@@ -50,7 +56,7 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
   static const _storiesBeforeSections = 6;
 
   final _scroll = ScrollController();
-  String? _category;
+  late String? _category = widget.category;
   bool _trending = false;
 
   NewsQuery get _query => (category: _category, trending: _trending);
@@ -59,6 +65,23 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
   void dispose() {
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// The open category when it's a subcategory (opened from a commodity
+  /// screen's "See all"), which has no chip of its own: it gets one,
+  /// selected, until another list is picked.
+  NewsCategory? _subcategory(
+    List<NewsCategory> all,
+    List<NewsCategory> chips,
+  ) {
+    final slug = _category;
+    if (slug == null || chips.any((c) => c.slug == slug)) return null;
+    for (final c in all) {
+      for (final child in c.children) {
+        if (child.slug == slug) return child;
+      }
+    }
+    return null;
   }
 
   /// Shows another list, from its top.
@@ -88,6 +111,7 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
       ...separate,
       for (final c in all) if (!c.keepSeparate) c,
     ];
+    final sub = _subcategory(all, categories);
     final latest = !_trending && _category == null;
     final breaking = latest
         ? ref.watch(breakingNewsProvider).value ?? const <NewsCard>[]
@@ -124,6 +148,7 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
       body: RefreshIndicator(
         onRefresh: () {
           ref.invalidate(breakingNewsProvider);
+          ref.invalidate(runningLiveBlogsProvider);
           ref.invalidate(newsCategoriesProvider);
           ref.invalidate(separateNewsProvider);
           return ref.refresh(newsFeedProvider(_query).future);
@@ -148,6 +173,12 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
                     selected: _trending,
                     onTap: () => _show(trending: true),
                   ),
+                  if (sub != null)
+                    _Choice(
+                      label: sub.name,
+                      selected: !_trending,
+                      onTap: () => _show(category: sub.slug),
+                    ),
                   for (final c in categories)
                     _Choice(
                       label: c.name,
@@ -158,6 +189,17 @@ class _NewsScreenState extends ConsumerState<NewsScreen> {
               ),
             ),
             BreakingStrip(cards: breaking),
+            // Running live blogs: the featured ones over the latest news, a
+            // section's own over its stories. Kept when scrolled off, so it
+            // doesn't load again and push the list down on the way back.
+            KeptSection(
+              child: _trending
+                  ? const SizedBox.shrink()
+                  : LiveNowStrip(
+                      category: _category,
+                      featured: _category == null,
+                    ),
+            ),
             ...feed.when(
               skipLoadingOnRefresh: true,
               loading: () => const [

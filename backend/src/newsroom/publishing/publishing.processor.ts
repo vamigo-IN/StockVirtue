@@ -1,7 +1,13 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+  Optional,
+} from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
 import { QUEUES } from '../../queue/queue.module';
+import { LiveBlogSweep } from '../live/live-sweep';
 import { ArticlePublisher } from './article-publisher';
 import {
   BREAKING_EXPIRY_EVERY_MS,
@@ -10,7 +16,10 @@ import {
 } from './breaking-expiry';
 import { PUBLISH_JOB, SWEEP_JOB } from './publishing.queue';
 
-/** Worker side of scheduled publishing, and the end of breaking news. */
+/**
+ * Worker side of scheduled publishing, the end of breaking news, and live
+ * blogs starting and ending at their times.
+ */
 @Processor(QUEUES.publishing)
 export class PublishingProcessor extends WorkerHost {
   private readonly logger = new Logger(PublishingProcessor.name);
@@ -18,6 +27,7 @@ export class PublishingProcessor extends WorkerHost {
   constructor(
     private readonly publisher: ArticlePublisher,
     private readonly breaking: BreakingExpiry,
+    @Optional() private readonly liveSweep?: LiveBlogSweep,
   ) {
     super();
   }
@@ -36,7 +46,8 @@ export class PublishingProcessor extends WorkerHost {
       if (published > 0) {
         this.logger.log(`Sweep published ${published} overdue article(s)`);
       }
-      return { published };
+      const live = await this.liveSweep?.run();
+      return { published, ...(live ? { live } : {}) };
     }
     this.logger.warn(`Unknown publishing job "${job.name}" ignored`);
   }

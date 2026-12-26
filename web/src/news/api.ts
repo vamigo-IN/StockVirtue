@@ -194,8 +194,12 @@ export async function getStock(
   );
   // No stories and no company by that symbol: there's no page for it. (The
   // API answers this with an empty page now, as the app wants; older API
-  // releases answered 404, which orNull() turns into null as well.)
-  if (!listing || (!listing.total && !listing.stock.name)) return null;
+  // releases answered 404, which orNull() turns into null as well.) Nor for
+  // an MCX commodity, whose stories the API gives the app from its news
+  // categories: their category pages already list them.
+  if (!listing || listing.topic || (!listing.total && !listing.stock.name)) {
+    return null;
+  }
   return { ...listing, items: current(listing.items) };
 }
 

@@ -6,6 +6,7 @@ import '../../../widgets/ui/market_widgets.dart';
 import '../../ads/ad_places.dart';
 import '../../ads/ads_providers.dart';
 import '../../ads/widgets/ad_slot.dart';
+import '../live/live_widgets.dart';
 import '../news_format.dart';
 import '../news_repository.dart';
 import '../screens/article_screen.dart';
@@ -34,14 +35,32 @@ class NewsSection extends ConsumerWidget {
               if (news.stories.isEmpty && news.headlines.isEmpty) {
                 return const SizedBox.shrink();
               }
+              // A commodity's stories come from its news category
+              // (Gold & Silver, MCX…), which "See all" opens.
+              final topic = news.topic;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // The detail screen already spaces its sections.
                   SectionHeader(
-                    title: 'News on $sym',
+                    title: topic == null ? 'News on $sym' : '${topic.name} news',
                     padding: const EdgeInsets.fromLTRB(16, 0, 8, 10),
+                    actionLabel: topic == null ? null : 'See all',
+                    onAction: topic == null
+                        ? null
+                        : () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    NewsScreen(category: topic.slug),
+                              ),
+                            ),
                   ),
+                  // A live blog running on the commodity (Gold & Silver).
+                  if (topic != null)
+                    LiveNowStrip(
+                      category: topic.slug,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    ),
                   for (final c in news.stories) NewsListTile(card: c),
                   for (final h in news.headlines) _HeadlineTile(headline: h),
                 ],

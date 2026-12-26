@@ -47,19 +47,22 @@ export class NewsAlertsService {
 
   /**
    * A reader opened a news push: counted once per reader and push, and only
-   * for readers it was sent to (the worker's record of who got the story).
+   * for readers it was sent to (the worker's record of who got the story,
+   * or, for a live blog's notification, who got that notification).
    */
   async opened(userId: string, campaignId: string) {
     const campaign = await this.prisma.notificationCampaign.findUnique({
       where: { id: campaignId },
-      select: { articleId: true },
+      select: { articleId: true, liveBlogId: true },
     });
-    if (!campaign?.articleId) return;
+    const sentKey = campaign?.articleId
+      ? `news:push:sent:${campaign.articleId}`
+      : campaign?.liveBlogId
+        ? `news:push:sent:live:${campaignId}`
+        : null;
+    if (!sentKey) return;
     try {
-      const sent = await this.redis.client.sismember(
-        `news:push:sent:${campaign.articleId}`,
-        userId,
-      );
+      const sent = await this.redis.client.sismember(sentKey, userId);
       if (!sent) return;
       const first = await this.redis.client.set(
         `news:push:open:${campaignId}:${userId}`,

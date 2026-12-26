@@ -18,6 +18,7 @@ import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ClientInfo, StaffPrincipal } from '../../staff/staff-request';
 import { breakingAtForSwitch, breakingAtOnPublish } from '../breaking';
+import { LiveBlogLinks } from '../live/live-links';
 import { IndexNowService } from '../public/indexnow.service';
 import { NewsCache } from '../public/news-cache';
 import { PublishingQueue } from '../publishing/publishing.queue';
@@ -134,6 +135,7 @@ export class ArticleWorkflowService {
     private readonly publishing: PublishingQueue,
     private readonly cache: NewsCache,
     @Optional() private readonly indexNow?: IndexNowService,
+    @Optional() private readonly liveLinks?: LiveBlogLinks,
   ) {}
 
   submit(
@@ -812,6 +814,8 @@ export class ArticleWorkflowService {
     if (a.status === S.PUBLISHED || m.to === S.PUBLISHED) {
       await this.cache.invalidate(m.action);
       if (opts.announce !== false) void this.indexNow?.submitArticle(a.slug);
+      // Live blogs the story was added to show it, or stop showing it.
+      await this.liveLinks?.storyChanged(id, now);
     }
   }
 

@@ -35,6 +35,7 @@ import type { ArticleDetail, Category, StockRef, Tag } from '@/portal/types';
 import type { Draft, DraftKey } from './draft';
 import { NotifyControl } from './NotifyControl';
 import { GoogleCard } from './GoogleCard';
+import { LiveBlogCard } from './LiveBlogCard';
 import { SocialCard } from './SocialCard';
 
 const SECTORS = [
@@ -817,6 +818,8 @@ export function DetailsPanel({
           </CardContent>
         </Card>
       )}
+
+      <LiveBlogCard article={article} />
 
       {article.can.share && <SocialCard article={article} />}
 

@@ -15,6 +15,7 @@ import '../auth/auth_controller.dart';
 import '../challenge/challenge_repository.dart';
 import '../home/screens/shell_screen.dart'
     show quizTabIndex, shellTabIndexProvider;
+import '../news/live/live_models.dart' show liveBlogKind;
 import '../news/screens/news_reader_screen.dart';
 import '../quiz/screens/quiz_screen.dart';
 import '../ticks/ticks_providers.dart';
@@ -147,24 +148,27 @@ class PushService {
   /// is in the foreground; background FCM messages are shown by the OS itself).
   /// Tapped, it opens the story ([news]) or [payload]'s screen. The daily
   /// [challenge] has one place in the shade: its result replaces the
-  /// morning's reminder, as the server's own pushes do.
+  /// morning's reminder, as the server's own pushes do. So has each live
+  /// blog ([liveTag], the server's tag for it), in the news channel.
   Future<void> show(
     String title,
     String body, {
     NewsTap? news,
     String? payload,
     bool challenge = false,
+    String? liveTag,
   }) async {
     if (title.isEmpty) return;
     try {
       await _ensureLocal();
       final channel = challenge
           ? _challengeChannel
-          : news == null
+          : news == null && liveTag == null
           ? _androidChannel
           : _newsChannel;
+      final tag = challenge ? challengeKind : liveTag;
       await _local.show(
-        challenge
+        tag != null
             ? 0
             : DateTime.now().millisecondsSinceEpoch.remainder(1 << 31),
         title,
@@ -176,9 +180,11 @@ class PushService {
             channelDescription: channel.description,
             importance: channel.importance,
             priority: challenge ? Priority.defaultPriority : Priority.high,
-            tag: challenge ? challengeKind : null,
+            tag: tag,
             color: const Color(0xFF22D38A), // brand emerald accent
-            styleInformation: news == null ? null : BigTextStyleInformation(body),
+            styleInformation: news == null && liveTag == null
+                ? null
+                : BigTextStyleInformation(body),
           ),
           iOS: const DarwinNotificationDetails(),
         ),
@@ -407,6 +413,18 @@ final pushLifecycleProvider = Provider<void>((ref) {
           return;
         }
         final kind = message.data['kind'] as String?;
+        // A live blog's update or start: like news, shown (one at a time
+        // for each live blog) and opening the live blog when tapped.
+        if (kind == liveBlogKind) {
+          final blog = message.data['liveBlogId'];
+          push.show(
+            message.notification?.title ?? 'StockVirtue live',
+            message.notification?.body ?? '',
+            payload: notificationPayload(kind, message.data),
+            liveTag: blog is String && blog.isNotEmpty ? 'live-$blog' : null,
+          );
+          return;
+        }
         if (kind == challengeKind) {
           push.show(
             message.notification?.title ?? '',

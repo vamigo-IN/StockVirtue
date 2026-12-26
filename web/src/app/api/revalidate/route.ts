@@ -18,7 +18,9 @@ const MAX_SKEW_MS = 5 * 60_000;
  * Tags this hook may refresh (W7 addendum §7.5, Appendix B); anything else
  * in the body is ignored:
  * - `news`, `market`: the newsroom and market data (unchanged);
- * - `organizers`: the tournament organizers' pages (a change in the
+ * - `live`: live blogs (/news/live), apart from `news` so a busy live blog
+ *   never throws away every cached story page;
+ * - `organizers`:the tournament organizers' pages (a change in the
  *   organizer portal, or by an admin);
  * - `site-chrome`: menus, footer, 404 texts and the footer notice line;
  * - `site-pages`: the content index (the sitemap, custom pages' params);
@@ -30,6 +32,7 @@ const MAX_SKEW_MS = 5 * 60_000;
  */
 const EXACT_TAGS = new Set([
   'news',
+  'live',
   'market',
   'site-chrome',
   'site-pages',
