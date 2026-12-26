@@ -11,7 +11,6 @@ import {
   type ReactNode,
 } from 'react';
 import { ArticleBody } from '@/components/news/ArticleBody';
-import { Breadcrumbs } from '@/components/news/blocks';
 import { NewsImg } from '@/components/news/NewsImg';
 import { Avatar } from '@/components/news/story/Byline';
 import { useHydrated } from '@/lib/hooks/useHydrated';
@@ -133,7 +132,7 @@ const dayOf = (iso: string) => IST_DAY.format(new Date(iso));
  */
 export function LiveBlogView({
   initial,
-  trail,
+  crumbs,
   headClass,
   bodyClass,
   hero,
@@ -141,7 +140,12 @@ export function LiveBlogView({
   inline,
 }: {
   initial: LiveBlog;
-  trail: { name: string; href?: string }[];
+  /**
+   * The breadcrumb trail, drawn by the page: Breadcrumbs lives in
+   * news/blocks, which imports the server-only StoryCard, so this client
+   * component must not import it.
+   */
+  crumbs: ReactNode;
   headClass: string;
   bodyClass: string;
   /** The featured picture, between the head and the timeline. */
@@ -260,7 +264,7 @@ export function LiveBlogView({
   return (
     <>
       <header className={headClass}>
-        <Breadcrumbs items={trail} />
+        {crumbs}
         <div className={cn(l.status, 'mt-5')}>
           <LiveBadge live={blog.isLive} />
           <span className="t-meta text-fg-2">

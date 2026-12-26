@@ -3,6 +3,7 @@ import { Fragment, type CSSProperties, type ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 import { AdSlot } from '@/components/ads/AdSlot';
 import { NoAds } from '@/components/ads/NoAds';
+import { Breadcrumbs } from '@/components/news/blocks';
 import { LiveBlogView } from '@/components/news/live/LiveBlogView';
 import { LiveCardItem } from '@/components/news/live/LiveParts';
 import l from '@/components/news/live/live.module.css';
@@ -114,7 +115,7 @@ export default async function LiveBlogPage({ params }: Props) {
           <article className={s.grid}>
             <LiveBlogView
               initial={blog}
-              trail={trail}
+              crumbs={<Breadcrumbs items={trail} />}
               headClass={s.head}
               bodyClass={s.body}
               hero={blog.image ? <LiveHero blog={blog} className={s.hero} /> : null}
